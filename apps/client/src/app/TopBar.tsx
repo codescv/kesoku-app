@@ -3,7 +3,7 @@ import { MODEL_CATALOG, THINKING_LEVELS, type LlmOverride, type ModeId, type Thi
 import { Avatar, Capsule, ModeIcon, Sheet, UiIcon, modeMeta, t, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../lib/client';
 import { kvSet } from '../lib/db';
-import { actions, useStore } from '../lib/store';
+import { actions, DEFAULT_SETTINGS, useStore } from '../lib/store';
 import { useAvatarUrl } from '../features/persona/avatar';
 import { fallbackRoleId, roleAvatarRef, roleFallbackName, sortRoles } from '../features/persona/model';
 import { selectHasActiveWorkout, useWorkoutStore } from '../features/workout/store';
@@ -27,12 +27,15 @@ export function thinkingLevelShortLabel(level: ThinkingLevel): string {
 
 export function modelLabel(o: LlmOverride | null | undefined): string {
   const m = MODEL_CATALOG.find((x) => x.model_name === o?.model_name);
-  return `${m?.label ?? 'Neon'} · ${thinkingLevelLabel((o?.thinking_level ?? 'low') as ThinkingLevel)}`;
+  const name = m?.label ?? (o?.model_name || 'Neon');
+  if (o && !o.thinking_level) return name;
+  return `${name} · ${thinkingLevelLabel((o?.thinking_level ?? 'low') as ThinkingLevel)}`;
 }
 
 export function modelShortLabel(o: LlmOverride | null | undefined): string {
   const m = MODEL_CATALOG.find((x) => x.model_name === o?.model_name);
-  const shortModel = (o?.model_name && MODEL_SHORT_LABEL[o.model_name]) ?? m?.label ?? 'Neon';
+  const shortModel = (o?.model_name && MODEL_SHORT_LABEL[o.model_name]) ?? m?.label ?? (o?.model_name || 'Neon');
+  if (o && !o.thinking_level) return shortModel;
   const shortLevel = thinkingLevelShortLabel((o?.thinking_level ?? 'low') as ThinkingLevel);
   return `${shortModel} · ${shortLevel}`;
 }
@@ -41,8 +44,11 @@ export function ModelCapsule({ sessionId }: { sessionId: string | null }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
   const override = useStore((s) => (sessionId ? s.llmOverride[sessionId] : null));
-  const def = useStore((s) => s.settings.defaultModel);
-  const cur = override ?? def;
+  const draftModel = useStore((s) => s.ui.draftModel);
+  const engineDefault = useStore((s) => s.engineDefaultModel);
+  const cur = sessionId
+    ? (override ?? engineDefault ?? DEFAULT_SETTINGS.defaultModel)
+    : (draftModel ?? engineDefault ?? DEFAULT_SETTINGS.defaultModel);
   return (
     <>
       <Capsule className="k-model-capsule" onClick={() => setOpen(true)} label={tr('topbar.modelCapsuleAria')}>

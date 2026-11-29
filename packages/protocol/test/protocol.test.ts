@@ -296,6 +296,44 @@ describe('roster editor & mode defaults frames', () => {
       })?.ok,
     ).toBe(true);
     expect(
+      validatePayload(EngineToClient, 'mode.defaults.get.result', {
+        defaults: { story_theater: { casting_policy: 'auto_random' } },
+        default_llm: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true },
+        mode_default_llms: {
+          translator: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'minimal', stream: true },
+        },
+      })?.ok,
+    ).toBe(true);
+    expect(
+      validatePayload(EngineToClient, 'mode.defaults.get.result', {
+        defaults: {},
+        default_llm: null,
+      })?.ok,
+    ).toBe(true);
+    expect(
+      validatePayload(ClientToEngine, 'session.create', {
+        role: 'asuka',
+        mode: 'chat',
+        llm_override: { llm: 'claude', model_name: 'claude-sonnet-5-5', thinking_level: 'medium', stream: true },
+      })?.ok,
+    ).toBe(true);
+    expect(
+      validatePayload(ClientToEngine, 'session.create', {
+        role: 'asuka',
+        llm_override: { model_name: 'gemini-4-neon', bogus: 1 },
+      })?.ok,
+    ).toBe(false);
+    expect(
+      validatePayload(EngineToClient, 'session.snapshot', {
+        session: { session_id: 's1', updated_at: 1_700_000_000 },
+        head_seq: 0,
+        default_llm: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true },
+        mode_default_llms: {
+          translator: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true },
+        },
+      })?.ok,
+    ).toBe(true);
+    expect(
       validatePayload(EngineToClient, 'mode.defaults.set.result', {
         mode_id: 'story_theater',
         prefs: { casting_policy: 'manual_only' },

@@ -3,6 +3,7 @@ import type { MemoryPolicy, ModeId, PersonaSummary } from '@kesoku/protocol';
 import { Avatar, ModeIcon, Sheet, UiIcon, formatLocaleDateTime, getModeList, getPolicyBadge, modeMeta, useLocale, useT, type ModeMeta } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { actions, useStore } from '../../lib/store';
+import { modelLabel } from '../../app/TopBar';
 import { PolicySegmented } from '../memory/PolicySegmented';
 import { useAvatarUrl } from '../persona/avatar';
 import { fallbackRoleId, roleAvatarRef, roleFallbackName, sortRoles } from '../persona/model';
@@ -97,6 +98,7 @@ export function Launchpad() {
     .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0) || b.session_id.localeCompare(a.session_id))
     .slice(0, 2);
   const policy = useStore((s) => (info ? s.policies.policies[info.id] : undefined));
+  const modeDefaultLlms = useStore((s) => s.modeDefaultLlms);
   const personas = useStore((s) => s.personas);
   const currentSessionId = useStore((s) => s.currentSessionId);
   const draftRole = useStore((s) => s.ui.draftRole);
@@ -112,7 +114,6 @@ export function Launchpad() {
     }
   };
   const start = (id: ModeId) => void kesoku.startMode(id, { role: activeRoleId });
-  const defaultModelLabel = (model: string) => (model === 'gemini-4-neon' ? `Neon · ${t('thinking.low')}` : model);
   return (
     <div className="k-launchpad">
       <div className="k-launch-head">
@@ -158,7 +159,13 @@ export function Launchpad() {
             <p className="k-mode-info-sub">{info.subtitle}</p>
             <div className="k-kv">
               <span>{t('launchpad.defaultModel')}</span>
-              <b>{info.defaultModel ? defaultModelLabel(info.defaultModel) : t('launchpad.followTopbarModel')}</b>
+              <b>
+                {modeDefaultLlms[info.id]
+                  ? modelLabel(modeDefaultLlms[info.id])
+                  : info.defaultModel
+                    ? modelLabel({ model_name: info.defaultModel, thinking_level: 'low' })
+                    : t('launchpad.followTopbarModel')}
+              </b>
             </div>
             {roleList.length > 0 && (
               <div className="k-kv k-kv-col">

@@ -60,6 +60,7 @@ export const ClientToEngine = {
     mode: ModeIdSchema.optional(),
     /** Initial mode prefs (e.g. translator `native_lang` / `foreign_langs` / `src_lang` / `dst_lang`). */
     prefs: z.record(z.unknown()).optional(),
+    llm_override: LlmOverrideSchema.optional(),
   }),
   'session.open': z.object({ session_id: sid }),
   'session.rename': z.object({ session_id: sid, title: z.string().min(1).max(120) }),
@@ -301,6 +302,8 @@ export const EngineToClient = {
       head_seq: z.number().int().nonnegative(),
       origin_channel: z.string().nullable().default('app'),
       llm_override: LlmOverrideSchema.nullable().optional(),
+      default_llm: LlmOverrideSchema.nullable().optional(),
+      mode_default_llms: z.record(LlmOverrideSchema).optional(),
       mode_prefs: z.record(z.unknown()).nullable().optional(),
       pending_proposals: z.array(MemoryProposalSchema).optional(),
     })
@@ -317,7 +320,13 @@ export const EngineToClient = {
   'mode.start.result': ok,
   'mode.stop.result': ok,
   'mode.prefs.set.result': z.object({ ok: z.literal(true), prefs: z.record(z.unknown()) }).passthrough(),
-  'mode.defaults.get.result': z.object({ defaults: z.record(z.record(z.unknown())) }).passthrough(),
+  'mode.defaults.get.result': z
+    .object({
+      defaults: z.record(z.record(z.unknown())),
+      default_llm: LlmOverrideSchema.nullable().optional(),
+      mode_default_llms: z.record(LlmOverrideSchema).optional(),
+    })
+    .passthrough(),
   'mode.defaults.set.result': z.object({ mode_id: z.string(), prefs: z.record(z.unknown()) }).passthrough(),
   'character.list.result': z.object({ characters: z.array(RegisteredCharacterSchema) }).passthrough(),
   'roster.update.result': z.object({ session_id: z.string(), key: z.string(), member: z.record(z.unknown()) }).passthrough(),

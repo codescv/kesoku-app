@@ -85,6 +85,8 @@ export interface KesokuState {
   stateFiles: Record<string, Record<string, unknown>>;
   modePrefs: Record<string, Record<string, unknown>>;
   modeDefaults: Record<string, Record<string, unknown>>;
+  engineDefaultModel: LlmOverride | null;
+  modeDefaultLlms: Record<string, LlmOverride>;
   characters: RegisteredCharacter[];
   llmOverride: Record<string, LlmOverride | null>;
   origin: Record<string, string>;
@@ -109,6 +111,8 @@ export interface KesokuState {
     roleFilter: string | null;
     /** Role picked for the next new session (New Session screen / Launchpad / TopBar sheet before a session exists). */
     draftRole: string | null;
+    /** Model picked for the next new session on Launchpad before a session exists. */
+    draftModel: LlmOverride | null;
     pendingMode: { sessionId: string; modeId: string; at: number } | null;
     composerInsert: { text: string; n: number } | null;
     /** Active text quote attached to the composer reply bar. */
@@ -149,6 +153,8 @@ export function initialState(): KesokuState {
     stateFiles: {},
     modePrefs: {},
     modeDefaults: {},
+    engineDefaultModel: null,
+    modeDefaultLlms: {},
     characters: [],
     llmOverride: {},
     origin: {},
@@ -162,7 +168,7 @@ export function initialState(): KesokuState {
     avatarJobs: {},
     searchHits: [],
     settings: { ...DEFAULT_SETTINGS },
-    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, pendingMode: null, composerInsert: null, composerQuote: null, sessionNotesId: null },
+    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerQuote: null, sessionNotesId: null },
     toasts: [],
   };
 }
@@ -356,6 +362,8 @@ export const actions = {
         stateFiles: { ...s.stateFiles, [sid]: { ...(p.state_files ?? {}) } },
         modePrefs: { ...s.modePrefs, [sid]: { ...(p.mode_prefs ?? nestedPrefs?.mode_prefs ?? {}) } },
         llmOverride: { ...s.llmOverride, [sid]: p.llm_override ?? nestedPrefs?.llm_override ?? null },
+        ...(p.default_llm ? { engineDefaultModel: p.default_llm } : {}),
+        ...(p.mode_default_llms ? { modeDefaultLlms: { ...p.mode_default_llms } } : {}),
         origin: { ...s.origin, [sid]: p.origin_channel ?? p.session.chatbot_id ?? 'app' },
         takenOver: { ...s.takenOver, [sid]: !!p.session.app_bound },
         lastSeq: { ...s.lastSeq, [sid]: Math.max(p.head_seq, 0) },
@@ -691,6 +699,13 @@ export const actions = {
   },
   setModeDefaultPrefs(modeId: string, prefs: Record<string, unknown>) {
     set((s) => ({ modeDefaults: { ...s.modeDefaults, [modeId]: { ...prefs } } }));
+  },
+  setEngineModelDefaults(defaultLlm: LlmOverride | null | undefined, modeDefaultLlms?: Record<string, LlmOverride> | null) {
+    if (!defaultLlm && !modeDefaultLlms) return;
+    set({
+      ...(defaultLlm ? { engineDefaultModel: defaultLlm } : {}),
+      ...(modeDefaultLlms ? { modeDefaultLlms: { ...modeDefaultLlms } } : {}),
+    });
   },
   setCharacters(characters: RegisteredCharacter[]) {
     set({ characters: [...characters] });

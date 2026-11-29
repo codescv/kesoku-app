@@ -330,7 +330,10 @@ export const kesoku = {
     if (per.status === 'fulfilled') actions.setPersonas(per.value.roles, [], true);
     if (prof.status === 'fulfilled') actions.setProfile(prof.value);
     if (props.status === 'fulfilled') actions.setProposals(props.value.proposals);
-    if (mdefs.status === 'fulfilled' && mdefs.value?.defaults) actions.setModeDefaults(mdefs.value.defaults, true);
+    if (mdefs.status === 'fulfilled' && mdefs.value) {
+      if (mdefs.value.defaults) actions.setModeDefaults(mdefs.value.defaults, true);
+      actions.setEngineModelDefaults(mdefs.value.default_llm, mdefs.value.mode_default_llms);
+    }
   },
 
   async listSessions(): Promise<void> {
@@ -371,7 +374,7 @@ export const kesoku = {
   async openSession(sessionId: string, opts: { force?: boolean; keepUi?: boolean } = {}): Promise<void> {
     if (!opts.keepUi) {
       // An existing session carries its own role: drop any New Session draft pick.
-      actions.setUi({ launchpad: false, screen: 'chat', drawerOpen: false, draftRole: null });
+      actions.setUi({ launchpad: false, screen: 'chat', drawerOpen: false, draftRole: null, draftModel: null });
       useStore.setState({ currentSessionId: sessionId });
       void kvSet('last_session', sessionId);
     }
@@ -384,10 +387,12 @@ export const kesoku = {
   },
 
   async createSession(opts: { role?: string; mode?: ModeId; title?: string } = {}): Promise<string> {
+    const draftModel = getState().ui.draftModel;
     const tPrefs = opts.mode === 'translator' ? translatorStartPrefs(getState().settings) : null;
     const req: Payload = { ...opts, role: resolveDraftRole(opts.role), mode: opts.mode ?? 'chat' };
     if (opts.title === undefined) delete req.title;
     if (tPrefs) req.prefs = tPrefs;
+    if (draftModel) req.llm_override = draftModel;
     const snap = await kesoku.rpc<EngineToClientPayload<'session.snapshot'>>('session.create', req);
     actions.applySnapshot(snap);
     const sid = snap.session.session_id;
@@ -405,6 +410,7 @@ export const kesoku = {
       screen: 'chat',
       drawerOpen: false,
       draftRole: null,
+      draftModel: null,
       pendingMode: null,
       stageView: opts.mode === 'galgame' ? 'stage' : getState().ui.stageView,
     });
@@ -506,10 +512,11 @@ export const kesoku = {
     const wantRole = opts.role ?? getState().ui.draftRole;
     const curRole = getState().sessions[sid]?.role;
     if (wantRole && curRole && wantRole !== curRole) await kesoku.setRole(sid, wantRole).catch(() => actions.toast(t('topbar.switchRoleFailed'), 'error'));
+    const prevLlm = getState().llmOverride[sid] ?? null;
+    const modeLlm = getState().modeDefaultLlms[modeId];
+    if (modeLlm) actions.setLlmOverride(sid, modeLlm);
     let tPrefs: Record<string, unknown> | null = null;
     if (modeId === 'translator') {
-      const o: LlmOverride = { llm: 'gemini', model_name: getState().settings.translatorModel, thinking_level: 'low', stream: true };
-      actions.setLlmOverride(sid, o);
       // native ⇄ first foreign language, stored before the launch prompt so the engine formats it with the user's languages.
       tPrefs = translatorStartPrefs(getState().settings);
       await kesoku.setModePrefs(sid, tPrefs);
@@ -527,12 +534,16 @@ export const kesoku = {
       });
       await kesoku
         .rpc('mode.start', { session_id: sid, mode_id: modeId, defer: true, ...(tPrefs ? { prefs: tPrefs } : {}) }, { session_id: sid })
-        .catch(() => actions.toast(t('client.modeSwitchFailed'), 'error'));
+        .catch(() => {
+          if (modeLlm) actions.setLlmOverride(sid, prevLlm);
+          actions.toast(t('client.modeSwitchFailed'), 'error');
+        });
       return;
     }
     actions.setUi({ launchpad: false, pendingMode: { sessionId: sid, modeId, at: Date.now() } });
     const typing = actions.startTyping(sid);
     await kesoku.rpc('mode.start', { session_id: sid, mode_id: modeId, ...(tPrefs ? { prefs: tPrefs } : {}) }, { session_id: sid }).catch(() => {
+      if (modeLlm) actions.setLlmOverride(sid, prevLlm);
       actions.clearTyping(sid, typing);
       actions.setUi({ pendingMode: null });
       actions.toast(t('client.modeStartFailed'), 'error');
@@ -579,6 +590,7 @@ export const kesoku = {
     );
     const defaults = res?.defaults ?? {};
     actions.setModeDefaults(defaults, !modeId);
+    actions.setEngineModelDefaults(res?.default_llm, res?.mode_default_llms);
     return defaults;
   },
 
@@ -615,8 +627,7 @@ export const kesoku = {
 
   async setModel(sessionId: string | null, o: LlmOverride): Promise<void> {
     if (!sessionId) {
-      actions.setSettings({ defaultModel: o });
-      void kvSet('settings', getState().settings);
+      actions.setUi({ draftModel: o });
       return;
     }
     actions.setLlmOverride(sessionId, o);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MODEL_CATALOG, MODE_IDS, type Device, type EngineToClientPayload } from '@kesoku/protocol';
+import { MODE_IDS, type Device, type EngineToClientPayload } from '@kesoku/protocol';
 import {
   ModeIcon,
   Segmented,
@@ -24,7 +24,8 @@ import {
   onApkDownloadProgress,
   onApkInstallResumed,
 } from '../../native/updater';
-import { actions, useStore, type Settings } from '../../lib/store';
+import { actions, DEFAULT_SETTINGS, useStore, type Settings } from '../../lib/store';
+import { modelLabel } from '../../app/TopBar';
 import { kvSet } from '../../lib/db';
 import { MAX_MEDIA_CACHE_BYTES, clearMediaCache, getMediaCacheStats, type MediaCacheStats } from '../../lib/mediaCache';
 import { logout } from '../../lib/auth';
@@ -354,6 +355,8 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const tr = useT();
   const conn = useStore((s) => s.conn);
   const settings = useStore((s) => s.settings);
+  const engineDefaultModel = useStore((s) => s.engineDefaultModel);
+  const modeDefaultLlms = useStore((s) => s.modeDefaultLlms);
   const authKind = useStore((s) => s.authKind);
   const email = useStore((s) => s.email);
   const head = useStore((s) => (s.currentSessionId ? s.lastSeq[s.currentSessionId] : undefined));
@@ -648,32 +651,16 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           <h2>
             <UiIcon name="spark" size={20} /> {tr('settings.modelSection')}
           </h2>
-          <label className="k-kv">
+          <div className="k-kv">
             <span>{tr('settings.defaultModel')}</span>
-            <select
-              value={settings.defaultModel.model_name}
-              onChange={(e) => {
-                const m = MODEL_CATALOG.find((x) => x.model_name === e.target.value)!;
-                save({ defaultModel: { ...settings.defaultModel, llm: m.llm, model_name: m.model_name } });
-              }}
-            >
-              {MODEL_CATALOG.map((m) => (
-                <option key={m.model_name} value={m.model_name}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="k-kv">
+            <b data-testid="settings-default-model">{modelLabel(engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel)}</b>
+          </div>
+          <div className="k-kv">
             <span>{tr('settings.translatorModel')}</span>
-            <select value={settings.translatorModel} onChange={(e) => save({ translatorModel: e.target.value })}>
-              {MODEL_CATALOG.map((m) => (
-                <option key={m.model_name} value={m.model_name}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
+            <b data-testid="settings-translator-model">
+              {modelLabel(modeDefaultLlms.translator ?? engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel)}
+            </b>
+          </div>
         </section>
 
         <section className="k-set-card">
