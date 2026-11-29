@@ -462,6 +462,12 @@ export const ja = {
   'msg.failedRetry': '未送信 · タップで再試行',
   'msg.loadOlder': '過去のメッセージを読み込む',
   'quote.toolbarAria': '選択テキストの操作',
+  'quote.quote': '引用',
+  'quote.copy': 'コピー',
+  'quote.lookup': '調べる',
+  'quote.speak': '読み上げ',
+  'quote.selectAll': '全選択',
+  'quote.share': '共有',
 
   // Stream
   'stream.runningTool': '{tool} を実行中…',

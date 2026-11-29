@@ -4,6 +4,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.ActionMode;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -33,11 +34,13 @@ public class MainActivity extends BridgeActivity {
     private float safeBottomDp = 0f;
     private float safeLeftDp = 0f;
     private float imeDp = 0f;
+    private volatile boolean systemMenuSuppressed = false;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // Local plugins must be registered before super.onCreate() builds the bridge.
         registerPlugin(KesokuSecureStorePlugin.class);
+        registerPlugin(KesokuSelectionPlugin.class);
         registerPlugin(KesokuTtsPlugin.class);
         registerPlugin(KesokuUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
@@ -128,6 +131,9 @@ public class MainActivity extends BridgeActivity {
             });
             WebView webView = getBridge().getWebView();
             if (webView != null) {
+                if (webView instanceof KesokuWebView) {
+                    ((KesokuWebView) webView).setSystemMenuSuppressed(systemMenuSuppressed);
+                }
                 webView.setBackgroundColor(Color.TRANSPARENT);
                 webView.postDelayed(this::syncSafeAreaCssVars, 150);
                 webView.postDelayed(this::syncSafeAreaCssVars, 600);
@@ -151,6 +157,33 @@ public class MainActivity extends BridgeActivity {
         applySystemBarAppearance();
         if (getWindow() != null) {
             ViewCompat.requestApplyInsets(getWindow().getDecorView());
+        }
+    }
+
+    /**
+     * Suppress or restore the native floating text-selection ActionMode menu while keeping
+     * selection handles active in {@link KesokuWebView}.
+     */
+    public void setSystemMenuSuppressed(boolean suppressed) {
+        this.systemMenuSuppressed = suppressed;
+        if (getBridge() != null && getBridge().getWebView() instanceof KesokuWebView) {
+            ((KesokuWebView) getBridge().getWebView()).setSystemMenuSuppressed(suppressed);
+        }
+    }
+
+    @Override
+    public void onActionModeStarted(ActionMode mode) {
+        super.onActionModeStarted(mode);
+        if (getBridge() != null && getBridge().getWebView() instanceof KesokuWebView) {
+            ((KesokuWebView) getBridge().getWebView()).onHostActionModeStarted(mode);
+        }
+    }
+
+    @Override
+    public void onActionModeFinished(ActionMode mode) {
+        super.onActionModeFinished(mode);
+        if (getBridge() != null && getBridge().getWebView() instanceof KesokuWebView) {
+            ((KesokuWebView) getBridge().getWebView()).onHostActionModeFinished(mode);
         }
     }
 

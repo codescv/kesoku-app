@@ -460,6 +460,12 @@ export const en = {
   'msg.failedRetry': 'Not delivered · Tap to retry',
   'msg.loadOlder': 'Load earlier messages',
   'quote.toolbarAria': 'Selected text actions',
+  'quote.quote': 'Quote',
+  'quote.copy': 'Copy',
+  'quote.lookup': 'Look Up',
+  'quote.speak': 'Speak',
+  'quote.selectAll': 'Select All',
+  'quote.share': 'Share',
 
   // Stream
   'stream.runningTool': 'Running {tool}…',

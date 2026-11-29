@@ -10,6 +10,7 @@
 		7E50C0000000000000000201 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E50C0000000000000000101 /* MainViewController.swift */; };
 		7E50C0000000000000000202 /* KesokuSecureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E50C0000000000000000102 /* KesokuSecureStore.swift */; };
 		7E50C0000000000000000203 /* KesokuTts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E50C0000000000000000103 /* KesokuTts.swift */; };
+		7E50C0000000000000000207 /* KesokuSelectionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E50C0000000000000000107 /* KesokuSelectionPlugin.swift */; };
 		7E50C0000000000000000204 /* ModeShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E50C0000000000000000104 /* ModeShortcuts.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
@@ -29,6 +30,7 @@
 		7E50C0000000000000000101 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		7E50C0000000000000000102 /* KesokuSecureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KesokuSecureStore.swift; sourceTree = "<group>"; };
 		7E50C0000000000000000103 /* KesokuTts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KesokuTts.swift; sourceTree = "<group>"; };
+		7E50C0000000000000000107 /* KesokuSelectionPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KesokuSelectionPlugin.swift; sourceTree = "<group>"; };
 		7E50C0000000000000000104 /* ModeShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeShortcuts.swift; sourceTree = "<group>"; };
 		7E50C0000000000000000105 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		7E50C0000000000000000106 /* ExportOptions.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ExportOptions.plist; sourceTree = SOURCE_ROOT; };
@@ -111,6 +113,7 @@
 			isa = PBXGroup;
 			children = (
 				7E50C0000000000000000102 /* KesokuSecureStore.swift */,
+				7E50C0000000000000000107 /* KesokuSelectionPlugin.swift */,
 				7E50C0000000000000000103 /* KesokuTts.swift */,
 			);
 			path = Plugins;
@@ -214,6 +217,7 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				7E50C0000000000000000201 /* MainViewController.swift in Sources */,
 				7E50C0000000000000000202 /* KesokuSecureStore.swift in Sources */,
+				7E50C0000000000000000207 /* KesokuSelectionPlugin.swift in Sources */,
 				7E50C0000000000000000203 /* KesokuTts.swift in Sources */,
 				7E50C0000000000000000204 /* ModeShortcuts.swift in Sources */,
 			);

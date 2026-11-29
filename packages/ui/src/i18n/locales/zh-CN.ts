@@ -462,6 +462,12 @@ export const zhCN = {
   'msg.failedRetry': '未送达 · 点击重试',
   'msg.loadOlder': '加载更早的消息',
   'quote.toolbarAria': '选中文本操作',
+  'quote.quote': '引用',
+  'quote.copy': '复制',
+  'quote.lookup': '查字典',
+  'quote.speak': '朗读',
+  'quote.selectAll': '全选',
+  'quote.share': '分享',
 
   // Stream
   'stream.runningTool': '正在执行 {tool}…',

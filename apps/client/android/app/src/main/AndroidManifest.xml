@@ -51,13 +51,24 @@
         </provider>
     </application>
 
-    <!-- Package visibility (Android 11+): bind the system text-to-speech engine and camera apps. -->
+    <!-- Package visibility (Android 11+): bind system TTS, camera, and text lookup apps. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DEFINE" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
     </queries>
 

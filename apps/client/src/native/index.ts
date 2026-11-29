@@ -5,6 +5,19 @@ export { onDeepLink, parseDeepLink, type DeepLink, type DeepLinkModeId } from '.
 export { pickImages, type PickImagesOptions } from './camera';
 export { hapticTap } from './haptics';
 export {
+  buildLookupUrl,
+  copyText,
+  lookupTerm,
+  resetSelectionBridgeState,
+  setSystemMenuSuppressed,
+  shareText,
+  type KesokuSelectionPlugin,
+  type LookupTermResult,
+  type SelectionAnchorRect,
+  type ShareTextOptions,
+  type ShareTextResult,
+} from './selection';
+export {
   downloadAndInstallApk,
   installApkFile,
   onApkDownloadProgress,
