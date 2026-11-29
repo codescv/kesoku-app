@@ -235,7 +235,7 @@ export class KesokuSocket {
         else if (!item.isRpc) this.queue.unshift(item);
         const rest = q.slice(i + 1);
         for (const r of rest) this.enqueueFrame(r);
-        this.handleSocketLoss(ws, { reconnect: 'immediate' });
+        this.handleSocketLoss(ws, { reconnect: 'backoff' });
         return false;
       }
       if (p) p.sentOn = ws;
@@ -245,6 +245,12 @@ export class KesokuSocket {
 
   private async open(): Promise<void> {
     const seq = ++this.openSeq;
+    const prev = this.ws;
+    if (prev) {
+      this.ws = null;
+      this.quietClose(prev, WS_CLOSE.GOING_AWAY, 'reopen');
+      this.settleInFlightForSocket(prev);
+    }
     const Impl = this.opts.WebSocketImpl ?? WebSocket;
     this.setStatus(this.attempt ? 'reconnecting' : 'connecting');
     const token = await this.opts.getToken();
@@ -322,7 +328,7 @@ export class KesokuSocket {
         this.missedPongs = 1;
         this.lastPingAt = Date.now();
         if (!this.trySendRaw(ws, JSON.stringify(makeEnvelope('ping', {})))) {
-          this.handleSocketLoss(ws, { reconnect: 'immediate' });
+          this.handleSocketLoss(ws, { reconnect: 'backoff' });
           return;
         }
         this.setStatus('online', { deviceId: p.device_id, engineOnline: this.engineOnline });
@@ -411,15 +417,15 @@ export class KesokuSocket {
       }
       if (p) {
         p.sentOn = ws;
-        this.handleSocketLoss(ws, { reconnect: 'immediate' });
+        this.handleSocketLoss(ws, { reconnect: 'backoff' });
         return;
       }
       if (noQueue) {
-        this.handleSocketLoss(ws, { reconnect: 'immediate' });
+        this.handleSocketLoss(ws, { reconnect: 'backoff' });
         throw new RpcError('OFFLINE', 'socket offline');
       }
       this.enqueueFrame({ id, frame, isRpc });
-      this.handleSocketLoss(ws, { reconnect: 'immediate' });
+      this.handleSocketLoss(ws, { reconnect: 'backoff' });
       return;
     }
     if (noQueue) throw new RpcError('OFFLINE', 'socket offline');

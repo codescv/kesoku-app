@@ -54,6 +54,10 @@ function isNotFoundError(err: unknown): boolean {
   return err instanceof RpcError && (err.code === 'NOT_FOUND' || err.code === 'ENOENT');
 }
 
+function isTransportLossError(err: unknown): boolean {
+  return err instanceof RpcError && (err.code === 'OFFLINE' || err.code === 'DISCONNECTED');
+}
+
 function isWriteConflict(res: WriteResult): res is Extract<WriteResult, { conflict: true }> {
   return 'conflict' in res && res.conflict === true;
 }
@@ -374,7 +378,7 @@ class WorkoutSyncEngine {
         useWorkoutStore.setState({ syncStatus: hasCorrupt ? 'corrupt' : 'synced' });
       });
     } catch (err) {
-      if (err instanceof RpcError && err.code === 'OFFLINE') {
+      if (isTransportLossError(err)) {
         useWorkoutStore.setState({ syncStatus: 'offline' });
       } else {
         const hasCorrupt = Object.keys(useWorkoutStore.getState().corruptDocs).length > 0;
@@ -485,7 +489,7 @@ class WorkoutSyncEngine {
         useWorkoutStore.setState({ syncStatus: hasCorrupt ? 'corrupt' : 'synced' });
       });
     } catch (err) {
-      if (err instanceof RpcError && err.code === 'OFFLINE') {
+      if (isTransportLossError(err)) {
         useWorkoutStore.setState({ syncStatus: 'offline' });
       } else {
         const hasCorrupt = Object.keys(useWorkoutStore.getState().corruptDocs).length > 0;
@@ -549,7 +553,7 @@ class WorkoutSyncEngine {
         }
         return { ok: true, remoteSha256: null };
       }
-      if (err instanceof RpcError && err.code === 'OFFLINE') return { ok: false, reason: 'offline' };
+      if (isTransportLossError(err)) return { ok: false, reason: 'offline' };
       return { ok: false, reason: 'error' };
     }
 
@@ -799,7 +803,7 @@ class WorkoutSyncEngine {
         if (stillDirty) this.flushRequested = true;
         return;
       } catch (err) {
-        if (err instanceof RpcError && (err.code === 'TIMEOUT' || err.code === 'OFFLINE')) {
+        if (isTransportLossError(err) || (err instanceof RpcError && err.code === 'TIMEOUT')) {
           await db.transaction('rw', db.workout_docs, async () => {
             const latest = await db.workout_docs.get(workoutDocId(ownerKey, docKey));
             if (latest) {

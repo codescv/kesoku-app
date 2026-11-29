@@ -187,6 +187,7 @@ export function App() {
   useEffect(() => {
     let suspendTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    let lastForegroundAt = 0;
     let appStateHandle: { remove?: () => void | Promise<void> } | null = null;
 
     const scheduleSuspend = () => {
@@ -202,14 +203,18 @@ export function App() {
         suspendTimer = null;
       }
       kesoku.resume();
-      void workoutSync.onForeground();
+      const now = Date.now();
+      if (now - lastForegroundAt >= 500) {
+        lastForegroundAt = now;
+        void workoutSync.onForeground();
+      }
     };
     const onVis = () => {
       if (document.visibilityState === 'hidden') scheduleSuspend();
       else onForeground();
     };
-    const onPageShow = () => {
-      if (document.visibilityState !== 'hidden') onForeground();
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && document.visibilityState !== 'hidden') onForeground();
     };
     const onOnline = () => {
       if (document.visibilityState !== 'hidden') kesoku.resume();

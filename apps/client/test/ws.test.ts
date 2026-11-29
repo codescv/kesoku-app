@@ -260,14 +260,18 @@ describe('KesokuSocket', () => {
     await expect(p).rejects.toMatchObject({ name: 'RpcError', code: 'DISCONNECTED' });
   });
 
-  it('synchronous ws.send() throw treats socket as lost, replays retryOnReconnect RPC and fast-fails non-retryable RPC', async () => {
+  it('synchronous ws.send() throw treats socket as lost with backoff, replays retryOnReconnect RPC and fast-fails non-retryable RPC', async () => {
+    vi.useFakeTimers();
     const { s, ws: ws1 } = await connect();
     authOk(ws1);
     ws1.throwOnSend = true;
 
     const retryable = s.rpc('session.rename', { session_id: 's1', title: 'SyncThrow' }, { retryOnReconnect: true });
-    await flushMicrotasks();
     expect(ws1.closed).toBe(true);
+    expect(s.state).toBe('reconnecting');
+    await vi.advanceTimersByTimeAsync(1_500);
+    await flushMicrotasks();
+
     const ws2 = FakeWS.last!;
     expect(ws2).not.toBe(ws1);
     ws2.open();
@@ -281,6 +285,59 @@ describe('KesokuSocket', () => {
     ws2.throwOnSend = true;
     const nonRetryable = s.rpc('session.delete', { session_id: 's1' });
     await expect(nonRetryable).rejects.toMatchObject({ name: 'RpcError', code: 'DISCONNECTED' });
+  });
+
+  it('resume() while reconnecting with a CONNECTING ws detaches/closes the old ws and prevents stale open/flush races', async () => {
+    vi.useFakeTimers();
+    let resolveToken: ((tok: string) => void) | null = null;
+    let deferToken = false;
+    const { s, ws: ws1 } = await connect('kdt1.x.y', {
+      getToken: () =>
+        deferToken
+          ? new Promise<string>((resolve) => {
+              resolveToken = resolve;
+            })
+          : Promise.resolve('kdt1.x.y'),
+    });
+    authOk(ws1);
+
+    // Disconnect -> backoff timer opens ws2 (still CONNECTING, readyState 0, status 'reconnecting').
+    ws1.close(1006);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await flushMicrotasks();
+    const ws2 = FakeWS.last!;
+    expect(ws2).not.toBe(ws1);
+    expect(ws2.readyState).toBe(0);
+    expect(s.state).toBe('reconnecting');
+
+    // Queue an RPC while reconnecting, then trigger resume() with an async getToken() window.
+    const queuedRpc = s.rpc('session.rename', { session_id: 's1', title: 'AfterResume' }, { retryOnReconnect: true });
+    deferToken = true;
+    s.resume();
+
+    // Case (a): ws2 must already be closed and detached before getToken() even resolves.
+    expect(ws2.closed).toBe(true);
+    expect(ws2.onopen).toBeNull();
+    expect(ws2.onmessage).toBeNull();
+    expect(ws2.onclose).toBeNull();
+
+    // Case (b): even if ws2 tries to open/receive during the getToken() window, it cannot go online or drain the queue.
+    ws2.open();
+    expect(ws2.sent).toHaveLength(0);
+    expect(s.state).toBe('connecting');
+
+    // Now getToken() resolves -> ws3 connects, authenticates, flushes queuedRpc once, and resolves cleanly.
+    resolveToken!('kdt1.x.y');
+    await flushMicrotasks();
+    const ws3 = FakeWS.last!;
+    expect(ws3).not.toBe(ws2);
+    ws3.open();
+    authOk(ws3);
+
+    const sentRename = ws3.sent.map((f) => JSON.parse(f)).find((e) => e.type === 'session.rename');
+    expect(sentRename).toBeDefined();
+    ws3.recv(makeEnvelope('session.rename.result', { ok: true }, { reply_to: sentRename.id }));
+    await expect(queuedRpc).resolves.toMatchObject({ type: 'session.rename.result' });
   });
 
   it('relay.rotate keeps resolving replies on the draining old socket and handles loss if old socket closes without replying', async () => {

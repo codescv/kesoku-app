@@ -640,4 +640,32 @@ describe('WorkoutSyncEngine: CAS, legacy engine, upgrade merge, workspace isolat
     expect(useWorkoutStore.getState().engineLegacy).toBe(true);
     expect(useWorkoutStore.getState().ownerKey).toBe(LOCAL_ONLY_OWNER);
   });
+
+  it('treats DISCONNECTED like OFFLINE/TIMEOUT: marks ambiguous write needsReadBeforeWrite and sets syncStatus offline', async () => {
+    await kvSet('workout_owner_key', 'ws_disc');
+    await workoutActions.hydrate();
+    const sess = workoutActions.startBlankSession('Disconnect Test')!;
+    const month = monthFromDate(sess.date);
+    const docKey = monthToDocKey(month);
+    await waitForPendingPersists();
+    setOnline(true, true);
+
+    // 1. DISCONNECTED during workspace.write marks doc dirty + needsReadBeforeWrite and sets syncStatus='offline'.
+    vi.spyOn(kesoku, 'rpc').mockRejectedValueOnce(new RpcError('DISCONNECTED', 'connection lost'));
+    await workoutSync.flushIfReady();
+    expect(useWorkoutStore.getState().syncStatus).toBe('offline');
+    const row = await getWorkoutDoc('ws_disc', docKey);
+    expect(row?.dirty).toBe(1);
+    expect(row?.needsReadBeforeWrite).toBe(true);
+
+    // 2. DISCONNECTED during probeAndSync sets syncStatus='offline' (not 'error').
+    vi.spyOn(kesoku, 'rpc').mockRejectedValueOnce(new RpcError('DISCONNECTED', 'connection lost'));
+    await workoutSync.probeAndSync();
+    expect(useWorkoutStore.getState().syncStatus).toBe('offline');
+
+    // 3. DISCONNECTED during pullSingleDoc returns reason:'offline'.
+    vi.spyOn(kesoku, 'rpc').mockRejectedValueOnce(new RpcError('DISCONNECTED', 'connection lost'));
+    const pullRes = await workoutSync.pullSingleDoc('ws_disc', docKey);
+    expect(pullRes).toEqual({ ok: false, reason: 'offline' });
+  });
 });

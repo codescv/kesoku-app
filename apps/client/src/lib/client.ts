@@ -624,7 +624,7 @@ export const kesoku = {
   },
 
   async setRole(sessionId: string, role: string): Promise<void> {
-    await kesoku.rpc('role.set', { session_id: sessionId, role }, { session_id: sessionId, retryOnReconnect: true });
+    await kesoku.rpc('role.set', { session_id: sessionId, role }, { session_id: sessionId });
     useStore.setState((st) => ({ sessions: { ...st.sessions, [sessionId]: { ...st.sessions[sessionId], role } } }));
   },
 
