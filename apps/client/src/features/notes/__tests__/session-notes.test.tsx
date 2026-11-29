@@ -460,12 +460,12 @@ describe('KesokuClient · session notes RPCs', () => {
     });
     actual.__test.setSocket({ send: vi.fn(() => 'req'), rpc } as never);
     const got = await actual.kesoku.getSessionNotes('s1');
-    expect(rpc).toHaveBeenCalledWith('session.notes.get', { session_id: 's1' }, {});
+    expect(rpc).toHaveBeenCalledWith('session.notes.get', { session_id: 's1' }, { retryOnReconnect: true });
     expect(got.content).toBe('远端内容');
     expect(useStore.getState().stateFiles.s1?.['notes.md']).toBe('远端内容');
 
     const put = await actual.kesoku.saveSessionNotes('s1', '');
-    expect(rpc).toHaveBeenCalledWith('session.notes.put', { session_id: 's1', content: '' }, {});
+    expect(rpc).toHaveBeenCalledWith('session.notes.put', { session_id: 's1', content: '' }, { retryOnReconnect: true });
     expect(put.bytes).toBe(0);
     expect(useStore.getState().stateFiles.s1?.['notes.md']).toBeUndefined();
 

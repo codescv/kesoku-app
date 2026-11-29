@@ -202,7 +202,7 @@ describe('client API', () => {
     expect(useStore.getState().policies.policies.jp_classroom).toBe('confirm_only');
     await kesoku.setPolicy('jp_classroom', 'full');
     expect(useStore.getState().policies.policies.jp_classroom).toBe('full');
-    expect(rpc).toHaveBeenLastCalledWith('memory.policy.set', { mode_id: 'jp_classroom', memory_policy: 'full' }, {});
+    expect(rpc).toHaveBeenLastCalledWith('memory.policy.set', { mode_id: 'jp_classroom', memory_policy: 'full' }, { retryOnReconnect: true });
   });
 
   it('resolveProposal sends edited_ops only when given', async () => {
@@ -220,13 +220,17 @@ describe('client API', () => {
 
     rpc.mockResolvedValueOnce(makeEnvelope('mode.defaults.get.result', { defaults: { story_theater: { casting_policy: 'ask_all' } } }));
     const defaults = await kesoku.getModeDefaults();
-    expect(rpc).toHaveBeenLastCalledWith('mode.defaults.get', {}, {});
+    expect(rpc).toHaveBeenLastCalledWith('mode.defaults.get', {}, { retryOnReconnect: true });
     expect(defaults).toEqual({ story_theater: { casting_policy: 'ask_all' } });
     expect(useStore.getState().modeDefaults).toEqual({ story_theater: { casting_policy: 'ask_all' } });
 
     rpc.mockResolvedValueOnce(makeEnvelope('mode.defaults.set.result', { mode_id: 'story_theater', prefs: { casting_policy: 'auto_random' } }));
     const saved = await kesoku.setModeDefaults('story_theater', { casting_policy: 'auto_random' });
-    expect(rpc).toHaveBeenLastCalledWith('mode.defaults.set', { mode_id: 'story_theater', prefs: { casting_policy: 'auto_random' } }, {});
+    expect(rpc).toHaveBeenLastCalledWith(
+      'mode.defaults.set',
+      { mode_id: 'story_theater', prefs: { casting_policy: 'auto_random' } },
+      { retryOnReconnect: true },
+    );
     expect(saved).toEqual({ casting_policy: 'auto_random' });
     expect(useStore.getState().modeDefaults.story_theater).toEqual({ casting_policy: 'auto_random' });
 
@@ -236,7 +240,7 @@ describe('client API', () => {
       }),
     );
     const chars = await kesoku.listCharacters();
-    expect(rpc).toHaveBeenLastCalledWith('character.list', {}, {});
+    expect(rpc).toHaveBeenLastCalledWith('character.list', {}, { retryOnReconnect: true });
     expect(chars).toHaveLength(1);
     expect(useStore.getState().characters[0]?.ref).toBe('lin_shuang');
 
@@ -268,7 +272,7 @@ describe('client API', () => {
       return makeEnvelope(`${type}.result`, { ok: true });
     });
     await expect(kesoku.refreshAll()).resolves.toBeUndefined();
-    expect(rpc).toHaveBeenCalledWith('mode.defaults.get', {}, {});
+    expect(rpc).toHaveBeenCalledWith('mode.defaults.get', {}, { retryOnReconnect: true });
 
     rpc.mockImplementation(async (type: string) => {
       if (type === 'session.list') return makeEnvelope('session.list.result', { sessions: [] });

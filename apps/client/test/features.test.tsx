@@ -40,11 +40,11 @@ describe('Settings · 各模式记忆策略', () => {
     render(<MemoryPolicyCard />);
     const row = document.querySelector('.k-policy-row[data-mode="galgame"]')!;
     await act(async () => fireEvent.click(row.querySelector('[role="radio"]:nth-child(3)')!));
-    expect(rpc).toHaveBeenCalledWith('memory.policy.set', { mode_id: 'galgame', memory_policy: 'isolated' }, {});
+    expect(rpc).toHaveBeenCalledWith('memory.policy.set', { mode_id: 'galgame', memory_policy: 'isolated' }, { retryOnReconnect: true });
     expect(useStore.getState().policies.policies.galgame).toBe('isolated');
     expect((screen.getByText('恢复默认') as HTMLButtonElement).disabled).toBe(false);
     await act(async () => fireEvent.click(screen.getByText('恢复默认')));
-    expect(rpc).toHaveBeenLastCalledWith('memory.policy.set', { mode_id: 'galgame', memory_policy: 'confirm_only' }, {});
+    expect(rpc).toHaveBeenLastCalledWith('memory.policy.set', { mode_id: 'galgame', memory_policy: 'confirm_only' }, { retryOnReconnect: true });
   });
 
   it('memory.policy.updated from another device refreshes every entry point', () => {

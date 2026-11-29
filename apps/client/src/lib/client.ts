@@ -306,7 +306,11 @@ export const kesoku = {
     return socket;
   },
 
-  async rpc<T = Payload>(type: ClientToEngineType, payload: Payload, opts: { session_id?: string; timeoutMs?: number; noQueue?: boolean } = {}): Promise<T> {
+  async rpc<T = Payload>(
+    type: ClientToEngineType,
+    payload: Payload,
+    opts: { session_id?: string; timeoutMs?: number; noQueue?: boolean; retryOnReconnect?: boolean } = {},
+  ): Promise<T> {
     if (!socket) throw new RpcError('OFFLINE', t('client.notConnected'));
     const env = await socket.rpc(type, payload, opts);
     return env.payload as T;
@@ -319,7 +323,7 @@ export const kesoku = {
       kesoku.rpc<EngineToClientPayload<'persona.list.result'>>('persona.list', {}),
       kesoku.rpc<EngineToClientPayload<'user_profile.get.result'>>('user_profile.get', {}),
       kesoku.rpc<EngineToClientPayload<'memory.proposal.list.result'>>('memory.proposal.list', { status: 'pending', limit: 50 }),
-      kesoku.rpc<EngineToClientPayload<'mode.defaults.get.result'>>('mode.defaults.get', {}),
+      kesoku.rpc<EngineToClientPayload<'mode.defaults.get.result'>>('mode.defaults.get', {}, { retryOnReconnect: true }),
     ]);
     const [, pol, per, prof, props, mdefs] = results;
     if (pol.status === 'fulfilled') actions.setPolicies(pol.value);
@@ -332,11 +336,15 @@ export const kesoku = {
   async listSessions(): Promise<void> {
     const s = getState();
     const roleFilter = s.ui.roleFilter;
-    const res = await kesoku.rpc<EngineToClientPayload<'session.list.result'>>('session.list', {
-      all_channels: s.settings.allChannels,
-      role: roleFilter ?? undefined,
-      limit: 50,
-    });
+    const res = await kesoku.rpc<EngineToClientPayload<'session.list.result'>>(
+      'session.list',
+      {
+        all_channels: s.settings.allChannels,
+        role: roleFilter ?? undefined,
+        limit: 50,
+      },
+      { retryOnReconnect: true },
+    );
     actions.setSessions(res.sessions, true);
     const nextSessions = getState().sessions;
     void reconcileSessionsInDb(nextSessions, roleFilter).catch(() => {});
@@ -369,7 +377,7 @@ export const kesoku = {
     }
     // Skip session.open only when messages AND state files (game/games.json for modes) are already loaded.
     if (!opts.force && getState().items[sessionId]?.length && hasSessionState(sessionId) && tracked.has(sessionId)) return;
-    const snap = await kesoku.rpc<EngineToClientPayload<'session.snapshot'>>('session.open', { session_id: sessionId });
+    const snap = await kesoku.rpc<EngineToClientPayload<'session.snapshot'>>('session.open', { session_id: sessionId }, { retryOnReconnect: true });
     actions.applySnapshot(snap);
     tracked.add(sessionId);
     schedulePersist(sessionId);
@@ -567,6 +575,7 @@ export const kesoku = {
     const res = await kesoku.rpc<EngineToClientPayload<'mode.defaults.get.result'>>(
       'mode.defaults.get',
       modeId ? { mode_id: modeId } : {},
+      { retryOnReconnect: true },
     );
     const defaults = res?.defaults ?? {};
     actions.setModeDefaults(defaults, !modeId);
@@ -574,14 +583,18 @@ export const kesoku = {
   },
 
   async setModeDefaults(modeId: ModeId, prefs: Payload): Promise<Record<string, unknown>> {
-    const res = await kesoku.rpc<EngineToClientPayload<'mode.defaults.set.result'>>('mode.defaults.set', { mode_id: modeId, prefs });
+    const res = await kesoku.rpc<EngineToClientPayload<'mode.defaults.set.result'>>(
+      'mode.defaults.set',
+      { mode_id: modeId, prefs },
+      { retryOnReconnect: true },
+    );
     const merged = res?.prefs ?? { ...(getState().modeDefaults[modeId] ?? {}), ...prefs };
     actions.setModeDefaultPrefs(modeId, merged);
     return merged;
   },
 
   async listCharacters(): Promise<RegisteredCharacter[]> {
-    const res = await kesoku.rpc<EngineToClientPayload<'character.list.result'>>('character.list', {});
+    const res = await kesoku.rpc<EngineToClientPayload<'character.list.result'>>('character.list', {}, { retryOnReconnect: true });
     const characters = Array.isArray(res?.characters) ? res.characters : [];
     actions.setCharacters(characters);
     return characters;
@@ -607,11 +620,11 @@ export const kesoku = {
       return;
     }
     actions.setLlmOverride(sessionId, o);
-    await kesoku.rpc('model.set', { session_id: sessionId, llm_override: o }, { session_id: sessionId }).catch(() => {});
+    await kesoku.rpc('model.set', { session_id: sessionId, llm_override: o }, { session_id: sessionId, retryOnReconnect: true }).catch(() => {});
   },
 
   async setRole(sessionId: string, role: string): Promise<void> {
-    await kesoku.rpc('role.set', { session_id: sessionId, role }, { session_id: sessionId });
+    await kesoku.rpc('role.set', { session_id: sessionId, role }, { session_id: sessionId, retryOnReconnect: true });
     useStore.setState((st) => ({ sessions: { ...st.sessions, [sessionId]: { ...st.sessions[sessionId], role } } }));
   },
 
@@ -624,11 +637,12 @@ export const kesoku = {
       useStore.setState((st) => ({ sessions: st.sessions[sessionId] ? { ...st.sessions, [sessionId]: { ...st.sessions[sessionId]!, title: t } } : st.sessions }));
     setTitle(title);
     try {
-      await kesoku.rpc('session.rename', { session_id: sessionId, title });
+      await kesoku.rpc('session.rename', { session_id: sessionId, title }, { retryOnReconnect: true });
       actions.toast(t('client.renamedSession'));
-    } catch {
+    } catch (err) {
       if (prev !== undefined) setTitle(prev);
-      actions.toast(t('client.renameSessionFailed'), 'error');
+      const msg = err instanceof RpcError && err.code ? `${t('client.renameSessionFailed')} (${err.code})` : t('client.renameSessionFailed');
+      actions.toast(msg, 'error');
     }
   },
 
@@ -643,27 +657,36 @@ export const kesoku = {
       await kesoku.rpc('session.delete', { session_id: sessionId });
       void purgeSessionFromDb(sessionId).catch(() => {});
       actions.toast(t('client.deletedSession'));
-    } catch {
+    } catch (err) {
       if (prev) actions.setSessions([prev]);
       if (wasCurrent) {
         useStore.setState({ currentSessionId: sessionId });
         actions.setUi({ launchpad: false });
       }
-      actions.toast(t('client.deleteSessionFailed'), 'error');
+      const msg = err instanceof RpcError && err.code ? `${t('client.deleteSessionFailed')} (${err.code})` : t('client.deleteSessionFailed');
+      actions.toast(msg, 'error');
     }
   },
 
   // ── session pinned notes (`notes.md`, injected as <context name="notes"> every turn) ──
   /** Fetch the session's pinned notes and mirror them into `stateFiles[sid]['notes.md']`. */
   async getSessionNotes(sessionId: string): Promise<EngineToClientPayload<'session.notes.get.result'>> {
-    const res = await kesoku.rpc<EngineToClientPayload<'session.notes.get.result'>>('session.notes.get', { session_id: sessionId });
+    const res = await kesoku.rpc<EngineToClientPayload<'session.notes.get.result'>>(
+      'session.notes.get',
+      { session_id: sessionId },
+      { retryOnReconnect: true },
+    );
     actions.setSessionNotes(sessionId, String(res?.content ?? ''));
     return res;
   },
 
   /** Overwrite the session's pinned notes (empty string clears them) and mirror the saved content locally. */
   async saveSessionNotes(sessionId: string, content: string): Promise<EngineToClientPayload<'session.notes.put.result'>> {
-    const res = await kesoku.rpc<EngineToClientPayload<'session.notes.put.result'>>('session.notes.put', { session_id: sessionId, content });
+    const res = await kesoku.rpc<EngineToClientPayload<'session.notes.put.result'>>(
+      'session.notes.put',
+      { session_id: sessionId, content },
+      { retryOnReconnect: true },
+    );
     actions.setSessionNotes(sessionId, typeof res?.content === 'string' ? res.content : content);
     return res;
   },
@@ -673,7 +696,7 @@ export const kesoku = {
     const prev = getState().policies.policies[modeId];
     actions.setPolicyOptimistic(modeId, policy);
     try {
-      await kesoku.rpc('memory.policy.set', { mode_id: modeId, memory_policy: policy });
+      await kesoku.rpc('memory.policy.set', { mode_id: modeId, memory_policy: policy }, { retryOnReconnect: true });
     } catch {
       if (prev) actions.setPolicyOptimistic(modeId, prev);
       actions.toast(t('policy.saveFailedRollback'), 'error');

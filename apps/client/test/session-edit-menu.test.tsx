@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { makeEnvelope } from '@kesoku/protocol';
 import { initialState, useStore } from '../src/lib/store';
 import { APP_VERSION, __test, kesoku } from '../src/lib/client';
-import type { KesokuSocket } from '../src/lib/ws';
+import { RpcError, type KesokuSocket } from '../src/lib/ws';
 import { RECENT_SESSIONS_LIMIT, SessionPanel } from '../src/features/session/SessionPanel';
 import { SettingsScreen, compareSemver } from '../src/features/settings/SettingsScreen';
 import { ImageLightbox } from '../src/app/Shell';
@@ -210,7 +210,7 @@ describe('session long-press & right-click edit menu (v0.1.17)', () => {
     expect(useStore.getState().sessions.s1!.title).toBe('日语课堂');
     expect(screen.queryByTestId('session-edit-menu')).toBeNull();
     await flush();
-    expect(rpc).toHaveBeenCalledWith('session.rename', { session_id: 's1', title: '日语课堂' }, {});
+    expect(rpc).toHaveBeenCalledWith('session.rename', { session_id: 's1', title: '日语课堂' }, { retryOnReconnect: true });
     expect(useStore.getState().toasts.map((t) => t.text)).toContain('已重命名对话');
     expect(onNavigate).not.toHaveBeenCalled();
     expect(screen.getByText('日语课堂')).toBeTruthy();
@@ -527,6 +527,17 @@ describe('kesoku.renameSession / deleteSession rollback (v0.1.13)', () => {
     expect(useStore.getState().toasts.find((t) => t.text === '重命名对话失败')?.tone).toBe('error');
   });
 
+  it('rename failure surfaces RpcError code in the error toast', async () => {
+    const rpc = vi.fn(async () => {
+      throw new RpcError('DISCONNECTED', 'connection lost');
+    });
+    __test.setSocket({ send: vi.fn(() => 'req'), rpc } as unknown as KesokuSocket);
+    await kesoku.renameSession('s1', '新名字');
+    expect(rpc).toHaveBeenCalledWith('session.rename', { session_id: 's1', title: '新名字' }, { retryOnReconnect: true });
+    expect(useStore.getState().sessions.s1!.title).toBe('Interactive Japanese Classroom');
+    expect(useStore.getState().toasts.find((t) => t.text === '重命名对话失败 (DISCONNECTED)')?.tone).toBe('error');
+  });
+
   it('rename with a blank title is a no-op', async () => {
     const rpc = fakeSocket();
     await kesoku.renameSession('s1', '   ');
@@ -541,5 +552,17 @@ describe('kesoku.renameSession / deleteSession rollback (v0.1.13)', () => {
     expect(useStore.getState().sessions.s1?.title).toBe('Interactive Japanese Classroom');
     expect(useStore.getState().currentSessionId).toBe('s1');
     expect(useStore.getState().toasts.find((t) => t.text === '删除对话失败')?.tone).toBe('error');
+  });
+
+  it('delete failure surfaces RpcError code in the error toast', async () => {
+    const rpc = vi.fn(async () => {
+      throw new RpcError('TIMEOUT', 'session.delete timed out');
+    });
+    __test.setSocket({ send: vi.fn(() => 'req'), rpc } as unknown as KesokuSocket);
+    useStore.setState({ currentSessionId: 's1' });
+    await kesoku.deleteSession('s1');
+    expect(useStore.getState().sessions.s1?.title).toBe('Interactive Japanese Classroom');
+    expect(useStore.getState().currentSessionId).toBe('s1');
+    expect(useStore.getState().toasts.find((t) => t.text === '删除对话失败 (TIMEOUT)')?.tone).toBe('error');
   });
 });

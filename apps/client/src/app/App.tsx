@@ -185,19 +185,79 @@ export function App() {
 
   // Background: disconnect 30 s after hide (native), resume + sync on foreground (never switch screens).
   useEffect(() => {
-    let t: ReturnType<typeof setTimeout> | null = null;
-    const onVis = () => {
-      if (document.visibilityState === 'hidden') {
-        if (isNative()) t = setTimeout(() => kesoku.suspend(), 30_000);
-      } else {
-        if (t) clearTimeout(t);
-        t = null;
-        kesoku.resume();
-        void workoutSync.onForeground();
-      }
+    let suspendTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+    let appStateHandle: { remove?: () => void | Promise<void> } | null = null;
+
+    const scheduleSuspend = () => {
+      if (!isNative() || suspendTimer) return;
+      suspendTimer = setTimeout(() => {
+        suspendTimer = null;
+        kesoku.suspend();
+      }, 30_000);
     };
+    const onForeground = () => {
+      if (suspendTimer) {
+        clearTimeout(suspendTimer);
+        suspendTimer = null;
+      }
+      kesoku.resume();
+      void workoutSync.onForeground();
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') scheduleSuspend();
+      else onForeground();
+    };
+    const onPageShow = () => {
+      if (document.visibilityState !== 'hidden') onForeground();
+    };
+    const onOnline = () => {
+      if (document.visibilityState !== 'hidden') kesoku.resume();
+    };
+
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
+
+    if (isNative()) {
+      const capApp = (
+        window as unknown as {
+          Capacitor?: {
+            Plugins?: {
+              App?: {
+                addListener?: (
+                  event: 'appStateChange',
+                  cb: (state: { isActive: boolean }) => void,
+                ) => Promise<{ remove?: () => void | Promise<void> }> | { remove?: () => void | Promise<void> };
+              };
+            };
+          };
+        }
+      ).Capacitor?.Plugins?.App;
+      if (typeof capApp?.addListener === 'function') {
+        void Promise.resolve(
+          capApp.addListener('appStateChange', ({ isActive }) => {
+            if (isActive) onForeground();
+            else scheduleSuspend();
+          }),
+        )
+          .then((handle) => {
+            if (disposed) void handle?.remove?.();
+            else appStateHandle = handle;
+          })
+          .catch(() => {});
+      }
+    }
+
+    return () => {
+      disposed = true;
+      if (suspendTimer) clearTimeout(suspendTimer);
+      suspendTimer = null;
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+      void appStateHandle?.remove?.();
+    };
   }, []);
 
   if (!booted || auth === 'unknown') return <div className="k-boot" aria-busy="true" />;

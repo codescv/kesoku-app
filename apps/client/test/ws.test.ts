@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeEnvelope } from '@kesoku/protocol';
-import { KesokuSocket, RpcError } from '../src/lib/ws';
+import { KesokuSocket, RpcError, type SocketOptions } from '../src/lib/ws';
 
 class FakeWS {
   static last: FakeWS | null = null;
   static all: FakeWS[] = [];
   readyState = 0;
   sent: string[] = [];
+  closed = false;
+  throwOnSend = false;
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: string }) => void) | null = null;
   onclose: ((e: { code: number }) => void) | null = null;
@@ -16,9 +18,11 @@ class FakeWS {
     FakeWS.all.push(this);
   }
   send(d: string) {
+    if (this.throwOnSend) throw new Error('broken pipe');
     this.sent.push(d);
   }
   close(code = 1000) {
+    this.closed = true;
     this.readyState = 3;
     this.onclose?.({ code });
   }
@@ -33,10 +37,17 @@ class FakeWS {
 
 afterEach(() => {
   FakeWS.all = [];
+  FakeWS.last = null;
   vi.useRealTimers();
 });
 
-async function connect(token: string | null = 'kdt1.x.y') {
+async function flushMicrotasks() {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+async function connect(token: string | null = 'kdt1.x.y', extra: Partial<SocketOptions> = {}) {
   const statuses: string[] = [];
   const envs: string[] = [];
   const s = new KesokuSocket({
@@ -46,32 +57,37 @@ async function connect(token: string | null = 'kdt1.x.y') {
     onEnvelope: (e) => envs.push(e.type),
     onStatus: (st) => statuses.push(st),
     WebSocketImpl: FakeWS as unknown as typeof WebSocket,
-    rpcTimeoutMs: 1000,
+    rpcTimeoutMs: 10_000,
+    resumeProbeTimeoutMs: 1_000,
+    ...extra,
   });
   s.start();
-  await Promise.resolve();
-  await Promise.resolve();
+  await flushMicrotasks();
   const ws = FakeWS.last!;
   ws.open();
   return { s, ws, statuses, envs };
 }
 
+function authOk(ws: FakeWS) {
+  ws.recv(makeEnvelope('auth.ok', { device_id: 'dev_abcdefghij', engine_online: true, server_ts: 1 }));
+}
+
 describe('KesokuSocket', () => {
   it('sends auth.hello as the first frame (token only when present)', async () => {
     const { ws } = await connect();
-    const hello = JSON.parse(ws.sent[0]);
+    const hello = JSON.parse(ws.sent[0]!);
     expect(hello.type).toBe('auth.hello');
     expect(hello.payload.device_token).toBe('kdt1.x.y');
     expect(hello.payload.client.platform).toBe('web');
     const { ws: ws2 } = await connect(null);
-    expect(JSON.parse(ws2.sent[0]).payload.device_token).toBeUndefined();
+    expect(JSON.parse(ws2.sent[0]!).payload.device_token).toBeUndefined();
   });
 
   it('queues frames until auth.ok then flushes', async () => {
     const { s, ws, statuses } = await connect();
     s.send('session.list', {});
     expect(ws.sent).toHaveLength(1);
-    ws.recv(makeEnvelope('auth.ok', { device_id: 'dev_abcdefghij', engine_online: true, server_ts: 1 }));
+    authOk(ws);
     expect(statuses).toContain('online');
     expect(ws.sent.map((f) => JSON.parse(f).type).filter((t) => t !== 'ping')).toEqual(['auth.hello', 'session.list']);
     expect(s.deviceId).toBe('dev_abcdefghij');
@@ -79,7 +95,7 @@ describe('KesokuSocket', () => {
 
   it('pairs rpc replies by reply_to and rejects on error', async () => {
     const { s, ws } = await connect();
-    ws.recv(makeEnvelope('auth.ok', { device_id: 'dev_abcdefghij', engine_online: true, server_ts: 1 }));
+    authOk(ws);
     const p = s.rpc('session.open', { session_id: 'a' });
     const req = JSON.parse(ws.sent.at(-1)!);
     ws.recv(makeEnvelope('session.snapshot', { ok: 1 }, { reply_to: req.id }));
@@ -90,10 +106,25 @@ describe('KesokuSocket', () => {
     await expect(p2).rejects.toBeInstanceOf(RpcError);
   });
 
-  it('4401 close → unauthorized (no reconnect loop)', async () => {
-    const { ws, statuses } = await connect();
+  it('4401 close → unauthorized (no reconnect loop), rejects pending RPCs and clears queue', async () => {
+    const { s, ws, statuses } = await connect();
+    // Queue an RPC before auth.ok, then close with 4401.
+    const queuedRpc = s.rpc('session.list', {}, { retryOnReconnect: true });
+    // Also test an in-flight RPC after auth.ok on a second socket.
     ws.close(4401);
+    await expect(queuedRpc).rejects.toMatchObject({ name: 'RpcError', code: 'UNAUTHORIZED' });
     expect(statuses.at(-1)).toBe('unauthorized');
+
+    const { s: s2, ws: ws2 } = await connect();
+    authOk(ws2);
+    const inflight = s2.rpc('session.rename', { session_id: 's1', title: 'X' }, { retryOnReconnect: true });
+    ws2.close(4401);
+    await expect(inflight).rejects.toMatchObject({ name: 'RpcError', code: 'UNAUTHORIZED' });
+    // Calling resume after unauthorized does not open a new socket or flush old queued frames.
+    const countBefore = FakeWS.all.length;
+    s2.resume();
+    await flushMicrotasks();
+    expect(FakeWS.all.length).toBe(countBefore);
   });
 
   it('abnormal close schedules a reconnect with backoff', async () => {
@@ -114,17 +145,179 @@ describe('KesokuSocket', () => {
     });
     expect(() => s.send('workspace.write', { path: 'a.json', content: '{}' }, { noQueue: true })).toThrow(RpcError);
     // After auth.ok, nothing queued from those noQueue calls should be flushed
-    ws.recv(makeEnvelope('auth.ok', { device_id: 'dev_abcdefghij', engine_online: true, server_ts: 1 }));
+    authOk(ws);
     expect(ws.sent.map((f) => JSON.parse(f).type).filter((t) => t !== 'ping')).toEqual(['auth.hello']);
   });
 
-  it('relay.rotate opens a new leg while the old one drains', async () => {
-    const { ws } = await connect();
-    ws.recv(makeEnvelope('auth.ok', { device_id: 'dev_abcdefghij', engine_online: true, server_ts: 1 }));
-    const n = FakeWS.all.length;
-    ws.recv(makeEnvelope('relay.rotate', { grace_ms: 3000 }));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(FakeWS.all.length).toBe(n + 1);
+  it('resume() while online sends a ping probe and keeps the socket open when pong arrives', async () => {
+    vi.useFakeTimers();
+    const { s, ws } = await connect('kdt1.x.y', { resumeProbeTimeoutMs: 1_500 });
+    authOk(ws);
+    // Drain the initial auth.ok latency ping.
+    ws.recv(makeEnvelope('pong', { server_ts: 2 }));
+    const beforePings = ws.sent.filter((f) => JSON.parse(f).type === 'ping').length;
+    const beforeSockets = FakeWS.all.length;
+
+    s.resume();
+    // Duplicate resume while probe is active should not emit a second ping.
+    s.resume();
+    const afterPings = ws.sent.filter((f) => JSON.parse(f).type === 'ping').length;
+    expect(afterPings).toBe(beforePings + 1);
+
+    // Reply arrives before timeout → socket stays open and no reconnect occurs.
+    ws.recv(makeEnvelope('pong', { server_ts: 3 }));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(FakeWS.all.length).toBe(beforeSockets);
+    expect(ws.closed).toBe(false);
+    expect(s.state).toBe('online');
+  });
+
+  it('resume() while online detects a zombie socket after resumeProbeTimeoutMs, reconnects, and replays retryOnReconnect RPC', async () => {
+    vi.useFakeTimers();
+    const { s, ws: ws1 } = await connect('kdt1.x.y', { resumeProbeTimeoutMs: 1_500, rpcTimeoutMs: 20_000 });
+    authOk(ws1);
+    ws1.recv(makeEnvelope('pong', { server_ts: 2 }));
+
+    // In-flight retryable RPC (e.g. session.rename) sent into the half-open zombie socket.
+    const renamePromise = s.rpc('session.rename', { session_id: 's1', title: 'Renamed' }, { retryOnReconnect: true });
+    const req1 = JSON.parse(ws1.sent.at(-1)!);
+    expect(req1.type).toBe('session.rename');
+
+    // Foreground wake probes the zombie socket; no pong ever arrives.
+    s.resume();
+    await vi.advanceTimersByTimeAsync(1_500);
+    await flushMicrotasks();
+
+    expect(ws1.closed).toBe(true);
+    expect(FakeWS.all.length).toBe(2);
+
+    const ws2 = FakeWS.last!;
+    expect(ws2).not.toBe(ws1);
+    ws2.open();
+    authOk(ws2);
+
+    // Replayed automatically on ws2 with the exact same request id!
+    const replayed = ws2.sent.map((f) => JSON.parse(f)).find((e) => e.type === 'session.rename');
+    expect(replayed).toBeDefined();
+    expect(replayed.id).toBe(req1.id);
+    expect(replayed.payload).toEqual({ session_id: 's1', title: 'Renamed' });
+
+    ws2.recv(makeEnvelope('session.rename.result', { ok: true, session_id: 's1', title: 'Renamed' }, { reply_to: req1.id }));
+    await expect(renamePromise).resolves.toMatchObject({
+      type: 'session.rename.result',
+      payload: { ok: true, session_id: 's1', title: 'Renamed' },
+    });
+  });
+
+  it('resume() while online immediately reconnects if underlying ws is no longer OPEN', async () => {
+    const { s, ws: ws1 } = await connect();
+    authOk(ws1);
+    ws1.readyState = 3; // Closed without delivering onclose
+    const before = FakeWS.all.length;
+
+    s.resume();
+    await flushMicrotasks();
+
+    expect(FakeWS.all.length).toBe(before + 1);
+    expect(FakeWS.last).not.toBe(ws1);
+  });
+
+  it('ws.onclose fast-fails non-retryable in-flight RPCs with DISCONNECTED instead of waiting for rpcTimeoutMs', async () => {
+    vi.useFakeTimers();
+    const { s, ws } = await connect('kdt1.x.y', { rpcTimeoutMs: 20_000 });
+    authOk(ws);
+
+    const p = s.rpc('session.delete', { session_id: 's1' });
+    ws.close(1006);
+
+    // Rejects immediately without advancing timers toward 20s timeout.
+    await expect(p).rejects.toMatchObject({ name: 'RpcError', code: 'DISCONNECTED' });
+  });
+
+  it('retryOnReconnect RPCs retry at most once (second disconnect rejects with DISCONNECTED)', async () => {
+    vi.useFakeTimers();
+    const { s, ws: ws1 } = await connect('kdt1.x.y', { rpcTimeoutMs: 20_000 });
+    authOk(ws1);
+
+    const p = s.rpc('session.rename', { session_id: 's1', title: 'Once' }, { retryOnReconnect: true });
+    const reqId = JSON.parse(ws1.sent.at(-1)!).id;
+
+    // First disconnect: re-queued for replay.
+    ws1.close(1006);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await flushMicrotasks();
+
+    const ws2 = FakeWS.last!;
+    expect(ws2).not.toBe(ws1);
+    ws2.open();
+    authOk(ws2);
+
+    const replayed = ws2.sent.map((f) => JSON.parse(f)).filter((e) => e.id === reqId);
+    expect(replayed).toHaveLength(1);
+
+    // Second disconnect while still unanswered: must reject with DISCONNECTED (no infinite retry).
+    ws2.close(1006);
+    await expect(p).rejects.toMatchObject({ name: 'RpcError', code: 'DISCONNECTED' });
+  });
+
+  it('synchronous ws.send() throw treats socket as lost, replays retryOnReconnect RPC and fast-fails non-retryable RPC', async () => {
+    const { s, ws: ws1 } = await connect();
+    authOk(ws1);
+    ws1.throwOnSend = true;
+
+    const retryable = s.rpc('session.rename', { session_id: 's1', title: 'SyncThrow' }, { retryOnReconnect: true });
+    await flushMicrotasks();
+    expect(ws1.closed).toBe(true);
+    const ws2 = FakeWS.last!;
+    expect(ws2).not.toBe(ws1);
+    ws2.open();
+    authOk(ws2);
+    const replayed = ws2.sent.map((f) => JSON.parse(f)).find((e) => e.type === 'session.rename');
+    expect(replayed).toBeDefined();
+    ws2.recv(makeEnvelope('session.rename.result', { ok: true }, { reply_to: replayed.id }));
+    await expect(retryable).resolves.toMatchObject({ type: 'session.rename.result' });
+
+    // Non-retryable RPC on synchronous send throw rejects immediately with DISCONNECTED.
+    ws2.throwOnSend = true;
+    const nonRetryable = s.rpc('session.delete', { session_id: 's1' });
+    await expect(nonRetryable).rejects.toMatchObject({ name: 'RpcError', code: 'DISCONNECTED' });
+  });
+
+  it('relay.rotate keeps resolving replies on the draining old socket and handles loss if old socket closes without replying', async () => {
+    const { s, ws: oldWs } = await connect();
+    authOk(oldWs);
+
+    // Three in-flight RPCs on oldWs before relay.rotate:
+    // 1. Answered on oldWs during grace
+    // 2. Retryable RPC left unanswered when oldWs closes
+    // 3. Non-retryable RPC left unanswered when oldWs closes
+    const answeredDuringGrace = s.rpc('session.open', { session_id: 's1' });
+    const id1 = JSON.parse(oldWs.sent.at(-1)!).id;
+    const lostRetryable = s.rpc('session.rename', { session_id: 's1', title: 'RotateRetry' }, { retryOnReconnect: true });
+    const id2 = JSON.parse(oldWs.sent.at(-1)!).id;
+    const lostNonRetryable = s.rpc('session.delete', { session_id: 's2' });
+
+    oldWs.recv(makeEnvelope('relay.rotate', { grace_ms: 3000 }));
+    await flushMicrotasks();
+    expect(FakeWS.all.length).toBe(2);
+    const newWs = FakeWS.last!;
+    newWs.open();
+    authOk(newWs);
+
+    // Reply for id1 arrives on the draining oldWs during grace -> resolves cleanly!
+    oldWs.recv(makeEnvelope('session.snapshot', { ok: 1 }, { reply_to: id1 }));
+    await expect(answeredDuringGrace).resolves.toMatchObject({ type: 'session.snapshot' });
+
+    // Now oldWs closes without answering id2 or lostNonRetryable.
+    oldWs.close(1000);
+
+    // Non-retryable RPC fast-fails immediately with DISCONNECTED.
+    await expect(lostNonRetryable).rejects.toMatchObject({ name: 'RpcError', code: 'DISCONNECTED' });
+
+    // Retryable RPC flushes immediately onto already-online newWs and resolves when answered!
+    const replayed = newWs.sent.map((f) => JSON.parse(f)).find((e) => e.id === id2);
+    expect(replayed).toBeDefined();
+    newWs.recv(makeEnvelope('session.rename.result', { ok: true }, { reply_to: id2 }));
+    await expect(lostRetryable).resolves.toMatchObject({ type: 'session.rename.result' });
   });
 });
