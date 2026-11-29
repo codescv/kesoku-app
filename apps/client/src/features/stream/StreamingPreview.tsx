@@ -100,20 +100,59 @@ function fmtSec(ms: number) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+function activeToolTitle(events: readonly TurnEvent[]): string | undefined {
+  const done = new Set<string>();
+  for (const e of events) {
+    if (e.kind === 'tool_result') {
+      const tcId = (e as { tool_call_message_id?: string }).tool_call_message_id;
+      if (tcId) done.add(tcId);
+      if (e.message_id) done.add(e.message_id);
+    }
+  }
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.kind !== 'tool_call') continue;
+    if (e.status && e.status !== 'running') continue;
+    if (e.message_id && done.has(e.message_id)) continue;
+    return e.title;
+  }
+  return undefined;
+}
+
 /** `▸ Thinking & Tools · 1.1s` — collapsed by default; live timer + current tool while running. */
-export function ThinkingPill({ events, running, startedAt, thought }: { events: TurnEvent[]; running: boolean; startedAt?: number; thought?: string }) {
+export function ThinkingPill({
+  events,
+  running,
+  startedAt,
+  durationMs,
+  runningTool,
+  thought,
+}: {
+  events: TurnEvent[];
+  running: boolean;
+  startedAt?: number;
+  durationMs?: number;
+  runningTool?: string;
+  thought?: string;
+}) {
   const tr = useT();
   const [open, setOpen] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(t);
-  }, [running]);
+  }, [running, startedAt]);
   if (!events.length && !thought && !running) return null;
-  const first = events[0]?.ts ?? startedAt ?? now;
-  const totalMs = running ? now - (startedAt ?? first) : events.reduce((a, e) => a + (e.elapsed_ms ?? 0), 0) || Math.max(0, (events[events.length - 1]?.ts ?? first) - first);
-  const current = running ? [...events].reverse().find((e) => e.kind === 'tool_call') : undefined;
+  const curNow = running ? Math.max(now, Date.now()) : now;
+  const first = events[0]?.ts ?? startedAt ?? curNow;
+  const totalMs = running
+    ? Math.max(0, curNow - (startedAt ?? first))
+    : durationMs !== undefined
+      ? Math.max(0, durationMs)
+      : events.reduce((a, e) => a + (e.elapsed_ms ?? 0), 0) || Math.max(0, (events[events.length - 1]?.ts ?? first) - first);
+  const currentTool = running ? (runningTool || activeToolTitle(events)) : undefined;
   return (
     <div className={'k-think' + (open ? ' is-open' : '')}>
       <button type="button" className="k-think-pill" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -123,7 +162,7 @@ export function ThinkingPill({ events, running, startedAt, thought }: { events: 
           {tr('stream.thinkingShort')}
         </span>{' '}
         · {fmtSec(totalMs)}
-        {current && <span className="k-think-tool"> · {current.title}</span>}
+        {currentTool && <span className="k-think-tool"> · {currentTool}</span>}
       </button>
       {open && (
         <ol className="k-think-timeline">

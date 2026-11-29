@@ -32,6 +32,7 @@ export interface StreamPreview {
   text: string;
   thought: string;
   startedAt: number;
+  thinkingMs?: number;
   interrupted?: boolean;
 }
 

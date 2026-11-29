@@ -106,6 +106,116 @@ describe('preview buffer (turn_id, round_id, offset)', () => {
     expect(fromActiveTurn({ turn_id: 't', round_id: 2, preview_text: 'abc' }, new Set(['t']))).toBeUndefined();
   });
 
+  it('fromActiveTurn computes startedAt from elapsed_ms, started_at, or prev.startedAt without resetting', () => {
+    const now = 1_700_000_050_000;
+    // 1. Prefer skew-free elapsed_ms over started_at and prev
+    const byElapsed = fromActiveTurn(
+      { turn_id: 't1', round_id: 0, preview_text: '', elapsed_ms: 8500, started_at: 1_700_000_000 },
+      none,
+      now,
+      { turn_id: 't1', round_id: 0, text: '', thought: 'hmm', startedAt: now - 1000 },
+    );
+    expect(byElapsed?.startedAt).toBe(now - 8500);
+    expect(byElapsed?.thought).toBe('hmm');
+    expect(byElapsed?.thinkingMs).toBeUndefined();
+
+    // 2. Fall back to started_at (epoch seconds -> ms, clamped to now)
+    const byStartedSec = fromActiveTurn(
+      { turn_id: 't1', round_id: 0, preview_text: '', started_at: 1_700_000_040 },
+      none,
+      now,
+    );
+    expect(byStartedSec?.startedAt).toBe(1_700_000_040_000);
+    const futureStarted = fromActiveTurn(
+      { turn_id: 't1', round_id: 0, preview_text: '', started_at: 1_700_000_099 },
+      none,
+      now,
+    );
+    expect(futureStarted?.startedAt).toBe(now);
+
+    // 3. Fall back to prev.startedAt on older engine without elapsed_ms/started_at
+    const prev = { turn_id: 't1', round_id: 0, text: '', thought: 'deep thought', startedAt: now - 12_300 };
+    const byPrev = fromActiveTurn({ turn_id: 't1', round_id: 0, preview_text: '' }, none, now, prev);
+    expect(byPrev?.startedAt).toBe(now - 12_300);
+    expect(byPrev?.thought).toBe('deep thought');
+
+    // Different round drops thought but still keeps prev.startedAt for the same turn
+    const nextRound = fromActiveTurn({ turn_id: 't1', round_id: 1, preview_text: '' }, none, now, prev);
+    expect(nextRound?.startedAt).toBe(now - 12_300);
+    expect(nextRound?.thought).toBe('');
+  });
+
+  it('fromActiveTurn restores frozen thinking_ms and handles null / fallback cases', () => {
+    const now = 1_700_000_050_000;
+    const explicit = fromActiveTurn(
+      { turn_id: 't1', round_id: 0, preview_text: 'hello', elapsed_ms: 9000, thinking_ms: 3400 },
+      none,
+      now,
+    );
+    expect(explicit?.thinkingMs).toBe(3400);
+
+    // Explicit null means still thinking (overrides prev.thinkingMs)
+    const unfreezes = fromActiveTurn(
+      { turn_id: 't1', round_id: 0, preview_text: '', elapsed_ms: 9000, thinking_ms: null },
+      none,
+      now,
+      { turn_id: 't1', round_id: 0, text: 'old', thought: '', startedAt: now - 9000, thinkingMs: 3400 },
+    );
+    expect(unfreezes?.thinkingMs).toBeUndefined();
+
+    // Preserves prev.thinkingMs on same turn + round when server omits thinking_ms
+    const preserved = fromActiveTurn(
+      { turn_id: 't1', round_id: 0, preview_text: 'hello world', elapsed_ms: 9000 },
+      none,
+      now,
+      { turn_id: 't1', round_id: 0, text: 'hello', thought: '', startedAt: now - 9000, thinkingMs: 2500 },
+    );
+    expect(preserved?.thinkingMs).toBe(2500);
+
+    // Cold restore with visible text and no thinking_ms freezes at now - startedAt
+    const inferred = fromActiveTurn(
+      { turn_id: 't1', round_id: 0, preview_text: 'hello', elapsed_ms: 6200 },
+      none,
+      now,
+    );
+    expect(inferred?.thinkingMs).toBe(6200);
+  });
+
+  it('applyDelta freezes thinkingMs on first non-whitespace text delta, ignores whitespace, and applyClear / new round unfreezes', () => {
+    // Start with thought at t=1000
+    let r = applyDelta(undefined, { turn_id: 't1', round_id: 0, offset: 0, delta: 'hmm', phase: 'thought' }, none, 1000);
+    expect(r.preview?.startedAt).toBe(1000);
+    expect(r.preview?.thinkingMs).toBeUndefined();
+
+    // Whitespace-only text delta does NOT freeze thinkingMs
+    r = applyDelta(r.preview, { turn_id: 't1', round_id: 0, offset: 0, delta: '  \n\t ' }, none, 2500);
+    expect(r.preview?.thinkingMs).toBeUndefined();
+
+    // First non-whitespace text delta freezes thinkingMs at now - startedAt
+    r = applyDelta(r.preview, { turn_id: 't1', round_id: 0, offset: 5, delta: 'Hello' }, none, 3200);
+    expect(r.preview?.thinkingMs).toBe(2200);
+
+    // Subsequent text deltas without server thinking_ms keep frozen thinkingMs
+    r = applyDelta(r.preview, { turn_id: 't1', round_id: 0, offset: 10, delta: ' world' }, none, 5000);
+    expect(r.preview?.thinkingMs).toBe(2200);
+
+    // Server-supplied thinking_ms is authoritative
+    r = applyDelta(r.preview, { turn_id: 't1', round_id: 0, offset: 16, delta: '!', thinking_ms: 1950 }, none, 6000);
+    expect(r.preview?.thinkingMs).toBe(1950);
+
+    // applyClear preserves startedAt and resets thinkingMs to undefined
+    const cleared = applyClear(r.preview, { turn_id: 't1', round_id: 0 }, none, 7000);
+    expect(cleared?.startedAt).toBe(1000);
+    expect(cleared?.thinkingMs).toBeUndefined();
+
+    // New round via applyDelta preserves startedAt and resets thinkingMs when round_id increments
+    const frozenAgain = applyDelta(cleared, { turn_id: 't1', round_id: 0, offset: 0, delta: 'r0' }, none, 8000);
+    expect(frozenAgain.preview?.thinkingMs).toBe(7000);
+    const nextRound = applyDelta(frozenAgain.preview, { turn_id: 't1', round_id: 1, offset: 0, delta: '  ' }, none, 9000);
+    expect(nextRound.preview?.startedAt).toBe(1000);
+    expect(nextRound.preview?.thinkingMs).toBeUndefined();
+  });
+
   it('frame batcher coalesces pushes into one flush per frame', () => {
     const cbs: Array<() => void> = [];
     const flush = vi.fn();

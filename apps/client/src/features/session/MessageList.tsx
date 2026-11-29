@@ -437,6 +437,7 @@ export function MessageList({
   const items = useStore((s) => s.items[sessionId] ?? EMPTY_ITEMS);
   const preview = useStore((s) => s.previews[sessionId]);
   const turnEvents = useStore((s) => s.turnEvents);
+  const turnThinkingMs = useStore((s) => s.turnThinkingMs);
   const proposalsAll = useStore((s) => s.proposals);
   const hasMore = useStore((s) => s.hasMoreHistory[sessionId]);
   const session = useStore((s) => s.sessions[sessionId]);
@@ -481,6 +482,12 @@ export function MessageList({
   const name = persona?.display_name ?? roleFallbackName(session?.role);
   const defaultRoleId = session?.role || fallbackRoleId(personas);
   const runningTool = preview && !preview.interrupted ? runningToolTitle(previewEvents) : undefined;
+  const hasOutput = Boolean(preview && preview.text.trim().length > 0);
+  const isThinkingRunning = Boolean(
+    preview &&
+      !preview.interrupted &&
+      (Boolean(runningTool) || (!hasOutput && (Boolean(preview.thought) || previewEvents.length > 0))),
+  );
 
   return (
     <>
@@ -563,7 +570,7 @@ export function MessageList({
             <div key={item.key} className="k-row k-row-assistant">
               <div className="k-assistant-meta">
                 <AssistantHeader roleId={rowRoleId} fallbackName={item.sender?.display_name ?? name} ts={item.ts} />
-                <ThinkingPill events={evs} running={false} />
+                <ThinkingPill events={evs} running={false} durationMs={item.turn_id ? turnThinkingMs[item.turn_id] : undefined} />
               </div>
               {item.segments?.length ? <SegmentList segments={item.segments} env={env} /> : item.text ? <Markdown text={item.text} /> : null}
               {byMessage.m.get(item.key)?.map((p) => <ProposalCard key={p.proposal_id} proposal={p} />) ?? null}
@@ -579,8 +586,10 @@ export function MessageList({
               <AssistantHeader roleId={defaultRoleId} fallbackName={name} />
               <ThinkingPill
                 events={previewEvents}
-                running={!preview.interrupted && (Boolean(preview.thought) || previewEvents.length > 0)}
+                running={isThinkingRunning}
                 startedAt={preview.startedAt}
+                durationMs={preview.thinkingMs}
+                runningTool={runningTool}
                 thought={preview.thought}
               />
             </div>

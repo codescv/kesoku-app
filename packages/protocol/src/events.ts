@@ -222,6 +222,7 @@ export const EngineToClient = {
       body: z.string().optional(),
       status: z.string().optional(),
       elapsed_ms: z.number().optional(),
+      ts: z.number().optional(),
     })
     .passthrough(),
   'message.final': z
@@ -232,6 +233,7 @@ export const EngineToClient = {
       raw_markdown: z.string().default(''),
       ts: z.number(),
       sender: SenderSchema.optional(),
+      thinking_ms: z.number().nonnegative().optional(),
     })
     .passthrough(),
   'media.pending': z.object({ placeholder_id: z.string(), message_id: z.string().optional(), kind: z.string(), label: z.string().default('') }).passthrough(),
@@ -271,6 +273,7 @@ export const EngineToClient = {
       offset: z.number().int().nonnegative(),
       delta: z.string(),
       phase: StreamPhase.default('text'),
+      thinking_ms: z.number().nonnegative().optional(),
     })
     .passthrough(),
   'stream.clear': z.object({ turn_id: z.string(), round_id: z.number().int().nonnegative() }).passthrough(),

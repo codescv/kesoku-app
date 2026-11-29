@@ -6,7 +6,7 @@ import { __test, kesoku } from '../src/lib/client';
 import type { KesokuSocket } from '../src/lib/ws';
 import { MessageList, runningToolTitle } from '../src/features/session/MessageList';
 import { GalgameStage } from '../src/features/modes';
-import { TypingIndicator } from '../src/features/stream/StreamingPreview';
+import { ThinkingPill, TypingIndicator } from '../src/features/stream/StreamingPreview';
 import type { ChatItem, TurnEvent } from '../src/lib/types';
 import { makeCtx } from './cards/ctx';
 
@@ -248,6 +248,301 @@ describe('<TypingIndicator /> & <MessageList />', () => {
     render(<MessageList sessionId="s1" modeId="chat" />);
     expect(document.querySelector('.k-row.is-streaming [data-testid="typing-indicator"]')?.textContent).toContain('正在执行 web_search…');
     expect(document.querySelector('.k-think-pill')).not.toBeNull();
+  });
+});
+
+describe('thinking timer lifecycle & reconnect persistence', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ticks while thinking/tools run, stops immediately on visible text, and keeps frozen duration after message.final', () => {
+    vi.useFakeTimers();
+    const t0 = 1_700_000_000_000;
+    vi.setSystemTime(t0);
+    seedSession();
+
+    act(() => {
+      actions.applySessionEvent('s1', 'message.user', { message_id: 'm1', client_msg_id: 'cm1', text: '查一下天气', ts: t0 / 1000 }, 1);
+      actions.applySessionEvent(
+        's1',
+        'turn.event',
+        { turn_id: 'm1', kind: 'tool_call', message_id: 'tc1', title: 'web_search', status: 'running', ts: t0 / 1000 },
+        2,
+      );
+    });
+
+    render(<MessageList sessionId="s1" modeId="chat" />);
+    const getPillText = () => document.querySelector('.k-think-pill')?.textContent ?? '';
+    expect(getPillText()).toContain('0.0s');
+    expect(getPillText()).toContain('web_search');
+
+    // Advance 1.5s while tool is running -> timer ticks to 1.5s
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(getPillText()).toContain('1.5s');
+    expect(getPillText()).toContain('web_search');
+
+    // Tool finishes (elapsed_ms: 400ms), model continues thinking before output -> tool chip clears, timer still ticks
+    act(() => {
+      actions.applySessionEvent(
+        's1',
+        'turn.event',
+        { turn_id: 'm1', kind: 'tool_result', message_id: 'tr1', tool_call_message_id: 'tc1', title: 'web_search', status: 'ok', elapsed_ms: 400, ts: (t0 + 1500) / 1000 },
+        3,
+      );
+      vi.advanceTimersByTime(1000);
+    });
+    expect(getPillText()).toContain('2.5s');
+    expect(getPillText()).not.toContain('web_search');
+
+    // Whitespace-only delta does NOT stop the timer
+    act(() => {
+      actions.applyStreamBatch([{ sid: 's1', type: 'stream.delta', payload: { turn_id: 'm1', round_id: 0, offset: 0, delta: '\n  ' } }]);
+      vi.advanceTimersByTime(500);
+    });
+    expect(getPillText()).toContain('3.0s');
+    expect(pv()?.thinkingMs).toBeUndefined();
+
+    // First non-whitespace text delta arrives at t0 + 3.0s -> freezes immediately
+    act(() => {
+      actions.applyStreamBatch([
+        { sid: 's1', type: 'stream.delta', payload: { turn_id: 'm1', round_id: 0, offset: 3, delta: '今天东京晴天', thinking_ms: 3000 } },
+      ]);
+    });
+    expect(pv()?.thinkingMs).toBe(3000);
+    expect(getPillText()).toContain('3.0s');
+
+    // Advance 4s while visible answer continues streaming -> timer MUST NOT advance
+    act(() => {
+      vi.advanceTimersByTime(4000);
+      actions.applyStreamBatch([
+        { sid: 's1', type: 'stream.delta', payload: { turn_id: 'm1', round_id: 0, offset: 9, delta: '，气温 22°C。', thinking_ms: 3000 } },
+      ]);
+    });
+    expect(getPillText()).toContain('3.0s');
+
+    // message.final arrives -> finalized assistant row preserves frozen 3.0s (does NOT jump to tool 0.4s)
+    act(() => {
+      actions.applySessionEvent(
+        's1',
+        'message.final',
+        {
+          message_id: 'a1',
+          turn_id: 'm1',
+          segments: [{ type: 'text', markdown: '今天东京晴天，气温 22°C。' }],
+          raw_markdown: '今天东京晴天，气温 22°C。',
+          ts: (t0 + 7000) / 1000,
+          thinking_ms: 3000,
+          sender: { kind: 'assistant', name: 'Kesoku', role_id: 'asuka' },
+        },
+        4,
+      );
+    });
+    expect(useStore.getState().turnThinkingMs.m1).toBe(3000);
+    expect(document.querySelector('.k-row.is-streaming')).toBeNull();
+    expect(getPillText()).toContain('3.0s');
+  });
+
+  it('resumes thinking timer when a new running tool_call arrives after partial text (multi-round)', () => {
+    vi.useFakeTimers();
+    const t0 = 1_700_000_000_000;
+    vi.setSystemTime(t0);
+    seedSession();
+
+    act(() => {
+      actions.applySessionEvent('s1', 'message.user', { message_id: 'm1', client_msg_id: 'cm1', text: '查一下', ts: t0 / 1000 }, 1);
+      actions.applyStreamBatch([{ sid: 's1', type: 'stream.delta', payload: { turn_id: 'm1', round_id: 0, offset: 0, delta: 'thinking', phase: 'thought' } }]);
+      vi.advanceTimersByTime(2000);
+      actions.applyStreamBatch([{ sid: 's1', type: 'stream.delta', payload: { turn_id: 'm1', round_id: 0, offset: 0, delta: '先看第一步' } }]);
+    });
+    expect(pv()?.thinkingMs).toBe(2000);
+
+    render(<MessageList sessionId="s1" modeId="chat" />);
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('2.0s');
+
+    // A second tool call begins -> thinkingMs unfreezes and timer resumes ticking from startedAt
+    act(() => {
+      vi.advanceTimersByTime(1500);
+      actions.applySessionEvent(
+        's1',
+        'turn.event',
+        { turn_id: 'm1', kind: 'tool_call', message_id: 'tc2', title: 'fetch_url', status: 'running', ts: (t0 + 3500) / 1000 },
+        2,
+      );
+    });
+    expect(pv()?.thinkingMs).toBeUndefined();
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('3.5s');
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('fetch_url');
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('4.5s');
+  });
+
+  it('restores accurate elapsed time and active_turn.events after simulated exit/re-enter (applySnapshot & applySyncDone)', () => {
+    vi.useFakeTimers();
+    const t0 = 1_700_000_000_000;
+    vi.setSystemTime(t0);
+    seedSession();
+
+    // Simulate cold reload / re-enter 12.4s into an active turn via session.snapshot
+    vi.setSystemTime(t0 + 12_400);
+    act(() => {
+      actions.applySnapshot({
+        session: { session_id: 's1', title: 'T', role: 'asuka', chatbot_id: 'app', updated_at: t0 / 1000 },
+        last_messages: [{ message_id: 'm1', role: 'user', ts: t0 / 1000, text: '复杂任务' }],
+        state_files: {},
+        active_turn: {
+          turn_id: 'm1',
+          round_id: 0,
+          preview_text: '',
+          started_at: t0 / 1000,
+          elapsed_ms: 12_400,
+          events: [
+            { turn_id: 'm1', kind: 'tool_call', message_id: 'tc1', title: 'code_exec', status: 'running', ts: (t0 + 1000) / 1000 },
+          ],
+        },
+        head_seq: 2,
+        origin_channel: 'app',
+      });
+    });
+
+    expect(useStore.getState().turnEvents.m1).toHaveLength(1);
+    expect(useStore.getState().turnEvents.m1[0].ts).toBe(t0 + 1000);
+
+    render(<MessageList sessionId="s1" modeId="chat" />);
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('12.4s');
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('code_exec');
+
+    // Advance 1.6s -> 14.0s
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('14.0s');
+
+    // Reconnect via sync.done without elapsed_ms (legacy engine) -> MUST NOT reset to 0.0s, and dedupes events
+    act(() => {
+      actions.applySyncDone({
+        session_id: 's1',
+        replayed_through_seq: 2,
+        head_seq: 2,
+        has_more: false,
+        active_turn: {
+          turn_id: 'm1',
+          round_id: 0,
+          preview_text: '',
+          events: [
+            { turn_id: 'm1', kind: 'tool_call', message_id: 'tc1', title: 'code_exec', status: 'running', ts: (t0 + 1000) / 1000 },
+          ],
+        },
+      });
+    });
+    expect(useStore.getState().turnEvents.m1).toHaveLength(1);
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('14.0s');
+
+    // Reconnect via sync.done after output started with frozen thinking_ms -> stays frozen at 15.2s
+    act(() => {
+      vi.advanceTimersByTime(3000);
+      actions.applySyncDone({
+        session_id: 's1',
+        replayed_through_seq: 3,
+        head_seq: 3,
+        has_more: false,
+        active_turn: {
+          turn_id: 'm1',
+          round_id: 0,
+          preview_text: '结果如下：',
+          elapsed_ms: 17_000,
+          thinking_ms: 15_200,
+          events: [
+            { turn_id: 'm1', kind: 'tool_call', message_id: 'tc1', title: 'code_exec', status: 'running', ts: (t0 + 1000) / 1000 },
+            { turn_id: 'm1', kind: 'tool_result', message_id: 'tr1', tool_call_message_id: 'tc1', title: 'code_exec', status: 'ok', elapsed_ms: 900, ts: (t0 + 1900) / 1000 },
+          ],
+        },
+      });
+    });
+    expect(useStore.getState().turnEvents.m1).toHaveLength(2);
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('15.2s');
+    expect(document.querySelector('.k-think-pill')?.textContent).not.toContain('code_exec');
+
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('15.2s');
+  });
+
+  it('ThinkingPill does not show an already-completed tool chip when runningTool is omitted', () => {
+    const evs = [
+      { turn_id: 't', kind: 'tool_call', message_id: 'tc1', title: 'search', status: 'running', ts: 1000 },
+      { turn_id: 't', kind: 'tool_result', message_id: 'tr1', tool_call_message_id: 'tc1', title: 'search', status: 'ok', ts: 2000 },
+    ] as TurnEvent[];
+    const { rerender } = render(<ThinkingPill events={evs.slice(0, 1)} running startedAt={1000} />);
+    expect(document.querySelector('.k-think-tool')?.textContent).toContain('search');
+
+    rerender(<ThinkingPill events={evs} running startedAt={1000} />);
+    expect(document.querySelector('.k-think-tool')).toBeNull();
+  });
+
+  it('mergeTurnEvents preserves longer live body when a clipped active_turn snapshot arrives', () => {
+    const fullBody = 'x'.repeat(2000);
+    const clippedBody = 'x'.repeat(500) + '…';
+    actions.applySessionEvent(
+      's1',
+      'turn.event',
+      { turn_id: 'm1', kind: 'tool_result', message_id: 'tr1', title: 'read_file', body: fullBody, status: 'ok', ts: 1_700_000_010 },
+      2,
+    );
+    actions.applySyncDone({
+      session_id: 's1',
+      replayed_through_seq: 2,
+      head_seq: 2,
+      has_more: false,
+      active_turn: {
+        turn_id: 'm1',
+        round_id: 0,
+        preview_text: '',
+        elapsed_ms: 5000,
+        events: [
+          { turn_id: 'm1', kind: 'tool_result', message_id: 'tr1', title: 'read_file', body: clippedBody, status: 'ok', ts: 1_700_000_010 },
+        ],
+      },
+    });
+    expect(useStore.getState().turnEvents.m1).toHaveLength(1);
+    expect(useStore.getState().turnEvents.m1[0].body).toBe(fullBody);
+  });
+
+  it('ThinkingPill computes fresh elapsed time immediately on running false->true transition without stale-now flash', () => {
+    vi.useFakeTimers();
+    const t0 = 1_700_000_000_000;
+    vi.setSystemTime(t0 + 1200);
+    const evs = [{ turn_id: 't', kind: 'tool_call', message_id: 'tc1', title: 'search', status: 'running', ts: t0 }] as TurnEvent[];
+
+    // Start frozen (running=false): internal `now` state is captured at t0 + 1200
+    const { rerender } = render(<ThinkingPill events={evs} running={false} startedAt={t0} durationMs={1200} />);
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('1.2s');
+
+    // Time advances while stopped; internal `now` stays at t0 + 1200
+    vi.setSystemTime(t0 + 4700);
+
+    // Flip running false -> true: should show 4.7s immediately (no stale 1.2s/0.0s flash)
+    rerender(<ThinkingPill events={evs} running={true} startedAt={t0} />);
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('4.7s');
+
+    // Keeps ticking cleanly
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('5.0s');
+
+    // Flip running true -> false: stops ticking and stays frozen
+    rerender(<ThinkingPill events={evs} running={false} startedAt={t0} durationMs={5000} />);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(document.querySelector('.k-think-pill')?.textContent).toContain('5.0s');
   });
 });
 

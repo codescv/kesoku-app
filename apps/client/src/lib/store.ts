@@ -79,6 +79,7 @@ export interface KesokuState {
   previews: Record<string, StreamPreview | undefined>;
   finalized: Set<string>;
   turnEvents: Record<string, TurnEvent[]>;
+  turnThinkingMs: Record<string, number>;
   lastSeq: Record<string, number>;
   headSeq: Record<string, number>;
   stateFiles: Record<string, Record<string, unknown>>;
@@ -142,6 +143,7 @@ export function initialState(): KesokuState {
     previews: {},
     finalized: new Set(),
     turnEvents: {},
+    turnThinkingMs: {},
     lastSeq: {},
     headSeq: {},
     stateFiles: {},
@@ -230,6 +232,47 @@ export function upsertItem(list: ChatItem[] | undefined, item: ChatItem): ChatIt
   return out.length > 1 && out[out.length - 2].ts > item.ts ? sortItems(out) : out;
 }
 
+/** Normalize an event timestamp (epoch seconds or ms) to epoch ms, falling back when missing/invalid. */
+export function normalizeEventTs(rawTs: unknown, fallback: number): number {
+  if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
+    if (rawTs > 1e12) return rawTs;
+    if (rawTs > 1e9) return rawTs * 1000;
+  }
+  return fallback;
+}
+
+/** Merge incoming `turn.event` entries into an existing list, deduping by `(message_id, kind)` and preserving `ts`. */
+export function mergeTurnEvents(existing: readonly TurnEvent[] | undefined, incoming: readonly TurnEvent[], now = Date.now()): TurnEvent[] {
+  const out = [...(existing ?? [])];
+  for (const raw of incoming) {
+    const idx = raw.message_id
+      ? out.findIndex((e) => e.message_id && e.message_id === raw.message_id && e.kind === raw.kind)
+      : raw.ts !== undefined
+        ? out.findIndex(
+            (e) =>
+              !e.message_id &&
+              e.kind === raw.kind &&
+              e.title === raw.title &&
+              e.body === raw.body &&
+              e.ts === normalizeEventTs(raw.ts, now),
+          )
+        : -1;
+    if (idx >= 0) {
+      const prev = out[idx];
+      const prevTs = prev.ts;
+      const ts = raw.ts !== undefined ? normalizeEventTs(raw.ts, prevTs ?? now) : (prevTs ?? now);
+      const body =
+        typeof prev.body === 'string' && (raw.body === undefined || prev.body.length > raw.body.length)
+          ? prev.body
+          : raw.body;
+      out[idx] = { ...prev, ...raw, ...(body !== undefined ? { body } : {}), ts };
+    } else {
+      out.push({ ...raw, ts: normalizeEventTs(raw.ts, now) });
+    }
+  }
+  return out;
+}
+
 /** An empty (typing-only) preview for `turnId`. */
 export function typingPreview(turnId: string, startedAt = Date.now()): StreamPreview {
   return { turn_id: turnId, round_id: 0, text: '', thought: '', startedAt };
@@ -297,6 +340,16 @@ export const actions = {
       const nestedPrefs = (p as { prefs?: { mode_prefs?: Record<string, unknown>; llm_override?: LlmOverride | null } }).prefs;
       const latestMsgTs = items.reduce((m, it) => (Number.isFinite(it.ts) && it.ts > m ? it.ts : m), 0);
       const nextUpdatedAt = Math.max(s.sessions[sid]?.updated_at ?? 0, p.session.updated_at ?? 0, latestMsgTs);
+      const now = Date.now();
+      const nextPreview = fromActiveTurn(p.active_turn, finalized, now, s.previews[sid]);
+      let turnEventsPatch: Record<string, TurnEvent[]> | undefined;
+      if (p.active_turn && !finalized.has(p.active_turn.turn_id) && p.active_turn.events?.length) {
+        const tid = p.active_turn.turn_id;
+        turnEventsPatch = {
+          ...s.turnEvents,
+          [tid]: mergeTurnEvents(s.turnEvents[tid], p.active_turn.events as TurnEvent[], now),
+        };
+      }
       return {
         sessions: { ...s.sessions, [sid]: { ...s.sessions[sid], ...p.session, updated_at: nextUpdatedAt } },
         items: { ...s.items, [sid]: sortItems([...items, ...pendingLocal]) },
@@ -307,7 +360,8 @@ export const actions = {
         takenOver: { ...s.takenOver, [sid]: !!p.session.app_bound },
         lastSeq: { ...s.lastSeq, [sid]: Math.max(p.head_seq, 0) },
         headSeq: { ...s.headSeq, [sid]: p.head_seq },
-        previews: { ...s.previews, [sid]: fromActiveTurn(p.active_turn, finalized) },
+        previews: { ...s.previews, [sid]: nextPreview },
+        ...(turnEventsPatch ? { turnEvents: turnEventsPatch } : {}),
         hasMoreHistory: { ...s.hasMoreHistory, [sid]: p.last_messages.length >= 50 },
         finalized,
         proposals,
@@ -408,12 +462,19 @@ export const actions = {
         }
         case 'turn.event': {
           const p = payload as TurnEvent;
-          const evs = [...(s.turnEvents[p.turn_id] ?? [])];
-          const i = evs.findIndex((e) => e.message_id && e.message_id === p.message_id && e.kind === p.kind);
-          if (i >= 0) evs[i] = { ...evs[i], ...p };
-          else evs.push({ ...p, ts: Date.now() });
-          patch.turnEvents = { ...s.turnEvents, [p.turn_id]: evs };
-          if (!s.finalized.has(p.turn_id) && !s.previews[sid]) patch.previews = { ...s.previews, [sid]: typingPreview(p.turn_id) };
+          const now = Date.now();
+          patch.turnEvents = { ...s.turnEvents, [p.turn_id]: mergeTurnEvents(s.turnEvents[p.turn_id], [p], now) };
+          const pv = s.previews[sid];
+          if (!s.finalized.has(p.turn_id) && !pv) {
+            patch.previews = { ...s.previews, [sid]: typingPreview(p.turn_id, Math.min(now, normalizeEventTs(p.ts, now))) };
+          } else if (
+            p.kind === 'tool_call' &&
+            p.status === 'running' &&
+            pv?.turn_id === p.turn_id &&
+            pv.thinkingMs !== undefined
+          ) {
+            patch.previews = { ...s.previews, [sid]: { ...pv, thinkingMs: undefined } };
+          }
           break;
         }
         case 'message.final': {
@@ -438,7 +499,21 @@ export const actions = {
           patch.finalized = finalized;
           // Any real reply ends the typing indicator, even when its turn_id differs from the preview's
           // (optimistic client_msg_id, or a self-healing retry finalizing under a new turn id).
-          if (p.sender?.name !== 'Notification' && s.previews[sid]) patch.previews = { ...s.previews, [sid]: undefined };
+          if (p.sender?.name !== 'Notification') {
+            const pv = s.previews[sid];
+            const frozenMs =
+              typeof p.thinking_ms === 'number' && Number.isFinite(p.thinking_ms)
+                ? Math.max(0, p.thinking_ms)
+                : pv?.thinkingMs !== undefined
+                  ? pv.thinkingMs
+                  : pv
+                    ? Math.max(0, Date.now() - pv.startedAt)
+                    : undefined;
+            if (frozenMs !== undefined) {
+              patch.turnThinkingMs = { ...s.turnThinkingMs, [p.turn_id]: frozenMs };
+            }
+            if (pv) patch.previews = { ...s.previews, [sid]: undefined };
+          }
           break;
         }
         case 'media.pending': {
@@ -533,12 +608,23 @@ export const actions = {
   },
   applySyncDone(p: EngineToClientPayload<'sync.done'>) {
     set((s) => {
+      const now = Date.now();
       const patch: Partial<KesokuState> = {
         lastSeq: { ...s.lastSeq, [p.session_id]: Math.max(s.lastSeq[p.session_id] ?? 0, p.replayed_through_seq) },
         headSeq: { ...s.headSeq, [p.session_id]: p.head_seq },
       };
       if (p.active_turn !== undefined) {
-        patch.previews = { ...s.previews, [p.session_id]: fromActiveTurn(p.active_turn, s.finalized) };
+        patch.previews = {
+          ...s.previews,
+          [p.session_id]: fromActiveTurn(p.active_turn, s.finalized, now, s.previews[p.session_id]),
+        };
+        if (p.active_turn && !s.finalized.has(p.active_turn.turn_id) && p.active_turn.events?.length) {
+          const tid = p.active_turn.turn_id;
+          patch.turnEvents = {
+            ...s.turnEvents,
+            [tid]: mergeTurnEvents(s.turnEvents[tid], p.active_turn.events as TurnEvent[], now),
+          };
+        }
       }
       return patch;
     });

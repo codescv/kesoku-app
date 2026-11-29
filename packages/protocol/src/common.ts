@@ -164,11 +164,31 @@ export const AttachmentSchema = z
   .passthrough();
 export type Attachment = z.infer<typeof AttachmentSchema>;
 
-export const ActiveTurnSchema = z.object({
-  turn_id: z.string(),
-  round_id: z.number().int().nonnegative(),
-  preview_text: z.string(),
-});
+export const ActiveTurnEventSchema = z
+  .object({
+    turn_id: z.string(),
+    kind: z.enum(['thought', 'tool_call', 'tool_result', 'system']),
+    message_id: z.string().optional(),
+    title: z.string(),
+    body: z.string().optional(),
+    status: z.string().optional(),
+    elapsed_ms: z.number().optional(),
+    ts: z.number().optional(),
+  })
+  .passthrough();
+export type ActiveTurnEvent = z.infer<typeof ActiveTurnEventSchema>;
+
+export const ActiveTurnSchema = z
+  .object({
+    turn_id: z.string(),
+    round_id: z.number().int().nonnegative(),
+    preview_text: z.string(),
+    started_at: z.number().optional(),
+    elapsed_ms: z.number().nonnegative().optional(),
+    thinking_ms: z.number().nonnegative().nullable().optional(),
+    events: z.array(ActiveTurnEventSchema).optional(),
+  })
+  .passthrough();
 export type ActiveTurn = z.infer<typeof ActiveTurnSchema>;
 
 export const SessionSummarySchema = z
