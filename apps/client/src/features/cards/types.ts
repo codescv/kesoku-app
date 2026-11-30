@@ -15,6 +15,7 @@ export interface MediaRef {
   object?: string;
   ref?: string;
   url?: string;
+  rev?: string;
 }
 
 export interface GlossaryEntry {
@@ -31,6 +32,7 @@ export interface ResolveMediaOptions {
   mime?: string;
   kind?: 'image' | 'audio' | 'file';
   avatarRev?: number;
+  rev?: string;
   forceRefresh?: boolean;
 }
 

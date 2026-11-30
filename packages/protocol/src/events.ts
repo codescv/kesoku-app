@@ -245,6 +245,7 @@ export const EngineToClient = {
       kind: z.string(),
       object: z.string().optional(),
       ref: z.string().optional(),
+      rev: z.string().optional(),
       url: z.string().optional(),
       mime: z.string().optional(),
       bytes: z.number().optional(),

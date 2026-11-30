@@ -7,7 +7,7 @@ import { Markdown, renderInline } from './Markdown';
 import { GenericCardSafe, getCard } from '../cards';
 import type { CardContext } from '../cards/types';
 import { actions, useStore } from '../../lib/store';
-import { buildMediaAliases, invalidateCachedImage, onMediaCacheClear, onMediaCacheRevoke } from '../../lib/mediaCache';
+import { buildMediaAliases, invalidateCachedImage, onMediaCacheClear, onMediaCacheRevoke, sanitizeMediaRev } from '../../lib/mediaCache';
 import { overlays } from '../session/overlays';
 
 export interface SegmentEnv {
@@ -175,22 +175,61 @@ function isFreshEntryUrl(entry: { url?: string; expires_at?: number } | undefine
 export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegment; ctx: CardContext; className?: string; autoHydrate?: boolean }) {
   const t = useT();
   const sticker = isStickerMedia(seg);
+  const segRev = sanitizeMediaRev(seg.rev);
   const refKey = seg.ref ? 'ref:' + seg.ref : undefined;
+  const versionedRefKey = seg.ref && segRev ? `ref:${seg.ref}@${segRev}` : undefined;
   const objKey = seg.object ? 'obj:' + seg.object : undefined;
-  const entry = useStore(
-    (s) =>
-      (seg.placeholder_id ? s.media[seg.placeholder_id] : undefined) ??
-      (objKey ? s.media[objKey] : undefined) ??
-      (refKey ? s.media[refKey] : undefined),
-  );
+  const entry = useStore((s) => {
+    if (seg.placeholder_id) {
+      const ph = s.media[seg.placeholder_id];
+      if (ph) return ph;
+      if (objKey && s.media[objKey]) return s.media[objKey];
+      if (versionedRefKey && s.media[versionedRefKey]) return s.media[versionedRefKey];
+      if (segRev && refKey && s.media[refKey]?.rev === segRev) return s.media[refKey];
+      return undefined;
+    }
+    if (objKey && s.media[objKey]) return s.media[objKey];
+    if (segRev) {
+      if (versionedRefKey && s.media[versionedRefKey]) return s.media[versionedRefKey];
+      if (refKey && s.media[refKey]?.rev === segRev) return s.media[refKey];
+      return undefined;
+    }
+    return refKey ? s.media[refKey] : undefined;
+  });
   const freshEntryUrl = isFreshEntryUrl(entry);
-  const [url, setUrl] = useState<string | null>(seg.url ?? freshEntryUrl ?? null);
-  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
-  const [imgLoaded, setImgLoaded] = useState(false);
+  const mediaKey = `${seg.placeholder_id ?? ''}|${seg.object ?? ''}|${seg.ref ?? ''}|${segRev ?? ''}|${seg.url ?? ''}`;
+  const [urlState, setUrlState] = useState<{ key: string; url: string | null }>({
+    key: mediaKey,
+    url: seg.url ?? freshEntryUrl ?? null,
+  });
+  const [statusState, setStatusState] = useState<{ key: string; status: 'idle' | 'loading' | 'failed' }>({
+    key: mediaKey,
+    status: 'idle',
+  });
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [inView, setInView] = useState(Boolean(autoHydrate));
   const tapBtnRef = useRef<HTMLButtonElement | null>(null);
   const retryCountRef = useRef(0);
-  const lazyOnly = !inView && !autoHydrate && !seg.placeholder_id && !seg.object && !seg.url && !freshEntryUrl && !!seg.ref;
+  const prevMediaKeyRef = useRef(mediaKey);
+  const url = urlState.key === mediaKey ? urlState.url : (seg.url ?? freshEntryUrl ?? null);
+  const state = statusState.key === mediaKey ? statusState.status : 'idle';
+  const imgLoaded = Boolean(url && loadedUrl === url);
+  const hadUrlRef = useRef(Boolean(url));
+  if (url) hadUrlRef.current = true;
+
+  const setUrl = (next: string | null, key = mediaKey) => setUrlState({ key, url: next });
+  const setState = (next: 'idle' | 'loading' | 'failed', key = mediaKey) => setStatusState({ key, status: next });
+  const lazyOnly = !inView && !hadUrlRef.current && !autoHydrate && !seg.placeholder_id && !seg.object && !seg.url && !freshEntryUrl && !!seg.ref;
+
+  useEffect(() => {
+    if (prevMediaKeyRef.current === mediaKey) return;
+    prevMediaKeyRef.current = mediaKey;
+    retryCountRef.current = 0;
+    setLoadedUrl(null);
+    setStatusState({ key: mediaKey, status: 'idle' });
+    setUrlState({ key: mediaKey, url: seg.url ?? freshEntryUrl ?? null });
+    if (hadUrlRef.current && !inView) setInView(true);
+  }, [mediaKey, seg.url, freshEntryUrl, inView]);
 
   useEffect(() => {
     if (inView || autoHydrate || !tapBtnRef.current || typeof IntersectionObserver === 'undefined') return;
@@ -211,9 +250,9 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
   useEffect(() => {
     if (!url?.startsWith('blob:')) return;
     const drop = () => {
-      setImgLoaded(false);
-      setUrl(null);
-      setState('idle');
+      setLoadedUrl(null);
+      setUrlState({ key: mediaKey, url: null });
+      setStatusState({ key: mediaKey, status: 'idle' });
     };
     const offClear = onMediaCacheClear(drop);
     const offRevoke = onMediaCacheRevoke((revokedUrl) => {
@@ -223,44 +262,77 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
       offClear();
       offRevoke();
     };
-  }, [url]);
+  }, [url, mediaKey]);
 
   useEffect(() => {
     if (freshEntryUrl && !url) {
-      setUrl(freshEntryUrl);
-      setState('idle');
+      setUrlState({ key: mediaKey, url: freshEntryUrl });
+      setStatusState({ key: mediaKey, status: 'idle' });
       return;
     }
     if (lazyOnly || url) return;
-    if (entry?.status === 'failed') return setState('failed');
+    if (entry?.status === 'failed') return setStatusState({ key: mediaKey, status: 'failed' });
     if (seg.placeholder_id && entry?.status !== 'ready' && !seg.object && !seg.ref) return;
     let alive = true;
-    setState('loading');
-    ctx.resolveMedia({ placeholder_id: seg.placeholder_id, object: seg.object ?? entry?.object, ref: seg.ref }).then(
-      (u) => alive && (u ? (setUrl(u), setState('idle')) : setState('failed')),
-      () => alive && setState('failed'),
-    );
+    const targetKey = mediaKey;
+    setStatusState({ key: targetKey, status: 'loading' });
+    ctx
+      .resolveMedia({
+        placeholder_id: seg.placeholder_id,
+        object: seg.object ?? entry?.object,
+        ref: seg.ref,
+        ...(segRev ? { rev: segRev } : {}),
+      })
+      .then(
+        (u) =>
+          alive &&
+          (u
+            ? (setUrlState({ key: targetKey, url: u }), setStatusState({ key: targetKey, status: 'idle' }))
+            : setStatusState({ key: targetKey, status: 'failed' })),
+        () => alive && setStatusState({ key: targetKey, status: 'failed' }),
+      );
     return () => {
       alive = false;
     };
-  }, [entry?.status, entry?.object, freshEntryUrl, seg.placeholder_id, seg.object, seg.ref, lazyOnly, url, ctx]);
+  }, [entry?.status, entry?.object, freshEntryUrl, seg.placeholder_id, seg.object, seg.ref, segRev, mediaKey, lazyOnly, url, ctx]);
 
   function retryLoad() {
+    const targetKey = mediaKey;
     const curMedia = useStore.getState().media;
-    for (const k of [seg.placeholder_id, objKey, refKey, entry?.object ? 'obj:' + entry.object : undefined]) {
+    for (const k of [seg.placeholder_id, objKey, versionedRefKey, refKey, entry?.object ? 'obj:' + entry.object : undefined]) {
       if (k && curMedia[k]?.url) {
         actions.setMedia(k, { ...curMedia[k], url: undefined });
       }
     }
-    const aliases = buildMediaAliases({ object: seg.object ?? entry?.object, ref: seg.ref, sessionId: ctx.sessionId });
-    setImgLoaded(false);
-    setUrl(null);
-    setState('loading');
+    const aliases = buildMediaAliases({ object: seg.object ?? entry?.object, ref: seg.ref, sessionId: ctx.sessionId, rev: segRev });
+    setLoadedUrl(null);
+    setUrl(null, targetKey);
+    setState('loading', targetKey);
     void invalidateCachedImage(aliases).finally(() => {
-      ctx.resolveMedia({ placeholder_id: seg.placeholder_id, object: seg.object ?? entry?.object, ref: seg.ref }, { forceRefresh: true }).then(
-        (u) => (u ? (setUrl(u), setState('idle')) : setState('failed')),
-        () => setState('failed'),
-      );
+      ctx
+        .resolveMedia(
+          {
+            placeholder_id: seg.placeholder_id,
+            object: seg.object ?? entry?.object,
+            ref: seg.ref,
+            ...(segRev ? { rev: segRev } : {}),
+          },
+          { forceRefresh: true, ...(segRev ? { rev: segRev } : {}) },
+        )
+        .then(
+          (u) => {
+            if (prevMediaKeyRef.current !== targetKey) return;
+            if (u) {
+              setUrl(u, targetKey);
+              setState('idle', targetKey);
+            } else {
+              setState('failed', targetKey);
+            }
+          },
+          () => {
+            if (prevMediaKeyRef.current === targetKey) setState('failed', targetKey);
+          },
+        );
     });
   }
 
@@ -302,7 +374,7 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
         <img
           src={url}
           alt={seg.name ?? (sticker ? t('common.sticker') : t('common.image'))}
-          onLoad={() => setImgLoaded(true)}
+          onLoad={() => setLoadedUrl(url)}
           onError={() => {
             if (retryCountRef.current < 1 && (seg.ref || seg.object || entry?.object || seg.placeholder_id)) {
               retryCountRef.current += 1;
@@ -323,9 +395,19 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
         className={['k-media', 'k-media-tap', sticker && 'is-sticker', className].filter(Boolean).join(' ')}
         onClick={(e) => {
           e.stopPropagation();
+          const targetKey = mediaKey;
           setInView(true);
-          setState('loading');
-          ctx.resolveMedia({ ref: seg.ref }).then((u) => (u ? setUrl(u) : setState('failed')), () => setState('failed'));
+          setState('loading', targetKey);
+          ctx.resolveMedia({ ref: seg.ref, ...(segRev ? { rev: segRev } : {}) }).then(
+            (u) => {
+              if (prevMediaKeyRef.current !== targetKey) return;
+              if (u) setUrl(u, targetKey);
+              else setState('failed', targetKey);
+            },
+            () => {
+              if (prevMediaKeyRef.current === targetKey) setState('failed', targetKey);
+            },
+          );
         }}
       >
         {state === 'loading' ? (

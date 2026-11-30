@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChoiceItem, QuestionSegment } from '@kesoku/protocol';
 import { UiIcon, useT } from '@kesoku/ui';
 import type { CardContext } from '../cards/types';
-import { buildMediaAliases, invalidateCachedImage, onMediaCacheClear, onMediaCacheRevoke } from '../../lib/mediaCache';
+import { buildMediaAliases, invalidateCachedImage, onMediaCacheClear, onMediaCacheRevoke, sanitizeMediaRev } from '../../lib/mediaCache';
 import { actions, useStore } from '../../lib/store';
 import { overlays } from '../session/overlays';
 import { renderInline } from './Markdown';
@@ -27,17 +27,31 @@ function initialOf(label: string): string {
 }
 
 /**
- * Eagerly resolve a portrait ref via `ctx.resolveMedia({ ref })`. The resolved URL is kept in the shared media
- * store under `'ref:' + avatar`, so re-renders / remounts reuse it instantly; one silent retry on `<img>` error.
+ * Eagerly resolve a portrait ref via `ctx.resolveMedia({ ref, rev? })`. The resolved URL is kept in the shared media
+ * store keyed by `'ref:' + avatar` (or `'ref:' + avatar + '@' + rev` when `avatarRev` is set), so re-renders /
+ * remounts reuse it instantly while bumped revisions cleanly miss and re-hydrate; one silent retry on `<img>` error.
  */
-function usePortraitUrl(avatar: string, ctx: CardContext) {
+function usePortraitUrl(avatar: string, avatarRev: string | undefined, ctx: CardContext) {
+  const rev = sanitizeMediaRev(avatarRev);
   const direct = DIRECT_URL.test(avatar) ? avatar : null;
-  const refKey = 'ref:' + avatar;
-  const cached = useStore((s) => (direct ? null : freshUrl(s.media[refKey])));
-  const [local, setLocal] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const unversionedKey = 'ref:' + avatar;
+  const refKey = rev ? `ref:${avatar}@${rev}` : unversionedKey;
+  const cached = useStore((s) => {
+    if (direct) return null;
+    const hit = s.media[refKey];
+    if (hit) return freshUrl(hit);
+    if (rev && s.media[unversionedKey]?.rev === rev) return freshUrl(s.media[unversionedKey]);
+    return null;
+  });
+  const [localState, setLocalState] = useState<{ key: string; url: string | null }>({ key: refKey, url: null });
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const retried = useRef(false);
+  const retriedRef = useRef<{ key: string; retried: boolean }>({ key: refKey, retried: false });
+  if (retriedRef.current.key !== refKey) {
+    retriedRef.current = { key: refKey, retried: false };
+  }
+  const local = localState.key === refKey ? localState.url : null;
+  const failed = failedKey === refKey;
   // The card context is recreated on every list render; keep the latest without re-triggering loads.
   const resolveRef = useRef(ctx.resolveMedia);
   resolveRef.current = ctx.resolveMedia;
@@ -46,7 +60,7 @@ function usePortraitUrl(avatar: string, ctx: CardContext) {
   useEffect(() => {
     if (!local?.startsWith('blob:')) return;
     const drop = () => {
-      setLocal(null);
+      setLocalState({ key: refKey, url: null });
       setAttempt((n) => n + 1);
     };
     const offClear = onMediaCacheClear(drop);
@@ -57,33 +71,40 @@ function usePortraitUrl(avatar: string, ctx: CardContext) {
       offClear();
       offRevoke();
     };
-  }, [local]);
+  }, [local, refKey]);
 
   useEffect(() => {
     if (direct || cached || failed) return;
     let alive = true;
-    resolveRef.current({ ref: avatar }).then(
+    const targetKey = refKey;
+    resolveRef.current(rev ? { ref: avatar, rev } : { ref: avatar }).then(
       (u) => {
         if (!alive) return;
-        if (!u) return setFailed(true);
-        if (!freshUrl(useStore.getState().media[refKey])) actions.setMedia(refKey, { status: 'ready', url: u });
-        setLocal(u);
+        if (!u) return setFailedKey(targetKey);
+        if (!freshUrl(useStore.getState().media[targetKey])) {
+          actions.setMedia(targetKey, { status: 'ready', url: u, ...(rev ? { rev } : {}) });
+        }
+        setLocalState({ key: targetKey, url: u });
       },
-      () => alive && setFailed(true),
+      () => alive && setFailedKey(targetKey),
     );
     return () => {
       alive = false;
     };
-  }, [avatar, direct, cached, failed, refKey, attempt]);
+  }, [avatar, rev, direct, cached, failed, refKey, attempt]);
 
   /** `<img>` failed: drop the stale cached URL and re-resolve once, then give up (initial badge). */
   function onImgError() {
-    if (retried.current || direct) return setFailed(true);
-    retried.current = true;
-    const entry = useStore.getState().media[refKey];
+    if (retriedRef.current.retried || direct) return setFailedKey(refKey);
+    retriedRef.current = { key: refKey, retried: true };
+    const media = useStore.getState().media;
+    const entry = media[refKey];
     if (entry?.url) actions.setMedia(refKey, { ...entry, url: undefined });
-    const aliases = buildMediaAliases({ ref: avatar, sessionId: ctx.sessionId });
-    setLocal(null);
+    if (rev && media[unversionedKey]?.rev === rev && media[unversionedKey]?.url) {
+      actions.setMedia(unversionedKey, { ...media[unversionedKey], url: undefined });
+    }
+    const aliases = buildMediaAliases({ ref: avatar, sessionId: ctx.sessionId, rev });
+    setLocalState({ key: refKey, url: null });
     void invalidateCachedImage(aliases).finally(() => {
       setAttempt((n) => n + 1);
     });
@@ -105,7 +126,7 @@ interface CharacterCardProps {
 function CharacterCard({ item, ctx, selected, dim, disabled, multi, onSelect }: CharacterCardProps) {
   const t = useT();
   const label = item.name || item.value;
-  const { url, failed, onImgError } = usePortraitUrl(item.avatar, ctx);
+  const { url, failed, onImgError } = usePortraitUrl(item.avatar, item.avatar_rev, ctx);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const loaded = !!url && loadedUrl === url;
   return (

@@ -97,6 +97,41 @@ export function isImageMedia(input: { mime?: string; object?: string; ref?: stri
   return false;
 }
 
+/** Sanitize a media revision token (trim, strip control/whitespace chars, cap at 64 chars). */
+export function sanitizeMediaRev(rev?: string | null): string | undefined {
+  if (typeof rev !== 'string') return undefined;
+  const cleaned = rev.replace(/[\u0000-\u001f\u007f\s]+/g, '').trim().slice(0, 64);
+  return cleaned || undefined;
+}
+
+function refAliasBase(ref: string, sessionId?: string): string {
+  if (GLOBAL_REF_PREFIX_RE.test(ref)) return `ref:${ref}`;
+  if (sessionId) return `ref:${sessionId}:${ref}`;
+  return `ref:${ref}`;
+}
+
+/**
+ * True when an alias uniquely identifies immutable content (`obj:*`, `avatar:*@*`, or versioned `ref:*@<rev>`).
+ * Filenames containing `@` (e.g. `assets/logo@2x.png` or `icon@2x`) are NOT treated as versioned aliases.
+ */
+export function isAuthoritativeAlias(alias: string): boolean {
+  if (alias.startsWith('obj:') && alias.length > 4) return true;
+  if (alias.startsWith('avatar:')) {
+    const at = alias.lastIndexOf('@');
+    return at > 'avatar:'.length && at < alias.length - 1;
+  }
+  if (alias.startsWith('ref:')) {
+    const at = alias.lastIndexOf('@');
+    const slash = alias.lastIndexOf('/');
+    const colon = alias.lastIndexOf(':');
+    if (at <= Math.max(slash, colon) || at >= alias.length - 1) return false;
+    const suffix = alias.slice(at + 1);
+    if (suffix.includes('.') || /^[1-4]x$/i.test(suffix)) return false;
+    return true;
+  }
+  return false;
+}
+
 function isCacheableImageMime(mime: string, aliases: readonly string[], url?: string): boolean {
   const m = normalizeMime(mime);
   if (m) {
@@ -109,13 +144,24 @@ function isCacheableImageMime(mime: string, aliases: readonly string[], url?: st
     const clean = stripUrlQuery(candidate);
     if (AUDIO_EXT_RE.test(clean) || VIDEO_EXT_RE.test(clean)) return false;
     if (IMAGE_EXT_RE.test(clean)) return true;
+    if (/^(avatar|ref):/.test(clean)) {
+      const at = clean.lastIndexOf('@');
+      const slash = clean.lastIndexOf('/');
+      const colon = clean.lastIndexOf(':');
+      if (at > Math.max(slash, colon) && at < clean.length - 1) {
+        const base = clean.slice(0, at);
+        if (AUDIO_EXT_RE.test(base) || VIDEO_EXT_RE.test(base)) return false;
+        if (IMAGE_EXT_RE.test(base)) return true;
+      }
+    }
   }
   return false;
 }
 
 /**
  * Build stable logical cache keys that survive 15-minute signed URL rotation:
- * - Avatars with revision: `avatar:${ref}@${rev}`
+ * - Avatars with numeric revision: `avatar:${ref}@${avatarRev}`
+ * - Versioned refs (`rev`): `ref:${ref}@${rev}` (global) or `ref:${sessionId}:${ref}@${rev}` (session-scoped)
  * - Global shared refs (`roles/`, `user/`, `pkmn/`, `characters/`, `games/`): `ref:${ref}`
  * - Session-scoped refs: `ref:${sessionId}:${ref}`
  * - Relay objects: `obj:${object}`
@@ -125,17 +171,45 @@ export function buildMediaAliases(opts: {
   ref?: string;
   sessionId?: string;
   avatarRev?: number;
+  rev?: string;
 }): string[] {
   const out: string[] = [];
-  if (opts.ref) {
+  const ref = opts.ref?.trim();
+  const rev = sanitizeMediaRev(opts.rev);
+  if (ref) {
     if (opts.avatarRev !== undefined) {
-      out.push(`avatar:${opts.ref}@${opts.avatarRev}`);
-    } else if (GLOBAL_REF_PREFIX_RE.test(opts.ref)) {
-      out.push(`ref:${opts.ref}`);
-    } else if (opts.sessionId) {
-      out.push(`ref:${opts.sessionId}:${opts.ref}`);
+      out.push(`avatar:${ref}@${opts.avatarRev}`);
+    } else if (rev) {
+      out.push(`${refAliasBase(ref, opts.sessionId)}@${rev}`);
     } else {
-      out.push(`ref:${opts.ref}`);
+      out.push(refAliasBase(ref, opts.sessionId));
+    }
+  }
+  if (opts.object) {
+    out.push(`obj:${opts.object}`);
+  }
+  return normalizeAliases(out);
+}
+
+/**
+ * Build ONLY authoritative (immutable/versioned) aliases from a media descriptor.
+ * Never returns an unversioned mutable `ref:` alias (even when a filename contains `@`, like `assets/logo@2x.png`).
+ */
+export function buildAuthoritativeMediaAliases(opts: {
+  object?: string;
+  ref?: string;
+  sessionId?: string;
+  avatarRev?: number;
+  rev?: string;
+}): string[] {
+  const out: string[] = [];
+  const ref = opts.ref?.trim();
+  const rev = sanitizeMediaRev(opts.rev);
+  if (ref) {
+    if (opts.avatarRev !== undefined) {
+      out.push(`avatar:${ref}@${opts.avatarRev}`);
+    } else if (rev) {
+      out.push(`${refAliasBase(ref, opts.sessionId)}@${rev}`);
     }
   }
   if (opts.object) {
@@ -214,10 +288,31 @@ function linkAliasesInMemory(id: string, aliases: readonly string[]): string[] {
   return newlyLinked;
 }
 
+function resolveAliasGroups(
+  aliases: readonly string[],
+  explicitAuthoritative?: readonly string[],
+): { keys: string[]; authKeys: string[]; nonAuthKeys: string[]; lookupKeys: string[] } {
+  const keys = normalizeAliases(explicitAuthoritative ? [...aliases, ...explicitAuthoritative] : aliases);
+  const authKeys =
+    explicitAuthoritative !== undefined ? normalizeAliases(explicitAuthoritative) : keys.filter(isAuthoritativeAlias);
+  const authSet = new Set(authKeys);
+  const nonAuthKeys = keys.filter((k) => !authSet.has(k));
+  const lookupKeys = authKeys.length > 0 ? authKeys : keys;
+  return { keys, authKeys, nonAuthKeys, lookupKeys };
+}
+
+function isSupersededRemainingAlias(alias: string, nonAuthKeys: readonly string[]): boolean {
+  if (alias.startsWith('obj:')) return true;
+  return nonAuthKeys.some((base) => base.startsWith('ref:') && alias.startsWith(`${base}@`));
+}
+
 /** Synchronous in-memory cache peek for 0ms initial render (e.g., right after Composer upload). */
-export function peekCachedImageUrl(aliases: readonly string[]): string | null {
-  const keys = normalizeAliases(aliases);
-  for (const alias of keys) {
+export function peekCachedImageUrl(
+  aliases: readonly string[],
+  opts: { authoritative?: readonly string[] } = {},
+): string | null {
+  const { keys, lookupKeys } = resolveAliasGroups(aliases, opts.authoritative);
+  for (const alias of lookupKeys) {
     const id = aliasToId.get(alias);
     if (!id) continue;
     const url = idToBlobUrl.get(id);
@@ -234,26 +329,31 @@ export function peekCachedImageUrl(aliases: readonly string[]): string | null {
 }
 
 /** Look up any alias in memory or IndexedDB, returning a reusable `blob:` URL (0 RPCs, 0 network). */
-export async function getCachedImageUrl(aliases: readonly string[]): Promise<string | null> {
-  const keys = normalizeAliases(aliases);
+export async function getCachedImageUrl(
+  aliases: readonly string[],
+  opts: { authoritative?: readonly string[] } = {},
+): Promise<string | null> {
+  const { keys, lookupKeys } = resolveAliasGroups(aliases, opts.authoritative);
   if (!keys.length) return null;
 
-  const memHit = peekCachedImageUrl(keys);
+  const memHit = peekCachedImageUrl(keys, opts);
   if (memHit) return memHit;
 
   const myEpoch = cacheEpoch;
+  const lookupSet = new Set(lookupKeys);
   try {
     const aliasRows = await db.media_aliases.bulkGet(keys);
     if (myEpoch !== cacheEpoch) return null;
     let targetId: string | undefined;
-    for (const row of aliasRows) {
-      if (row?.targetId) {
-        targetId = row.targetId;
+    for (let i = 0; i < keys.length; i++) {
+      if (!lookupSet.has(keys[i])) continue;
+      if (aliasRows[i]?.targetId) {
+        targetId = aliasRows[i]!.targetId;
         break;
       }
     }
     if (!targetId) {
-      const directRows = await db.media_cache.bulkGet(keys);
+      const directRows = await db.media_cache.bulkGet(lookupKeys);
       if (myEpoch !== cacheEpoch) return null;
       const hit = directRows.find((r) => Boolean(r));
       if (hit) targetId = hit.id;
@@ -283,6 +383,44 @@ export async function getCachedImageUrl(aliases: readonly string[]): Promise<str
   }
 }
 
+async function repointNonAuthAliases(
+  targetId: string,
+  nonAuthKeys: readonly string[],
+  expectedEpoch: number,
+): Promise<void> {
+  if (!nonAuthKeys.length || expectedEpoch !== cacheEpoch) return;
+  const needsCheck = nonAuthKeys.some((k) => aliasToId.get(k) !== targetId);
+  if (!needsCheck) return;
+  try {
+    const rows = await db.media_aliases.bulkGet([...nonAuthKeys]);
+    if (expectedEpoch !== cacheEpoch) return;
+    const oldTargetIds = normalizeAliases(rows.map((r) => r?.targetId)).filter((tid) => tid !== targetId);
+    const removedIds: string[] = [];
+    const nonAuthSet = new Set(nonAuthKeys);
+    await db.transaction('rw', [db.media_cache, db.media_aliases], async () => {
+      if (expectedEpoch !== cacheEpoch) return;
+      await db.media_aliases.bulkPut(nonAuthKeys.map((alias) => ({ alias, targetId })));
+      for (const oldId of oldTargetIds) {
+        const remaining = (await db.media_aliases.where('targetId').equals(oldId).toArray()).filter(
+          (r) => !nonAuthSet.has(r.alias),
+        );
+        if (remaining.every((r) => isSupersededRemainingAlias(r.alias, nonAuthKeys))) {
+          removedIds.push(oldId);
+        }
+      }
+      if (removedIds.length) {
+        await db.media_cache.bulkDelete(removedIds);
+        await db.media_aliases.where('targetId').anyOf(removedIds).delete();
+      }
+    });
+    if (expectedEpoch !== cacheEpoch) return;
+    linkAliasesInMemory(targetId, nonAuthKeys);
+    for (const oldId of removedIds) revokeId(oldId);
+  } catch {
+    /* ignore IDB error */
+  }
+}
+
 async function evictByTargetIds(evictIds: string[]): Promise<void> {
   if (!evictIds.length) return;
   await db.transaction('rw', [db.media_cache, db.media_aliases], async () => {
@@ -300,15 +438,27 @@ async function writeCacheEntry(
   bytes: number,
   now: number,
   staleIdsToDrop: string[],
+  supersededCandidateIds: string[],
+  nonAuthKeys: string[],
   expectedEpoch: number,
 ): Promise<{ committed: boolean; removedIds: string[] }> {
   const evictedIds: string[] = [];
+  const droppedSupersededIds: string[] = [];
   let committed = false;
+  const aliasSet = new Set(aliases);
   await db.transaction('rw', [db.media_cache, db.media_aliases], async () => {
     if (expectedEpoch !== cacheEpoch) return;
-    if (staleIdsToDrop.length) {
-      await db.media_cache.bulkDelete(staleIdsToDrop);
-      await db.media_aliases.where('targetId').anyOf(staleIdsToDrop).delete();
+    for (const candId of supersededCandidateIds) {
+      const rows = await db.media_aliases.where('targetId').equals(candId).toArray();
+      const remaining = rows.filter((r) => !aliasSet.has(r.alias));
+      if (remaining.every((r) => isSupersededRemainingAlias(r.alias, nonAuthKeys))) {
+        droppedSupersededIds.push(candId);
+      }
+    }
+    const allStaleIds = normalizeAliases([...staleIdsToDrop, ...droppedSupersededIds]);
+    if (allStaleIds.length) {
+      await db.media_cache.bulkDelete(allStaleIds);
+      await db.media_aliases.where('targetId').anyOf(allStaleIds).delete();
     }
 
     // Stream metadata only via `each` so we never hold all Blob references in memory at once.
@@ -349,7 +499,7 @@ async function writeCacheEntry(
     await db.media_aliases.bulkPut(aliases.map((alias) => ({ alias, targetId: id })));
     committed = true;
   });
-  return { committed, removedIds: [...staleIdsToDrop, ...evictedIds] };
+  return { committed, removedIds: normalizeAliases([...staleIdsToDrop, ...droppedSupersededIds, ...evictedIds]) };
 }
 
 async function evictAggressively(minBytesToFree: number, keepId: string): Promise<void> {
@@ -375,8 +525,9 @@ async function putCachedImageInternal(
   blob: Blob,
   mime: string | undefined,
   expectedEpoch: number,
+  explicitAuthoritative?: readonly string[],
 ): Promise<string | null> {
-  const keys = normalizeAliases(aliases);
+  const { keys, authKeys, nonAuthKeys } = resolveAliasGroups(aliases, explicitAuthoritative);
   if (!keys.length || !blob || expectedEpoch !== cacheEpoch) return null;
 
   const effectiveMime = normalizeMime(mime || blob.type);
@@ -388,25 +539,70 @@ async function putCachedImageInternal(
   }
 
   const now = Date.now();
+  const authSet = new Set(authKeys);
   try {
     const existingAliasRows = await db.media_aliases.bulkGet(keys);
     if (expectedEpoch !== cacheEpoch) return null;
-    const matchedIds = normalizeAliases(existingAliasRows.map((r) => r?.targetId));
-    const id = matchedIds[0] ?? keys[0];
-    const staleIds = matchedIds.slice(1);
+
+    const authMatchedIds: string[] = [];
+    const nonAuthMatchedIds: string[] = [];
+    for (let i = 0; i < keys.length; i++) {
+      const tid = existingAliasRows[i]?.targetId;
+      if (!tid) continue;
+      if (authSet.has(keys[i])) authMatchedIds.push(tid);
+      else nonAuthMatchedIds.push(tid);
+    }
+    const uniqAuthIds = normalizeAliases(authMatchedIds);
+    const uniqNonAuthIds = normalizeAliases(nonAuthMatchedIds);
+
+    let id: string;
+    let staleIds: string[];
+    let supersededCandidateIds: string[];
+    if (authKeys.length > 0) {
+      // Never merge a brand-new authoritative alias onto a stale targetId matched only by an unversioned `ref:`.
+      id = uniqAuthIds[0] ?? authKeys[0];
+      staleIds = uniqAuthIds.slice(1).filter((tid) => tid !== id);
+      supersededCandidateIds = uniqNonAuthIds.filter((tid) => tid !== id && !staleIds.includes(tid));
+    } else {
+      id = uniqNonAuthIds[0] ?? keys[0];
+      staleIds = uniqNonAuthIds.slice(1).filter((tid) => tid !== id);
+      supersededCandidateIds = [];
+    }
 
     // If overwriting an existing row's blob, revoke its old blob: URL before minting the new one.
     const hadOldUrl = idToBlobUrl.has(id);
 
     let writeRes: { committed: boolean; removedIds: string[] };
     try {
-      writeRes = await writeCacheEntry(id, keys, blob, effectiveMime || 'image/octet-stream', bytes, now, staleIds, expectedEpoch);
+      writeRes = await writeCacheEntry(
+        id,
+        keys,
+        blob,
+        effectiveMime || 'image/octet-stream',
+        bytes,
+        now,
+        staleIds,
+        supersededCandidateIds,
+        nonAuthKeys,
+        expectedEpoch,
+      );
     } catch (err) {
       if (!isQuotaExceededError(err) || expectedEpoch !== cacheEpoch) return null;
       try {
         await evictAggressively(bytes * 2, id);
         if (expectedEpoch !== cacheEpoch) return null;
-        writeRes = await writeCacheEntry(id, keys, blob, effectiveMime || 'image/octet-stream', bytes, now, staleIds, expectedEpoch);
+        writeRes = await writeCacheEntry(
+          id,
+          keys,
+          blob,
+          effectiveMime || 'image/octet-stream',
+          bytes,
+          now,
+          staleIds,
+          supersededCandidateIds,
+          nonAuthKeys,
+          expectedEpoch,
+        );
       } catch {
         return null;
       }
@@ -426,13 +622,16 @@ async function putCachedImageInternal(
       return null;
     }
 
-    for (const evId of writeRes.removedIds) revokeId(evId);
     if (hadOldUrl) revokeId(id);
 
     const url = mintBlobUrl(id, blob);
-    if (!url) return null;
+    if (!url) {
+      for (const evId of writeRes.removedIds) revokeId(evId);
+      return null;
+    }
     linkAliasesInMemory(id, keys);
     lastTouchAt.set(id, now);
+    for (const evId of writeRes.removedIds) revokeId(evId);
     return url;
   } catch {
     return null;
@@ -440,8 +639,13 @@ async function putCachedImageInternal(
 }
 
 /** Store an image Blob under one or more logical aliases with 1 GiB LRU enforcement and QuotaExceededError recovery. */
-export async function putCachedImage(aliases: readonly string[], blob: Blob, mime?: string): Promise<string | null> {
-  return putCachedImageInternal(aliases, blob, mime, cacheEpoch);
+export async function putCachedImage(
+  aliases: readonly string[],
+  blob: Blob,
+  mime?: string,
+  opts?: { authoritative?: readonly string[] },
+): Promise<string | null> {
+  return putCachedImageInternal(aliases, blob, mime, cacheEpoch, opts?.authoritative);
 }
 
 /**
@@ -452,21 +656,30 @@ export async function putCachedImage(aliases: readonly string[], blob: Blob, mim
 export async function fetchAndCacheImage(
   url: string,
   aliases: readonly string[],
-  opts: { mime?: string } = {},
+  opts: { mime?: string; authoritative?: readonly string[] } = {},
 ): Promise<string> {
   if (!url || /^(blob|data):/i.test(url)) return url;
-  const keys = normalizeAliases(aliases);
+  const { keys, authKeys, nonAuthKeys, lookupKeys } = resolveAliasGroups(aliases, opts.authoritative);
   if (!keys.length) return url;
 
-  const existing = await getCachedImageUrl(keys);
-  if (existing) return existing;
+  const myEpoch = cacheEpoch;
+  // When authoritative aliases exist (e.g. `obj:*` or versioned `ref:*@rev`), check ONLY those so a
+  // stale unversioned `ref:` alias never short-circuits a fetch for a newly replaced image.
+  const existing = await getCachedImageUrl(lookupKeys, { authoritative: authKeys });
+  if (existing) {
+    if (authKeys.length > 0 && nonAuthKeys.length > 0 && myEpoch === cacheEpoch) {
+      const targetId = authKeys.map((a) => aliasToId.get(a)).find(Boolean);
+      if (targetId) await repointNonAuthAliases(targetId, nonAuthKeys, myEpoch);
+    }
+    return existing;
+  }
 
-  for (const alias of keys) {
+  // Deduplicate inflight requests ONLY on lookupKeys so a new object/rev never attaches to an older fetch.
+  for (const alias of lookupKeys) {
     const running = inflight.get(alias);
     if (running) return running;
   }
 
-  const myEpoch = cacheEpoch;
   const promise: Promise<string> = (async (): Promise<string> => {
     try {
       const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
@@ -495,19 +708,19 @@ export async function fetchAndCacheImage(
         return url;
       }
       const finalMime = candidateMime || blobMime || 'image/octet-stream';
-      const cachedUrl = await putCachedImageInternal(keys, blob, finalMime, myEpoch);
+      const cachedUrl = await putCachedImageInternal(keys, blob, finalMime, myEpoch, authKeys);
       if (myEpoch !== cacheEpoch) return url;
       return cachedUrl ?? url;
     } catch {
       return url;
     }
   })().finally(() => {
-    for (const alias of keys) {
+    for (const alias of lookupKeys) {
       if (inflight.get(alias) === promise) inflight.delete(alias);
     }
   });
 
-  for (const alias of keys) inflight.set(alias, promise);
+  for (const alias of lookupKeys) inflight.set(alias, promise);
   return promise;
 }
 
@@ -565,6 +778,53 @@ export async function pruneOldAvatarRevs(ref: string, keepRev: number): Promise<
     });
     for (const a of staleAliases) aliasToId.delete(a);
     for (const id of staleTargetIds) revokeId(id);
+  } catch {
+    /* ignore IDB error */
+  }
+}
+
+/**
+ * Prune older versioned revisions (`ref:<base>@<oldRev>`) AND any legacy unversioned `ref:<base>` alias
+ * for a file ref, keeping `ref:<base>@<keepRev>` and its target blob intact while deleting & revoking
+ * unreferenced stale blobs.
+ */
+export async function pruneStaleRefRevs(ref: string, keepRev: string, sessionId?: string): Promise<void> {
+  const cleanRef = ref?.trim();
+  const cleanRev = sanitizeMediaRev(keepRev);
+  if (!cleanRef || !cleanRev) return;
+  const baseAlias = refAliasBase(cleanRef, sessionId);
+  const prefix = `${baseAlias}@`;
+  const keepAlias = `${prefix}${cleanRev}`;
+  try {
+    const [versionedRows, legacyRow] = await Promise.all([
+      db.media_aliases.where('alias').startsWith(prefix).toArray(),
+      db.media_aliases.get(baseAlias),
+    ]);
+    const matchingVersioned = versionedRows.filter((r) => r.alias === keepAlias || !r.alias.slice(prefix.length).includes('/'));
+    const keepTargetId = matchingVersioned.find((r) => r.alias === keepAlias)?.targetId ?? aliasToId.get(keepAlias);
+    const stale = matchingVersioned.filter((r) => r.alias !== keepAlias);
+    if (legacyRow) stale.push(legacyRow);
+    if (!stale.length) return;
+
+    const staleAliases = normalizeAliases(stale.map((r) => r.alias));
+    const candidateTargetIds = normalizeAliases(stale.map((r) => r.targetId)).filter((id) => id !== keepTargetId);
+    const removedTargetIds: string[] = [];
+
+    await db.transaction('rw', [db.media_cache, db.media_aliases], async () => {
+      await db.media_aliases.bulkDelete(staleAliases);
+      for (const tid of candidateTargetIds) {
+        const remaining = await db.media_aliases.where('targetId').equals(tid).toArray();
+        if (remaining.every((r) => r.alias.startsWith('obj:'))) {
+          removedTargetIds.push(tid);
+        }
+      }
+      if (removedTargetIds.length) {
+        await db.media_cache.bulkDelete(removedTargetIds);
+        await db.media_aliases.where('targetId').anyOf(removedTargetIds).delete();
+      }
+    });
+    for (const a of staleAliases) aliasToId.delete(a);
+    for (const id of removedTargetIds) revokeId(id);
   } catch {
     /* ignore IDB error */
   }

@@ -119,6 +119,7 @@ const CHAR_PICKER_PAGE = 24;
 
 function RosterAvatar({
   refStr,
+  rev,
   name,
   ctx,
   interactive = true,
@@ -126,6 +127,7 @@ function RosterAvatar({
   lazy = false,
 }: {
   refStr: string;
+  rev?: string;
   name: string;
   ctx: CardContext;
   interactive?: boolean;
@@ -153,7 +155,7 @@ function RosterAvatar({
     return () => observer.disconnect();
   }, [lazy, inView]);
 
-  const ref = inView && refStr ? toMediaRef({ ref: refStr }) : null;
+  const ref = inView && refStr ? toMediaRef(rev ? { ref: refStr, rev } : { ref: refStr }) : null;
   const url = useImageUrl(ctx.resolveMedia, ref);
   const cls = 'km-roster-av' + (compact ? ' is-sm' : '');
   const inner = url ? <img src={url} alt={name} draggable={false} /> : <span aria-hidden>{name.slice(0, 1)}</span>;
@@ -515,7 +517,7 @@ function RosterEditSheet({
                             aria-pressed={selected}
                             onClick={() => setRefVal(c.ref)}
                           >
-                            <RosterAvatar refStr={c.avatar || c.ref} name={c.name} ctx={ctx} interactive={false} compact lazy />
+                            <RosterAvatar refStr={c.avatar || c.ref} rev={c.avatar_rev} name={c.name} ctx={ctx} interactive={false} compact lazy />
                             <span className="km-char-meta">
                               <span className="km-char-name">
                                 <b>{c.name}</b>
@@ -638,6 +640,14 @@ function RosterPanel({
   const roster = file(stateFiles, 'game/roster.json');
   const members = Object.entries(obj(roster.members ?? roster.cast ?? roster.characters)).filter(([, v]) => isObj(v)) as Array<[string, Dict]>;
   const resolvedDefaults = modeDefaults ?? ctx.modeDefaults;
+  const charRevByRef = new Map<string, string>();
+  for (const c of ctx.characters ?? []) {
+    if (!c.avatar_rev) continue;
+    for (const alias of [c.ref, c.avatar, c.name, ...(c.aliases ?? [])]) {
+      const k = alias?.trim().toLowerCase();
+      if (k) charRevByRef.set(k, c.avatar_rev);
+    }
+  }
 
   return (
     <Panel title={t('panel.rosterTitle')} badge={<span className="kc-badge kc-badge-mode">{members.length}</span>} className="km-roster">
@@ -651,6 +661,7 @@ function RosterPanel({
           const isTransformed = str(m.form_state).toLowerCase() === 'transformed';
           const isFusion = m.fusion === true;
           const ref = pick(m, 'ref') || pick(base, 'ref') || pick(m, 'visual_ref');
+          const avatarRev = ref ? charRevByRef.get(ref.trim().toLowerCase()) : undefined;
           const actor = pick(m, 'actor', 'cast', 'performer', 'display_name') || (ref ? ref.split('/').filter(Boolean).pop()?.replace(/[_-]+/g, ' ') ?? '' : '');
           const basePrompt = pick(base, 'prompt') || (!isTransformed ? pick(m, 'prompt') : '');
           const transformPrompt = isTransformed ? pick(transformedObj, 'prompt') || pick(m, 'prompt') : '';
@@ -658,7 +669,7 @@ function RosterPanel({
           const role = pick(m, 'role');
           return (
             <li key={key} className="km-roster-row">
-              <RosterAvatar refStr={ref} name={name} ctx={ctx} />
+              <RosterAvatar refStr={ref} rev={avatarRev} name={name} ctx={ctx} />
               <div className="km-roster-main">
                 <div className="km-roster-head">
                   <div className="km-roster-name">

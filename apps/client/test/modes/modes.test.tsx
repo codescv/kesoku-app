@@ -967,4 +967,44 @@ describe('ModePanel', () => {
       }
     }
   });
+
+  it('roster panel and edit sheet pass avatar_rev from registered characters to resolveMedia and refresh on rev change', async () => {
+    const resolveMedia = vi.fn(async (r: { ref?: string; rev?: string }) => `https://media.test/${r.ref}?rev=${r.rev ?? ''}`);
+    const listCharacters = vi.fn(async () => [
+      { name: '林霜', ref: 'lin_shuang', avatar: 'characters/fantasy/lin.png', avatar_rev: 'rev_c1' },
+    ]);
+    const sf = {
+      'game/roster.json': {
+        members: {
+          角色甲: { name: '角色甲', base_appearance: { ref: 'lin_shuang' } },
+        },
+      },
+    };
+    const ctx1 = makeCtx({
+      resolveMedia,
+      listCharacters,
+      characters: [{ name: '林霜', ref: 'lin_shuang', avatar: 'characters/fantasy/lin.png', avatar_rev: 'rev_c1' }],
+    });
+
+    const { rerender } = render(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx1} />);
+    await act(async () => {});
+    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'lin_shuang', rev: 'rev_c1' });
+
+    // Opening RosterEditSheet passes c.avatar_rev for registered character avatars too.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '编辑 角色甲' }));
+    });
+    await act(async () => {});
+    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'characters/fantasy/lin.png', rev: 'rev_c1' });
+
+    // Updating character avatar_rev re-resolves the roster avatar automatically.
+    const ctx2 = makeCtx({
+      resolveMedia,
+      listCharacters,
+      characters: [{ name: '林霜', ref: 'lin_shuang', avatar: 'characters/fantasy/lin.png', avatar_rev: 'rev_c2' }],
+    });
+    rerender(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx2} />);
+    await act(async () => {});
+    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'lin_shuang', rev: 'rev_c2' });
+  });
 });

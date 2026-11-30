@@ -90,6 +90,7 @@ export const ChoiceItemSchema = z.object({
   name: z.string().optional(),
   subtitle: z.string().optional(),
   avatar: z.string().optional(),
+  avatar_rev: z.string().optional(),
   group: z.string().optional(),
 });
 export type ChoiceItem = z.infer<typeof ChoiceItemSchema>;
@@ -117,6 +118,7 @@ export const FileSegmentSchema = z
     type: z.enum(['file', 'voice']),
     object: z.string().optional(),
     ref: z.string().optional(),
+    rev: z.string().optional(),
     url: z.string().optional(),
     placeholder_id: z.string().optional(),
     mime: z.string().optional(),
@@ -355,6 +357,7 @@ export const RegisteredCharacterSchema = z
     aliases: z.array(z.string()).optional(),
     group: z.string().optional(),
     avatar: z.string().optional(),
+    avatar_rev: z.string().optional(),
   })
   .passthrough();
 export type RegisteredCharacter = z.infer<typeof RegisteredCharacterSchema>;

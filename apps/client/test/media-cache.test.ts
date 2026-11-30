@@ -3,18 +3,23 @@ import { db, purgeSessionFromDb } from '../src/lib/db';
 import {
   MAX_SINGLE_IMAGE_BYTES,
   __mediaCacheTest,
+  buildAuthoritativeMediaAliases,
   buildMediaAliases,
   clearMediaCache,
   fetchAndCacheImage,
   getCachedImageUrl,
   getMediaCacheStats,
   invalidateCachedImage,
+  isAuthoritativeAlias,
   isImageMedia,
   onMediaCacheClear,
+  onMediaCacheRevoke,
   peekCachedImageUrl,
   pruneOldAvatarRevs,
+  pruneStaleRefRevs,
   purgeSessionMediaCache,
   putCachedImage,
+  sanitizeMediaRev,
 } from '../src/lib/mediaCache';
 
 function makeBlob(size: number, type = 'image/png', fill = 65): Blob {
@@ -268,5 +273,154 @@ describe('mediaCache', () => {
     unsub();
     expect(onClear).toHaveBeenCalledTimes(1);
     expect(await getMediaCacheStats()).toEqual({ bytes: 0, count: 0, limitBytes: __mediaCacheTest.getLimitBytes() });
+  });
+
+  it('sanitizes rev tokens and builds versioned ref aliases while keeping avatarRev precedence', () => {
+    expect(sanitizeMediaRev('  a1b2\nc3\t\x07d4  ')).toBe('a1b2c3d4');
+    expect(sanitizeMediaRev('   \r\n\t  ')).toBeUndefined();
+    expect(sanitizeMediaRev('x'.repeat(100))).toHaveLength(64);
+
+    expect(buildMediaAliases({ ref: 'roles/asuka/stickers/01_happy.gif', sessionId: 's1', rev: 'deadbeef1234' })).toEqual([
+      'ref:roles/asuka/stickers/01_happy.gif@deadbeef1234',
+    ]);
+    expect(buildMediaAliases({ ref: 'photos/1.jpg', sessionId: 's1', rev: 'rev1', object: 'media/s1/o1.jpg' })).toEqual([
+      'ref:s1:photos/1.jpg@rev1',
+      'obj:media/s1/o1.jpg',
+    ]);
+    expect(buildMediaAliases({ ref: 'photos/1.jpg', rev: 'rev1' })).toEqual(['ref:photos/1.jpg@rev1']);
+    // avatarRev takes precedence over string rev.
+    expect(buildMediaAliases({ ref: 'roles/asuka/avatar.webp', avatarRev: 5, rev: 'ignored' })).toEqual([
+      'avatar:roles/asuka/avatar.webp@5',
+    ]);
+  });
+
+  it('never misclassifies filenames containing @ (e.g. assets/logo@2x.png) as versioned aliases', () => {
+    expect(isAuthoritativeAlias('ref:assets/logo@2x.png')).toBe(false);
+    expect(isAuthoritativeAlias('ref:s1:assets/logo@2x.png')).toBe(false);
+    expect(isAuthoritativeAlias('ref:s1:icon@2x')).toBe(false);
+    expect(isAuthoritativeAlias('ref:s1:user@host.com/pic.png')).toBe(false);
+    expect(isAuthoritativeAlias('ref:s1:Xiao Zhang')).toBe(false);
+
+    expect(isAuthoritativeAlias('obj:media/s1/NEW.webp')).toBe(true);
+    expect(isAuthoritativeAlias('avatar:roles/asuka/avatar.webp@3')).toBe(true);
+    expect(isAuthoritativeAlias('ref:roles/asuka/stickers/01_happy.gif@a1b2c3d4e5f6')).toBe(true);
+    expect(isAuthoritativeAlias('ref:s1:assets/logo@2x.png@a1b2c3d4e5f6')).toBe(true);
+
+    expect(buildAuthoritativeMediaAliases({ ref: 'assets/logo@2x.png', sessionId: 's1' })).toEqual([]);
+    expect(buildAuthoritativeMediaAliases({ ref: 'assets/logo@2x.png', sessionId: 's1', rev: 'a1b2c3d4e5f6' })).toEqual([
+      'ref:s1:assets/logo@2x.png@a1b2c3d4e5f6',
+    ]);
+    expect(buildAuthoritativeMediaAliases({ ref: 'Xiao Zhang', sessionId: 's1', object: 'media/s1/NEW.webp' })).toEqual([
+      'obj:media/s1/NEW.webp',
+    ]);
+  });
+
+  it('re-points stale unversioned ref on new authoritative obj without poisoning obj:NEW and revokes old blob URL', async () => {
+    const oldBlob = makeBlob(300, 'image/webp', 1);
+    const newBlob = makeBlob(500, 'image/webp', 2);
+    const oldUrl = await putCachedImage(['ref:s1:Xiao Zhang', 'obj:OLD'], oldBlob, 'image/webp');
+    expect(oldUrl).toBe('blob:test/1');
+
+    const revoked: string[] = [];
+    const unsub = onMediaCacheRevoke((u) => revoked.push(u));
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/webp' }),
+      blob: async () => newBlob,
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const newUrl = await fetchAndCacheImage('https://cdn.invalid/new.webp', ['ref:s1:Xiao Zhang', 'obj:NEW'], {
+        authoritative: ['obj:NEW'],
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(newUrl).toBe('blob:test/2');
+      expect(revokedUrls).toContain(oldUrl);
+      expect(revoked).toContain(oldUrl);
+
+      // `ref:s1:Xiao Zhang` now points to `obj:NEW`, `obj:OLD` is gone, and `obj:NEW` stores the NEW bytes.
+      expect(await getCachedImageUrl(['ref:s1:Xiao Zhang'])).toBe(newUrl);
+      expect(await getCachedImageUrl(['obj:NEW'])).toBe(newUrl);
+      expect(await getCachedImageUrl(['obj:OLD'])).toBeNull();
+      const row = await db.media_cache.get('obj:NEW');
+      expect(row?.bytes).toBe(500);
+      expect((await getMediaCacheStats()).count).toBe(1);
+    } finally {
+      unsub();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not attach a new authoritative inflight fetch to an older fetch sharing an unversioned ref', async () => {
+    let resolveOld!: () => void;
+    const oldGate = new Promise<void>((r) => {
+      resolveOld = r;
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('old')) await oldGate;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'image/webp' }),
+        blob: async () => makeBlob(url.includes('old') ? 200 : 400, 'image/webp'),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const pOld = fetchAndCacheImage('https://cdn.invalid/old.webp', ['ref:s1:Xiao Zhang', 'obj:OLD'], {
+        authoritative: ['obj:OLD'],
+      });
+      const pNew = fetchAndCacheImage('https://cdn.invalid/new.webp', ['ref:s1:Xiao Zhang', 'obj:NEW'], {
+        authoritative: ['obj:NEW'],
+      });
+      const newUrl = await pNew;
+      resolveOld();
+      const oldUrl = await pOld;
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(newUrl).not.toBe(oldUrl);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('prunes older ref revisions and legacy unversioned ref while keeping active rev and unrelated refs intact', async () => {
+    const legacy = await putCachedImage(['ref:roles/asuka/stickers/01_happy.gif', 'obj:OLD0'], makeBlob(100, 'image/gif'), 'image/gif');
+    const rev1 = await putCachedImage(['ref:roles/asuka/stickers/01_happy.gif@r1', 'obj:OLD1'], makeBlob(150, 'image/gif'), 'image/gif');
+    const rev2 = await putCachedImage(['ref:roles/asuka/stickers/01_happy.gif@r2', 'obj:NEW2'], makeBlob(200, 'image/gif'), 'image/gif');
+    const other = await putCachedImage(['ref:roles/asuka/stickers/02_sad.gif@r1'], makeBlob(120, 'image/gif'), 'image/gif');
+
+    await pruneStaleRefRevs('roles/asuka/stickers/01_happy.gif', 'r2', 's1');
+
+    expect(revokedUrls).toContain(legacy);
+    expect(revokedUrls).toContain(rev1);
+    expect(revokedUrls).not.toContain(rev2);
+    expect(revokedUrls).not.toContain(other);
+
+    expect(await getCachedImageUrl(['ref:roles/asuka/stickers/01_happy.gif'])).toBeNull();
+    expect(await getCachedImageUrl(['ref:roles/asuka/stickers/01_happy.gif@r1'])).toBeNull();
+    expect(await getCachedImageUrl(['obj:OLD0'])).toBeNull();
+    expect(await getCachedImageUrl(['obj:OLD1'])).toBeNull();
+    expect(await getCachedImageUrl(['ref:roles/asuka/stickers/01_happy.gif@r2'])).toBe(rev2);
+    expect(await getCachedImageUrl(['ref:roles/asuka/stickers/02_sad.gif@r1'])).toBe(other);
+  });
+
+  it('recognizes image extensions on versioned ref aliases even when mime is application/octet-stream', async () => {
+    const url = await putCachedImage(
+      ['ref:roles/asuka/stickers/01_happy.gif@deadbeef1234'],
+      makeBlob(128, 'application/octet-stream'),
+      'application/octet-stream',
+    );
+    expect(url).toMatch(/^blob:test\//);
+    expect(
+      await putCachedImage(
+        ['ref:s1:clip.m4a@deadbeef1234'],
+        makeBlob(128, 'application/octet-stream'),
+        'application/octet-stream',
+      ),
+    ).toBeNull();
   });
 });

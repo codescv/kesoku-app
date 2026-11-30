@@ -157,6 +157,39 @@ describe('<CharacterPickerCard> · single-select', () => {
     expect(e.onPick).not.toHaveBeenCalled();
     await act(async () => {});
   });
+
+  it('passes avatar_rev to resolveMedia, keys store cache by rev, and refreshes when avatar_rev changes', async () => {
+    useStore.setState({
+      media: {
+        'ref:cand/asuka.webp': { status: 'ready', url: 'https://stale.test/old.webp', rev: 'oldrev' },
+      },
+    });
+    const resolveMedia = vi.fn(async (r: { ref?: string; rev?: string }) => `https://media.test/${r.ref}?rev=${r.rev ?? ''}`);
+    const e = env({ ctx: makeCtx({ resolveMedia }) });
+    const qV1 = question({
+      choice_items: [{ value: 'asuka', name: '明日香', avatar: 'cand/asuka.webp', avatar_rev: 'rev_a' }],
+      choices: ['asuka'],
+    });
+    const { rerender } = render(<SegmentList segments={[qV1 as Segment]} env={e} />);
+
+    // Must ignore stale unversioned/old-rev store entry and resolve rev_a.
+    await waitFor(() =>
+      expect(card('asuka').querySelector('img')?.getAttribute('src')).toBe('https://media.test/cand/asuka.webp?rev=rev_a'),
+    );
+    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'cand/asuka.webp', rev: 'rev_a' });
+    expect(useStore.getState().media['ref:cand/asuka.webp@rev_a']?.url).toBe('https://media.test/cand/asuka.webp?rev=rev_a');
+
+    // Bumping avatar_rev re-resolves cleanly without reusing rev_a.
+    const qV2 = question({
+      choice_items: [{ value: 'asuka', name: '明日香', avatar: 'cand/asuka.webp', avatar_rev: 'rev_b' }],
+      choices: ['asuka'],
+    });
+    rerender(<SegmentList segments={[qV2 as Segment]} env={e} />);
+    await waitFor(() =>
+      expect(card('asuka').querySelector('img')?.getAttribute('src')).toBe('https://media.test/cand/asuka.webp?rev=rev_b'),
+    );
+    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'cand/asuka.webp', rev: 'rev_b' });
+  });
 });
 
 describe('<CharacterPickerCard> · multi-select', () => {

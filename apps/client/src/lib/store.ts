@@ -17,6 +17,7 @@ import { setUiLanguage, type LanguageSetting } from '@kesoku/ui';
 import type { SocketStatus } from './ws';
 import type { ChatItem, InspectorPanel, PolicyState, StreamPreview, TurnEvent } from './types';
 import { applyClear, applyDelta, fromActiveTurn, type DeltaPayload } from '../features/stream/previewBuffer';
+import { sanitizeMediaRev } from './mediaCache';
 
 const GAMES_FILE = 'game/games.json';
 
@@ -24,6 +25,7 @@ export interface MediaEntry {
   status: 'pending' | 'ready' | 'failed';
   url?: string;
   object?: string;
+  rev?: string;
   mime?: string;
   kind?: string;
   label?: string;
@@ -533,11 +535,24 @@ export const actions = {
           const p = payload as EngineToClientPayload<'media.ready'>;
           const nowSec = Date.now() / 1000;
           const freshUrl = p.url && (!p.expires_at || p.expires_at < 1_000_000_000 || p.expires_at - 30 > nowSec) ? p.url : undefined;
-          const entry: MediaEntry = { status: 'ready', url: freshUrl, object: p.object, mime: p.mime, kind: p.kind, expires_at: p.expires_at, duration_ms: p.duration_ms };
+          const rev = sanitizeMediaRev(p.rev);
+          const entry: MediaEntry = {
+            status: 'ready',
+            url: freshUrl,
+            object: p.object,
+            ...(rev ? { rev } : {}),
+            mime: p.mime,
+            kind: p.kind,
+            expires_at: p.expires_at,
+            duration_ms: p.duration_ms,
+          };
           const media = { ...s.media };
           if (p.placeholder_id) media[p.placeholder_id] = entry;
           if (p.object) media[`obj:${p.object}`] = entry;
-          if (p.ref) media[`ref:${p.ref}`] = entry;
+          if (p.ref) {
+            if (rev) media[`ref:${p.ref}@${rev}`] = entry;
+            media[`ref:${p.ref}`] = entry;
+          }
           patch.media = media;
           break;
         }

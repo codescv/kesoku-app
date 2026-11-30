@@ -593,4 +593,49 @@ describe('<SegmentList>', () => {
     expect(rts).toContain('うみ');
     expect(rts).toContain('やま');
   });
+
+  it('MediaImage with placeholder_id + new rev ignores stale s.media[ref:] and refreshes in place when seg.rev updates', async () => {
+    useStore.setState({
+      media: {
+        'ref:roles/asuka/stickers/01_happy.gif': { status: 'ready', url: 'https://stale.test/v1.gif', rev: 'rev1' },
+      },
+    });
+    const resolveMedia = vi.fn(async (r: { ref?: string; rev?: string }) => `https://media.test/${r.ref}?rev=${r.rev ?? ''}`);
+    const e = env({ ctx: ctx({ resolveMedia }) });
+    try {
+      const { container, rerender } = render(
+        <SegmentList
+          segments={[{ type: 'file', placeholder_id: 'ph_new', ref: 'roles/asuka/stickers/01_happy.gif', rev: 'rev2', mime: 'image/gif' }]}
+          env={e}
+        />,
+      );
+      // Must NOT immediately display the stale v1 URL from s.media['ref:...'] while resolving rev2.
+      expect(container.querySelector('img')?.getAttribute('src')).not.toBe('https://stale.test/v1.gif');
+      await act(async () => {});
+      expect(resolveMedia).toHaveBeenCalledWith(
+        expect.objectContaining({ placeholder_id: 'ph_new', ref: 'roles/asuka/stickers/01_happy.gif', rev: 'rev2' }),
+      );
+      const img1 = container.querySelector('img') as HTMLImageElement;
+      expect(img1.getAttribute('src')).toBe('https://media.test/roles/asuka/stickers/01_happy.gif?rev=rev2');
+      fireEvent.load(img1);
+      expect(container.querySelector('.k-media-img')?.classList.contains('is-loaded')).toBe(true);
+
+      // Update seg.rev in place (e.g. session.open refreshes an offline-cached session) -> resets imgLoaded & re-resolves rev3!
+      rerender(
+        <SegmentList
+          segments={[{ type: 'file', ref: 'roles/asuka/stickers/01_happy.gif', rev: 'rev3', mime: 'image/gif' }]}
+          env={e}
+        />,
+      );
+      await act(async () => {});
+      expect(resolveMedia).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: 'roles/asuka/stickers/01_happy.gif', rev: 'rev3' }),
+      );
+      const img2 = container.querySelector('img') as HTMLImageElement;
+      expect(img2.getAttribute('src')).toBe('https://media.test/roles/asuka/stickers/01_happy.gif?rev=rev3');
+      expect(container.querySelector('.k-media-img')?.classList.contains('is-loaded')).toBe(false);
+    } finally {
+      useStore.setState({ media: {} });
+    }
+  });
 });

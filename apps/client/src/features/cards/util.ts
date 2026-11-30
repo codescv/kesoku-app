@@ -75,7 +75,7 @@ export function toMediaRef(v: unknown): MediaRef | null {
   }
   if (isObj(v)) {
     const r: MediaRef = {};
-    for (const k of ['placeholder_id', 'object', 'ref', 'url'] as const) {
+    for (const k of ['placeholder_id', 'object', 'ref', 'url', 'rev'] as const) {
       const s = str(v[k]);
       if (s) r[k] = s;
     }

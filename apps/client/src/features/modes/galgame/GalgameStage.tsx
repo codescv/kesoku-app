@@ -56,7 +56,7 @@ export function latestCg(items: ChatItem[], media?: MediaStatusMap): MediaRef | 
         const pid = typeof s.placeholder_id === 'string' ? s.placeholder_id : '';
         const st = pid ? media?.[pid]?.status : undefined;
         if (st === 'failed' || st === 'pending') continue;
-        const ref = toMediaRef({ placeholder_id: s.placeholder_id, object: s.object, ref: s.ref, url: s.url });
+        const ref = toMediaRef({ placeholder_id: s.placeholder_id, object: s.object, ref: s.ref, url: s.url, rev: s.rev });
         if (ref) return ref;
       }
     }

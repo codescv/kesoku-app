@@ -15,6 +15,7 @@ import { getPlatform } from '../native/platform';
 import { getDeviceToken, wsUrl } from './auth';
 import { allCursors, db, kvSet, purgeSessionFromDb, reconcileSessionsInDb, saveMessages, setCursor } from './db';
 import {
+  buildAuthoritativeMediaAliases,
   buildMediaAliases,
   clearMediaCache,
   fetchAndCacheImage,
@@ -24,6 +25,8 @@ import {
   isLiveCachedBlobUrl,
   onMediaCacheClear,
   onMediaCacheRevoke,
+  pruneStaleRefRevs,
+  sanitizeMediaRev,
 } from './mediaCache';
 import { createFrameBatcher } from '../features/stream/previewBuffer';
 import { KesokuSocket, RpcError, type SocketStatus } from './ws';
@@ -753,21 +756,38 @@ export const kesoku = {
   ): Promise<string | null> {
     const now = Date.now() / 1000;
     const s = getState();
+    const effRev = sanitizeMediaRev(ctx.rev ?? ref.rev);
     const isImage =
       ctx.kind === 'audio'
         ? false
         : ctx.kind === 'image' ||
           ctx.avatarRev !== undefined ||
           isImageMedia({ mime: ctx.mime, object: ref.object, ref: ref.ref, url: ref.url });
-    const baseAliases = isImage
-      ? buildMediaAliases({ object: ref.object, ref: ref.ref, sessionId: ctx.sessionId, avatarRev: ctx.avatarRev })
+    const canCheckCache =
+      ctx.kind !== 'audio' &&
+      (isImage || (Boolean(effRev) && (!ctx.mime || ctx.mime.toLowerCase().startsWith('image/'))));
+    const phEntry = ref.placeholder_id ? s.media[ref.placeholder_id] : undefined;
+    const resolvedObj = ref.object || (phEntry?.status === 'ready' ? phEntry.object : undefined);
+    const resolvedRev = effRev || (phEntry?.status === 'ready' ? sanitizeMediaRev(phEntry.rev) : undefined);
+
+    const baseAliases = canCheckCache
+      ? buildMediaAliases({ object: resolvedObj, ref: ref.ref, sessionId: ctx.sessionId, avatarRev: ctx.avatarRev, rev: resolvedRev })
+      : [];
+    const baseAuthAliases = canCheckCache
+      ? buildAuthoritativeMediaAliases({ object: resolvedObj, ref: ref.ref, sessionId: ctx.sessionId, avatarRev: ctx.avatarRev, rev: resolvedRev })
       : [];
 
     if (ctx.forceRefresh) {
-      if (baseAliases.length) await invalidateCachedImage(baseAliases);
+      const toInvalidate = [
+        ...baseAliases,
+        ...(ref.ref && resolvedRev && ctx.avatarRev === undefined ? buildMediaAliases({ ref: ref.ref, sessionId: ctx.sessionId }) : []),
+      ];
+      if (toInvalidate.length) await invalidateCachedImage(toInvalidate);
       for (const k of [
         ref.placeholder_id,
-        ref.object ? `obj:${ref.object}` : undefined,
+        resolvedObj ? `obj:${resolvedObj}` : undefined,
+        ref.ref && ctx.avatarRev !== undefined ? `avatar:${ref.ref}@${ctx.avatarRev}` : undefined,
+        ref.ref && resolvedRev ? `ref:${ref.ref}@${resolvedRev}` : undefined,
         ref.ref ? `ref:${ref.ref}` : undefined,
       ]) {
         if (k && s.media[k]?.url) {
@@ -776,10 +796,19 @@ export const kesoku = {
       }
     }
 
-    const placeholderPending = !!(ref.placeholder_id && getState().media[ref.placeholder_id]?.status === 'pending');
-    if (isImage && !ctx.forceRefresh && !placeholderPending && baseAliases.length > 0) {
-      const cached = await getCachedImageUrl(baseAliases);
-      if (cached) return cached;
+    if (canCheckCache && !ctx.forceRefresh) {
+      const hasActivePlaceholder = Boolean(ref.placeholder_id && phEntry?.status !== 'failed');
+      if (hasActivePlaceholder) {
+        // Live placeholder: only allow a 0-RPC cache hit on an authoritative key (`ref:...@rev` or `obj:*`),
+        // never short-circuiting to an unversioned mutable `ref:` before `media.ready` resolves.
+        if (baseAuthAliases.length > 0) {
+          const cached = await getCachedImageUrl(baseAuthAliases, { authoritative: baseAuthAliases });
+          if (cached) return cached;
+        }
+      } else if (baseAliases.length > 0) {
+        const cached = await getCachedImageUrl(baseAliases, { authoritative: baseAuthAliases });
+        if (cached) return cached;
+      }
     }
 
     const latest = getState();
@@ -792,23 +821,40 @@ export const kesoku = {
 
     const cacheImageIfNeeded = async (
       url: string | null | undefined,
-      extra: { object?: string; mime?: string; kind?: string } = {},
+      extra: { object?: string; mime?: string; kind?: string; rev?: string } = {},
     ): Promise<string | null> => {
       if (!url) return null;
+      const finalObj = ref.object || extra.object;
+      const finalRev = sanitizeMediaRev(extra.rev) ?? effRev;
       const shouldCache =
         ctx.kind !== 'audio' &&
         (isImage ||
           extra.kind === 'image' ||
-          isImageMedia({ mime: ctx.mime || extra.mime, object: ref.object || extra.object, ref: ref.ref, url }));
+          isImageMedia({ mime: ctx.mime || extra.mime, object: finalObj, ref: ref.ref, url }));
       if (!shouldCache) return url;
       const aliases = buildMediaAliases({
-        object: ref.object || extra.object,
+        object: finalObj,
         ref: ref.ref,
         sessionId: ctx.sessionId,
         avatarRev: ctx.avatarRev,
+        rev: finalRev,
+      });
+      const authoritative = buildAuthoritativeMediaAliases({
+        object: finalObj,
+        ref: ref.ref,
+        sessionId: ctx.sessionId,
+        avatarRev: ctx.avatarRev,
+        rev: finalRev,
       });
       if (!aliases.length) return url;
-      return fetchAndCacheImage(url, aliases, { mime: ctx.mime || extra.mime });
+      const cachedUrl = await fetchAndCacheImage(url, aliases, {
+        mime: ctx.mime || extra.mime,
+        authoritative,
+      });
+      if (ref.ref && finalRev && ctx.avatarRev === undefined && cachedUrl.startsWith('blob:')) {
+        await pruneStaleRefRevs(ref.ref, finalRev, ctx.sessionId).catch(() => {});
+      }
+      return cachedUrl;
     };
 
     if (ref.placeholder_id) {
@@ -816,23 +862,23 @@ export const kesoku = {
       // A durable fallback (`object` / `ref`, e.g. `pkmn/0987.webp`) means we never park on a lost placeholder.
       const hasFallback = !!(ref.object || ref.ref);
       if (!ctx.forceRefresh && fresh(e)) {
-        return cacheImageIfNeeded(e!.url!, { object: e?.object, mime: e?.mime, kind: e?.kind });
+        return cacheImageIfNeeded(e!.url!, { object: e?.object, mime: e?.mime, kind: e?.kind, rev: e?.rev });
       }
-      if (e?.object) return kesoku.resolveMedia({ object: e.object, ref: ref.ref }, ctx);
+      if (e?.object) return kesoku.resolveMedia({ object: e.object, ref: ref.ref, rev: effRev ?? e.rev }, ctx);
       if (e?.status === 'failed' && !hasFallback) return null;
       if (e?.status === 'pending') {
         // Still generating: wait (briefly when a fallback exists), then fall back to object / ref.
         const url = await waitForMedia(ref.placeholder_id, hasFallback ? 15_000 : 240_000);
         if (url) {
           const resolved = getState().media[ref.placeholder_id];
-          return cacheImageIfNeeded(url, { object: resolved?.object, mime: resolved?.mime, kind: resolved?.kind });
+          return cacheImageIfNeeded(url, { object: resolved?.object, mime: resolved?.mime, kind: resolved?.kind, rev: resolved?.rev });
         }
       } else if (!e && !hasFallback) {
         // Unknown placeholder (e.g. its media.ready has not arrived yet) and nothing else to try.
         const url = await waitForMedia(ref.placeholder_id, 240_000);
         if (url) {
           const resolved = getState().media[ref.placeholder_id];
-          return cacheImageIfNeeded(url, { object: resolved?.object, mime: resolved?.mime, kind: resolved?.kind });
+          return cacheImageIfNeeded(url, { object: resolved?.object, mime: resolved?.mime, kind: resolved?.kind, rev: resolved?.rev });
         }
       }
       // Unknown placeholder with a fallback (after reload / store reset): go straight to object / ref below.
@@ -840,15 +886,16 @@ export const kesoku = {
     if (ref.object) {
       const e = getState().media[`obj:${ref.object}`];
       if (!ctx.forceRefresh && fresh(e)) {
-        return cacheImageIfNeeded(e!.url!, { object: ref.object, mime: e?.mime, kind: e?.kind });
+        return cacheImageIfNeeded(e!.url!, { object: ref.object, mime: e?.mime, kind: e?.kind, rev: e?.rev });
       }
       try {
         const r = await kesoku.rpc<EngineToClientPayload<'media.refresh.ok'>>('media.refresh', { object: ref.object });
-        const finalUrl = await cacheImageIfNeeded(r.url, { object: ref.object });
+        const finalUrl = await cacheImageIfNeeded(r.url, { object: ref.object, rev: effRev });
         actions.setMedia(`obj:${ref.object}`, {
           status: 'ready',
           url: finalUrl ?? r.url,
           object: ref.object,
+          ...(effRev ? { rev: effRev } : {}),
           expires_at: finalUrl?.startsWith('blob:') ? undefined : r.expires_at,
         });
         return finalUrl ?? r.url;
@@ -857,10 +904,19 @@ export const kesoku = {
       }
     }
     if (ref.ref) {
-      const key = `ref:${ref.ref}`;
-      const e = getState().media[key];
+      const unversionedKey = `ref:${ref.ref}`;
+      const storeKey =
+        ctx.avatarRev !== undefined
+          ? `avatar:${ref.ref}@${ctx.avatarRev}`
+          : effRev
+            ? `ref:${ref.ref}@${effRev}`
+            : unversionedKey;
+      const stMedia = getState().media;
+      const e =
+        stMedia[storeKey] ??
+        (effRev && ctx.avatarRev === undefined && stMedia[unversionedKey]?.rev === effRev ? stMedia[unversionedKey] : undefined);
       if (!ctx.forceRefresh && fresh(e)) {
-        return cacheImageIfNeeded(e!.url!, { object: e?.object, mime: e?.mime, kind: e?.kind });
+        return cacheImageIfNeeded(e!.url!, { object: e?.object, mime: e?.mime, kind: e?.kind, rev: e?.rev ?? effRev });
       }
       const r = await kesoku.rpc<EngineToClientPayload<'media.ready'>>(
         'media.hydrate',
@@ -871,15 +927,24 @@ export const kesoku = {
         },
         { timeoutMs: 60_000 },
       );
-      const finalUrl = await cacheImageIfNeeded(r.url, { object: r.object, mime: r.mime, kind: r.kind });
-      actions.setMedia(key, {
-        status: 'ready',
+      const hydrateRev = sanitizeMediaRev(r.rev) ?? effRev;
+      const finalUrl = await cacheImageIfNeeded(r.url, { object: r.object, mime: r.mime, kind: r.kind, rev: hydrateRev });
+      const nextEntry = {
+        status: 'ready' as const,
         url: finalUrl ?? r.url,
         object: r.object,
+        ...(hydrateRev ? { rev: hydrateRev } : {}),
         expires_at: finalUrl?.startsWith('blob:') ? undefined : r.expires_at,
         mime: r.mime,
         duration_ms: r.duration_ms,
-      });
+      };
+      if (ctx.avatarRev !== undefined) {
+        actions.setMedia(storeKey, nextEntry);
+      } else {
+        if (hydrateRev) actions.setMedia(`ref:${ref.ref}@${hydrateRev}`, nextEntry);
+        actions.setMedia(unversionedKey, nextEntry);
+      }
+      if (r.object) actions.setMedia(`obj:${r.object}`, nextEntry);
       return finalUrl ?? null;
     }
     return cacheImageIfNeeded(ref.url);

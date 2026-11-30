@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { kesoku } from '../src/lib/client';
-import { __mediaCacheTest, getMediaCacheStats, putCachedImage } from '../src/lib/mediaCache';
+import { __mediaCacheTest, getCachedImageUrl, getMediaCacheStats, onMediaCacheRevoke, putCachedImage } from '../src/lib/mediaCache';
 import { actions, initialState, useStore } from '../src/lib/store';
 
 let blobSeq = 0;
@@ -183,5 +183,184 @@ describe('kesoku.resolveMedia persistent image cache integration', () => {
     const v2 = await kesoku.resolveMedia({ ref: 'roles/asuka/avatar.webp' }, { kind: 'image', avatarRev: 2 });
     expect(v2).toBe('blob:resolve/3');
     expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('replaces cached GIF sticker on bumped rev, prunes old & legacy entries, and hits IDB with 0 RPCs when unchanged', async () => {
+    // Seed a legacy unversioned cache entry plus an older revision.
+    await putCachedImage(
+      ['ref:roles/asuka/stickers/01_happy.gif', 'obj:media/s1/legacy.gif'],
+      new Blob([new Uint8Array(64)], { type: 'image/gif' }),
+      'image/gif',
+    );
+    const oldRevUrl = await putCachedImage(
+      ['ref:roles/asuka/stickers/01_happy.gif@oldrev111111', 'obj:media/s1/old.gif'],
+      new Blob([new Uint8Array(80)], { type: 'image/gif' }),
+      'image/gif',
+    );
+    const revoked: string[] = [];
+    const unsub = onMediaCacheRevoke((u) => revoked.push(u));
+
+    const rpc = vi.spyOn(kesoku, 'rpc').mockResolvedValue({
+      kind: 'image',
+      object: 'media/s1/new.gif',
+      url: 'https://signed.invalid/01_happy_v2.gif',
+      mime: 'image/gif',
+      rev: 'newrev222222',
+    } as never);
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/gif' }),
+      blob: async () => new Blob([new Uint8Array(128)], { type: 'image/gif' }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      // Bumped rev misses old cache, fetches new blob, and prunes old rev + legacy unversioned entry.
+      const v2 = await kesoku.resolveMedia(
+        { ref: 'roles/asuka/stickers/01_happy.gif', rev: 'newrev222222' },
+        { sessionId: 's1' },
+      );
+      expect(v2).toMatch(/^blob:resolve\//);
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(revoked).toContain(oldRevUrl);
+      expect(await getCachedImageUrl(['ref:roles/asuka/stickers/01_happy.gif@oldrev111111'])).toBeNull();
+      expect(await getCachedImageUrl(['ref:roles/asuka/stickers/01_happy.gif'])).toBeNull();
+      expect((await getMediaCacheStats()).count).toBe(1);
+
+      // Unchanged rev hits IndexedDB with 0 RPCs & 0 network fetches even after restart.
+      useStore.setState(initialState(), true);
+      __mediaCacheTest.resetMemory();
+      const v2Hit = await kesoku.resolveMedia(
+        { ref: 'roles/asuka/stickers/01_happy.gif', rev: 'newrev222222' },
+        { sessionId: 's1' },
+      );
+      expect(v2Hit).toMatch(/^blob:resolve\//);
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      unsub();
+    }
+  });
+
+  it('does not short-circuit live placeholder to unversioned ref cache, but hits versioned ref cache when rev matches', async () => {
+    await putCachedImage(
+      ['ref:roles/asuka/stickers/01_happy.gif'],
+      new Blob([new Uint8Array(64)], { type: 'image/gif' }),
+      'image/gif',
+    );
+    await putCachedImage(
+      ['ref:roles/asuka/stickers/01_happy.gif@rev_cached'],
+      new Blob([new Uint8Array(96)], { type: 'image/gif' }),
+      'image/gif',
+    );
+
+    const rpc = vi.spyOn(kesoku, 'rpc');
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/gif' }),
+      blob: async () => new Blob([new Uint8Array(120)], { type: 'image/gif' }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. Live placeholder WITH matching rev -> 0-RPC instant hit on versioned cache!
+    actions.setMedia('ph_ver', { status: 'pending' });
+    const verHit = await kesoku.resolveMedia(
+      { placeholder_id: 'ph_ver', ref: 'roles/asuka/stickers/01_happy.gif', rev: 'rev_cached' },
+      { sessionId: 's1' },
+    );
+    expect(verHit).toBe('blob:resolve/2');
+    expect(rpc).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 2. Legacy live placeholder WITHOUT rev -> does NOT short-circuit to unversioned ref cache; waits for media.ready!
+    actions.setMedia('ph_legacy', { status: 'pending' });
+    const p = kesoku.resolveMedia(
+      { placeholder_id: 'ph_legacy', ref: 'roles/asuka/stickers/01_happy.gif' },
+      { sessionId: 's1' },
+    );
+    actions.applySessionEvent('s1', 'media.ready', {
+      placeholder_id: 'ph_legacy',
+      kind: 'image',
+      object: 'media/s1/live_new.gif',
+      ref: 'roles/asuka/stickers/01_happy.gif',
+      url: 'https://signed.invalid/live_new.gif',
+      mime: 'image/gif',
+      rev: 'rev_live_new',
+    });
+    const liveUrl = await p;
+    expect(liveUrl).toBe('blob:resolve/3');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useStore.getState().media['ph_legacy']?.rev).toBe('rev_live_new');
+    expect(useStore.getState().media['ref:roles/asuka/stickers/01_happy.gif@rev_live_new']?.rev).toBe('rev_live_new');
+  });
+
+  it('refreshes Cast Sheet extensionless ref when media.hydrate returns obj:NEW (with or without rev) without poisoning obj:NEW', async () => {
+    // Subcase A: engine returns obj:NEW without rev.
+    const oldUrlA = await putCachedImage(
+      ['ref:s1:Xiao Zhang', 'obj:OLD'],
+      new Blob([new Uint8Array(64)], { type: 'image/webp' }),
+      'image/webp',
+    );
+    const revokedA: string[] = [];
+    const unsubA = onMediaCacheRevoke((u) => revokedA.push(u));
+    const rpc = vi.spyOn(kesoku, 'rpc').mockResolvedValueOnce({
+      kind: 'image',
+      object: 'NEW',
+      url: 'https://signed.invalid/xz_new.webp',
+      mime: 'image/webp',
+    } as never);
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/webp' }),
+      blob: async () => new Blob([new Uint8Array(128)], { type: 'image/webp' }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const urlA = await kesoku.resolveMedia({ ref: 'Xiao Zhang' }, { sessionId: 's1' });
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(urlA).toMatch(/^blob:resolve\//);
+      expect(urlA).not.toBe(oldUrlA);
+      expect(revokedA).toContain(oldUrlA);
+      expect(await getCachedImageUrl(['ref:s1:Xiao Zhang'])).toBe(urlA);
+      expect(await getCachedImageUrl(['obj:NEW'])).toBe(urlA);
+      expect(await getCachedImageUrl(['obj:OLD'])).toBeNull();
+    } finally {
+      unsubA();
+    }
+
+    // Subcase B: engine returns obj:NEW2 WITH rev: 'xzrev2'.
+    useStore.setState(initialState(), true);
+    const prevUrlB = await getCachedImageUrl(['ref:s1:Xiao Zhang']);
+    const revokedB: string[] = [];
+    const unsubB = onMediaCacheRevoke((u) => revokedB.push(u));
+    rpc.mockResolvedValueOnce({
+      kind: 'image',
+      object: 'NEW2',
+      url: 'https://signed.invalid/xz_new2.webp',
+      mime: 'image/webp',
+      rev: 'xzrev2',
+    } as never);
+
+    try {
+      const urlB = await kesoku.resolveMedia({ ref: 'Xiao Zhang' }, { sessionId: 's1' });
+      expect(rpc).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(urlB).toMatch(/^blob:resolve\//);
+      expect(urlB).not.toBe(prevUrlB);
+      expect(revokedB).toContain(prevUrlB);
+      expect(await getCachedImageUrl(['ref:s1:Xiao Zhang@xzrev2'])).toBe(urlB);
+      expect(await getCachedImageUrl(['obj:NEW2'])).toBe(urlB);
+      expect(await getCachedImageUrl(['ref:s1:Xiao Zhang'])).toBeNull();
+      expect(useStore.getState().media['ref:Xiao Zhang@xzrev2']?.rev).toBe('xzrev2');
+      expect(useStore.getState().media['ref:Xiao Zhang']?.rev).toBe('xzrev2');
+    } finally {
+      unsubB();
+    }
   });
 });
