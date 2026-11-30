@@ -422,4 +422,27 @@ describe('v0.1.27 · TopBar declutter, pinned Notes polish & inline 角色与形
     expect(root).toContain('min-height: 0;');
     expect(personaCss).toMatch(/@media \(max-width: 767px\) \{\s*\.ps-top \{[^}]*min-height: 50px;/);
   });
+
+  it('global.css: unifies all TopBar interactive control heights via --topbar-ctrl-h across desktop and mobile', () => {
+    expect(globalCss).toContain('--topbar-ctrl-h: var(--hit);');
+    expect(globalCss).toContain('.k-topbar-center { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; }');
+    expect(globalCss).toContain(
+      '.k-topbar .k-icon-btn { width: var(--topbar-ctrl-h); height: var(--topbar-ctrl-h); min-height: var(--topbar-ctrl-h); box-sizing: border-box; }',
+    );
+    expect(globalCss).toContain(
+      '.k-topbar .k-role-capsule,\n.k-topbar .k-model-capsule { height: var(--topbar-ctrl-h); min-height: var(--topbar-ctrl-h); box-sizing: border-box; }',
+    );
+    expect(globalCss).toContain(
+      '.k-topbar-workout-btn { position: relative; width: var(--topbar-ctrl-h, var(--hit)); height: var(--topbar-ctrl-h, var(--hit)); min-height: var(--topbar-ctrl-h, var(--hit)); box-sizing: border-box; flex-shrink: 0; color: var(--ink); }',
+    );
+
+    const mobileBlock = globalCss.slice(globalCss.indexOf('@media (max-width: 767px)'));
+    expect(mobileBlock).toContain('.k-topbar { --topbar-ctrl-h: 38px; height: 50px; padding: 0 10px; gap: 6px; }');
+    expect(mobileBlock).toContain('.k-topbar .k-role-capsule { padding: 0 10px 0 5px; gap: 6px; font-size: 14px; }');
+    expect(mobileBlock).toContain('.k-topbar .k-model-capsule { padding: 0 10px; font-size: 13px; }');
+
+    // No stale mismatched heights on TopBar capsules
+    expect(globalCss).not.toMatch(/\.k-model-capsule\s*\{[^}]*min-height:\s*(?:36|40)px/);
+    expect(globalCss).not.toMatch(/\.k-role-capsule\s*\{[^}]*min-height:\s*36px/);
+  });
 });

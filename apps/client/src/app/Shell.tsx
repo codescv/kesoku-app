@@ -11,6 +11,7 @@ import { kesoku } from '../lib/client';
 import { actions, useStore } from '../lib/store';
 import type { InspectorPanel } from '../lib/types';
 import { TopBar } from './TopBar';
+import { MobileDrawer } from './MobileDrawer';
 import { useIsDesktop, useIsTablet } from './useMedia';
 import { SessionPanel } from '../features/session/SessionPanel';
 import { MessageList } from '../features/session/MessageList';
@@ -649,6 +650,10 @@ export function Shell() {
   const [hudCollapsed, setHudCollapsed] = useState(false);
   const [hudHeight, setHudHeight] = useState(46);
   const hudWrapRef = useRef<HTMLDivElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const hasOverlay = useOverlays((s) => Boolean(s.fullscreen || s.peek || s.image));
+  const openDrawer = useCallback(() => actions.setUi({ drawerOpen: true }), []);
+  const closeDrawer = useCallback(() => actions.setUi({ drawerOpen: false }), []);
 
   const foreign = !!origin && origin !== 'app' && (session?.chatbot_id ?? 'app') !== 'app';
   const active = useMemo(() => detectActiveMode(stateFiles), [stateFiles]);
@@ -715,12 +720,12 @@ export function Shell() {
         actions.setUi({ launchpad: true, screen: 'chat', draftRole });
       } else if (e.key === 'Escape') {
         if (useStore.getState().ui.inspector?.kind === 'word') actions.setUi({ inspector: null });
-        if (useStore.getState().ui.drawerOpen) actions.setUi({ drawerOpen: false });
+        if ((desktop || tablet) && useStore.getState().ui.drawerOpen) actions.setUi({ drawerOpen: false });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [desktop]);
+  }, [desktop, tablet]);
 
   const openPanel = (p: InspectorPanel['kind']) => {
     if (desktop) actions.setUi({ inspector: { kind: p } as InspectorPanel });
@@ -834,8 +839,10 @@ export function Shell() {
 
   const inspectorPanel = ui.inspector ?? defaultInspector(modeId);
 
+  const hasActiveOverlay = Boolean(panelSheet || ui.sessionNotesId || hasOverlay);
+
   return (
-    <div className={'k-shell' + (desktop ? ' is-desktop' : tablet ? ' is-tablet' : ' is-mobile') + (meta.dark && modeId !== 'chat' ? ' is-mode-dark' : '')} data-mode={modeId}>
+    <div ref={shellRef} className={'k-shell' + (desktop ? ' is-desktop' : tablet ? ' is-tablet' : ' is-mobile') + (meta.dark && modeId !== 'chat' ? ' is-mode-dark' : '')} data-mode={modeId}>
       {(desktop || (tablet && !leftCollapsed)) && (
         <aside className="k-col-left">
           {tablet && !desktop && (
@@ -852,13 +859,18 @@ export function Shell() {
           <Inspector panel={inspectorPanel} sessionId={sid} modeId={modeId} />
         </aside>
       )}
-      {!desktop && !tablet && ui.drawerOpen && (
-        <div className="k-drawer-root">
-          <div className="k-scrim" onClick={() => actions.setUi({ drawerOpen: false })} />
-          <div className="k-drawer">
-            <SessionPanel onNavigate={() => actions.setUi({ drawerOpen: false })} />
-          </div>
-        </div>
+      {!desktop && !tablet && (
+        <MobileDrawer
+          open={ui.drawerOpen}
+          onOpen={openDrawer}
+          onClose={closeDrawer}
+          containerRef={shellRef}
+          canSwipeOpen={ui.screen === 'chat' && !hasActiveOverlay}
+          canSwipeClose={!hasActiveOverlay}
+          ariaLabel={tr('topbar.openDrawerAria')}
+        >
+          <SessionPanel onNavigate={closeDrawer} />
+        </MobileDrawer>
       )}
       <Sheet
         open={!!panelSheet}
