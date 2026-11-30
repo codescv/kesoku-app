@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BilingualSegment, LexToken } from '@kesoku/protocol';
 import { RubyText, VoicePill, resolveRubyParts, useT, type RubyPart } from '@kesoku/ui';
 import { useStore } from '../../lib/store';
-import { Markdown } from './Markdown';
+import { Markdown, renderLinesWithBreaks } from './Markdown';
 
 export interface WordUnit extends RubyPart {
   start: number;
@@ -303,17 +303,6 @@ export function LexCard({ token, onClose }: { token: LexToken; onClose?: () => v
   );
 }
 
-/** Multi-line translation (e.g. a `<spoiler>` spanning lines) → lines separated by `<br />`. */
-function zhWithBreaks(zh: string): ReactNode {
-  if (!zh.includes('\n')) return zh;
-  return zh.split('\n').map((line, i) => (
-    <Fragment key={i}>
-      {i ? <br /> : null}
-      {line}
-    </Fragment>
-  ));
-}
-
 /** Integrated bilingual card: real <ruby>, tap-to-play ▶ (never autoplay), tap-to-toggle 中文, tap-any-word breakdown. */
 export function BilingualCard({ seg, resolveVoice, explain, onWord, compact, inlineLex = true, preloadVoice }: BilingualCardProps) {
   const t = useT();
@@ -383,6 +372,7 @@ export function BilingualCard({ seg, resolveVoice, explain, onWord, compact, inl
   }
 
   const hasVoice = !!seg.voice && !!(seg.voice.placeholder_id || seg.voice.object || seg.voice.ref || seg.voice.url);
+  const zhContent = useMemo(() => (seg.zh ? renderLinesWithBreaks(seg.zh) : ''), [seg.zh]);
   return (
     <div className={'k-bi' + (compact ? ' is-compact' : '')} onClick={() => activeAt !== null && (setActiveAt(null), setLex(null))}>
       <div className="k-bi-head">
@@ -402,7 +392,7 @@ export function BilingualCard({ seg, resolveVoice, explain, onWord, compact, inl
       <div className="k-bi-ja">
         <RubyText parts={units} onPartClick={onPart} activeIndex={active} />
       </div>
-      {seg.zh && (
+      {zhContent && (
         <button
           type="button"
           className={'k-bi-zh' + (showZh ? ' is-open' : '')}
@@ -412,7 +402,7 @@ export function BilingualCard({ seg, resolveVoice, explain, onWord, compact, inl
             setShowZh((v) => !v);
           }}
         >
-          {zhWithBreaks(seg.zh)}
+          {zhContent}
         </button>
       )}
       {lex && inlineLex && (

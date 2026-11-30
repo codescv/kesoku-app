@@ -9,6 +9,56 @@ import { parseRubyNotation, RubyText, useT } from '@kesoku/ui';
  */
 
 const SAFE_URL = /^(https?:\/\/|kesoku:\/\/)/i;
+// Negative lookbehind prevents O(n²) backtracking across long space/tab runs while still allowing
+// consecutive `<br>  <br>` (where the second `<br>` skips the optional leading whitespace group).
+const HTML_BR_NORMALIZE_RE = /(?:(?<![ \t])[ \t]+)?<br\s*\/?>[ \t]*\n?/gi;
+const LEADING_BR_TEST_RE = /^(?:[ \t]*\r?\n)*[ \t]*<br\s*\/?>/i;
+const LEADING_BR_STRIP_RE = /^(?:[ \t]*\r?\n)*[ \t]*<br\s*\/?>[ \t]*(?:\r?\n)?/i;
+const TRAILING_BR_TEST_RE = /<br\s*\/?>[ \t]*(?:\r?\n[ \t]*)*$/i;
+
+/** Strip stray leading/trailing `<br>` tags right against a boundary without touching backticked `` `<br>` ``. */
+function stripBoundaryHtmlBreaks(text: string): string {
+  let s = text;
+  while (LEADING_BR_TEST_RE.test(s)) s = s.replace(LEADING_BR_STRIP_RE, '');
+  for (let m = TRAILING_BR_TEST_RE.exec(s); m; m = TRAILING_BR_TEST_RE.exec(s)) {
+    let end = m.index;
+    while (end > 0 && (s[end - 1] === ' ' || s[end - 1] === '\t' || s[end - 1] === '\r' || s[end - 1] === '\n')) {
+      end--;
+    }
+    s = s.slice(0, end);
+  }
+  return s;
+}
+
+function trimEdgeEmptyLines(s: string): string {
+  if (!s.includes('\n')) return s;
+  const lines = s.split('\n');
+  let start = 0;
+  let end = lines.length;
+  while (start < end && /^[ \t]*$/.test(lines[start])) start++;
+  while (end > start && /^[ \t]*$/.test(lines[end - 1])) end--;
+  return lines.slice(start, end).join('\n');
+}
+
+/**
+ * Normalize line endings and HTML `<br>` / `<br/>` / `<br />` tags in plain non-Markdown strings
+ * (e.g. `zh` translations), trimming stray leading/trailing empty breaks.
+ */
+export function normalizeHtmlBreaks(text: string): string {
+  return trimEdgeEmptyLines(text.replace(/\r\n?/g, '\n').replace(HTML_BR_NORMALIZE_RE, '\n'));
+}
+
+/** Render a plain non-Markdown string (e.g. multi-line `zh`) with normalized `<br>` / `\n` → React `<br />`. */
+export function renderLinesWithBreaks(text: string): ReactNode {
+  const normalized = normalizeHtmlBreaks(text);
+  if (!normalized.includes('\n')) return normalized;
+  return normalized.split('\n').map((line, i) => (
+    <Fragment key={i}>
+      {i ? <br /> : null}
+      {line}
+    </Fragment>
+  ));
+}
 
 function renderRubyLine(text: string, key: string): ReactNode {
   const parts = parseRubyNotation(text);
@@ -18,12 +68,15 @@ function renderRubyLine(text: string, key: string): ReactNode {
 
 /** Plain text run → ruby-aware nodes; embedded `\n` become `<br />` (multi-line paragraphs / spoilers). */
 function renderRuby(text: string, key: string): ReactNode {
-  if (!text.includes('\n')) return renderRubyLine(text, key);
+  if (!/[\r\n]/.test(text)) return renderRubyLine(text, key);
   const out: ReactNode[] = [];
-  text.split('\n').forEach((line, idx) => {
-    if (idx) out.push(<br key={`${key}-br${idx}`} />);
-    if (line) out.push(<Fragment key={`${key}-l${idx}`}>{renderRubyLine(line, `${key}-r${idx}`)}</Fragment>);
-  });
+  text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .forEach((line, idx) => {
+      if (idx) out.push(<br key={`${key}-br${idx}`} />);
+      if (line) out.push(<Fragment key={`${key}-l${idx}`}>{renderRubyLine(line, `${key}-r${idx}`)}</Fragment>);
+    });
   return <Fragment key={key}>{out}</Fragment>;
 }
 
@@ -54,7 +107,7 @@ function Spoiler({ children, block }: { children: ReactNode; block?: boolean }) 
 }
 
 const INLINE_SRC =
-  /(`[^`\n]+`)|(<spoiler>[\s\S]*?<\/spoiler>)|(\|\|[^|]+?\|\|)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))/gi;
+  /(`[^`\n]+`)|(<spoiler>[\s\S]*?<\/spoiler>)|(\|\|[^|]+?\|\|)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))|((?:(?<![ \t])[ \t]+)?<br\s*\/?>[ \t]*(?:\r?\n)?)/gi;
 
 export function renderInline(text: string, keyPrefix = 'i'): ReactNode[] {
   const out: ReactNode[] = [];
@@ -69,9 +122,9 @@ export function renderInline(text: string, keyPrefix = 'i'): ReactNode[] {
     if (m[1]) out.push(<code key={k}>{tok.slice(1, -1)}</code>);
     else if (m[2]) {
       const inner = tok.replace(/^<spoiler>/i, '').replace(/<\/spoiler>$/i, '');
-      out.push(<Spoiler key={k}>{renderInline(inner.trim(), k)}</Spoiler>);
+      out.push(<Spoiler key={k}>{renderInline(stripBoundaryHtmlBreaks(inner).trim(), k)}</Spoiler>);
     } else if (m[3]) {
-      out.push(<Spoiler key={k}>{renderInline(tok.slice(2, -2).trim(), k)}</Spoiler>);
+      out.push(<Spoiler key={k}>{renderInline(stripBoundaryHtmlBreaks(tok.slice(2, -2)).trim(), k)}</Spoiler>);
     } else if (m[4] || m[5]) out.push(<strong key={k}>{renderInline(tok.slice(2, -2), k)}</strong>);
     else if (m[6]) out.push(<s key={k}>{renderInline(tok.slice(2, -2), k)}</s>);
     else if (m[7]) out.push(<em key={k}>{renderInline(tok.slice(1, -1), k)}</em>);
@@ -86,6 +139,8 @@ export function renderInline(text: string, keyPrefix = 'i'): ReactNode[] {
           </a>,
         );
       } else out.push(<Fragment key={k}>{label}</Fragment>);
+    } else if (m[9]) {
+      out.push(<br key={k} />);
     }
     cursor = m.index + tok.length;
   }
@@ -143,10 +198,13 @@ function spoilerBlockAt(lines: string[], idx: number): { body: string[]; next: n
     body[body.length - 1] = body[body.length - 1].replace(SPOILER_CLOSE_RE, '');
     if (alone) body.shift();
     if (body.length && /^\s*$/.test(body[body.length - 1])) body.pop();
-    return { body, next: j + 1 };
+    const cleaned = stripBoundaryHtmlBreaks(body.join('\n'));
+    return { body: cleaned ? cleaned.split('\n') : [], next: j + 1 };
   }
   // Unclosed: keep legacy behaviour for a lone `<spoiler>` (swallow to EOF), otherwise not a block.
-  return alone ? { body: lines.slice(idx + 1), next: lines.length } : null;
+  if (!alone) return null;
+  const cleaned = stripBoundaryHtmlBreaks(lines.slice(idx + 1).join('\n'));
+  return { body: cleaned ? cleaned.split('\n') : [], next: lines.length };
 }
 
 export function parseBlocks(src: string): Block[] {

@@ -8,7 +8,7 @@ import { useStore } from '../../../lib/store';
 import type { CardContext, MediaRef } from '../../cards/types';
 import { toMediaRef, useImageUrl } from '../../cards/util';
 import { LexCard, cacheSentenceLex, explainLexCached, findToken, toWordUnits } from '../../segments/BilingualCard';
-import { Markdown, renderInline } from '../../segments/Markdown';
+import { Markdown, renderInline, renderLinesWithBreaks } from '../../segments/Markdown';
 import { CharacterPickerCard, hasCharacterPortraits } from '../../segments/CharacterPickerCard';
 import { StickerThumb, isStickerMedia, useVoiceStatus } from '../../segments/SegmentRenderer';
 import { parseStreaming } from '../../stream/streamParser';
@@ -313,6 +313,7 @@ function Speech({
     }
   }
 
+  const zhContent = useMemo(() => (seg.zh ? renderLinesWithBreaks(seg.zh) : ''), [seg.zh]);
   return (
     <div className="gg-speech" onClick={() => active !== null && (setActive(null), setLex(null))}>
       {(showSpeaker || showVoice) && (
@@ -324,7 +325,7 @@ function Speech({
       <div className="gg-line">
         <RubyText parts={units} onPartClick={onPart} activeIndex={active} />
       </div>
-      {seg.zh && (
+      {zhContent && (
         <button
           type="button"
           className={'gg-zh' + (zhOpen ? '' : ' is-collapsed')}
@@ -334,7 +335,7 @@ function Speech({
             onToggleZh();
           }}
         >
-          {zhOpen ? seg.zh : t('galgame.zhToggle')}
+          {zhOpen ? zhContent : t('galgame.zhToggle')}
         </button>
       )}
       {lex && (
@@ -374,6 +375,7 @@ function StreamingBody({ text, speaker }: { text: string; speaker: string }) {
           );
         if (b.kind !== 'bilingual') return null;
         const ja = stripQuotes(b.ja ?? '');
+        const zhContent = b.closed && b.zh ? renderLinesWithBreaks(b.zh) : '';
         return (
           <div key={i} className="gg-speech">
             {b.speaker && b.speaker !== speaker && (
@@ -385,7 +387,7 @@ function StreamingBody({ text, speaker }: { text: string; speaker: string }) {
               {isLast ? typed : <RubyText parts={parseRubyNotation(ja)} />}
               {isLast && <span className="gg-caret" aria-hidden />}
             </div>
-            {b.closed && b.zh && <div className="gg-zh is-static">{b.zh}</div>}
+            {zhContent && <div className="gg-zh is-static">{zhContent}</div>}
           </div>
         );
       })}

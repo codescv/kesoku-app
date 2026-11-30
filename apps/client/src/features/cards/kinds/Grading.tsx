@@ -2,6 +2,7 @@ import { useT } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, Ja, LineVoice, toLine } from '../parts';
 import { cardMedia, charDiff, obj, pick, strList, useImageUrl, type Dict } from '../util';
+import { renderLinesWithBreaks } from '../../segments/Markdown';
 
 function passOf(d: Dict): boolean | null {
   if (typeof d.pass === 'boolean') return d.pass;
@@ -44,6 +45,7 @@ export function Grading({ data, ctx }: CardProps<Dict>) {
   const corrected = pick(d, 'corrected', 'correct', 'fixed');
   const diff = original && corrected && original !== corrected ? charDiff(original, corrected) : null;
   const upgrade = toLine(d.upgrade ?? d.native_upgrade ?? d.native);
+  const upgradeZh = upgrade?.zh ? renderLinesWithBreaks(upgrade.zh) : '';
   const notes = strList(d.notes ?? d.note);
   const streak = pick(d, 'streak');
   const imgRef = cardMedia(ctx, ['reward_image', 'image', 'cg'], d.reward_image ?? d.image);
@@ -84,7 +86,7 @@ export function Grading({ data, ctx }: CardProps<Dict>) {
             <Ja text={upgrade.text} ruby={upgrade.ruby} rubyParts={upgrade.rubyParts} className="kc-line-ja" />
             <LineVoice voice={upgrade.voice} ctx={ctx} />
           </div>
-          {upgrade.zh && <div className="kc-line-zh">{upgrade.zh}</div>}
+          {upgradeZh && <div className="kc-line-zh">{upgradeZh}</div>}
         </div>
       )}
       {notes.length > 0 && (

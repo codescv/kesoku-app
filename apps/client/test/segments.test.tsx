@@ -180,6 +180,19 @@ describe('<BilingualCard>', () => {
       expect(zh.querySelectorAll('br')).toHaveLength(1);
       expect(zh.textContent).toBe('森先生看。甲：去不去？');
     });
+
+    it('normalizes HTML <br> tags inside BilingualCard zh without doubling or trailing breaks', () => {
+      const brSeg: BilingualSegment = {
+        type: 'bilingual',
+        ja_plain: 'テスト',
+        zh: '吉田：日本的生活怎么样？<br>\n李：非常愉快。<br />\n吉田：告诉父母了吗？<br>',
+      };
+      const { container } = render(<BilingualCard seg={brSeg} resolveVoice={async () => null} explain={async () => null} />);
+      const zh = container.querySelector('.k-bi-zh')!;
+      expect(zh.textContent).not.toMatch(/<br/i);
+      expect(zh.querySelectorAll('br')).toHaveLength(2);
+      expect(zh.textContent).toBe('吉田：日本的生活怎么样？李：非常愉快。吉田：告诉父母了吗？');
+    });
   });
 });
 

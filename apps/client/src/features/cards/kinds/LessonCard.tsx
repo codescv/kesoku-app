@@ -3,6 +3,7 @@ import { useT } from '@kesoku/ui';
 import type { CardContext, CardProps } from '../types';
 import { CardShell, Ja, LineVoice, toLine, type LineLike } from '../parts';
 import { arr, isObj, obj, pick, strList, type Dict } from '../util';
+import { renderLinesWithBreaks } from '../../segments/Markdown';
 
 function lines(v: unknown): LineLike[] {
   const list = Array.isArray(v) ? v : v == null ? [] : [v];
@@ -10,13 +11,14 @@ function lines(v: unknown): LineLike[] {
 }
 
 function LineRow({ line, ctx }: { line: LineLike; ctx: CardContext }) {
+  const zhContent = line.zh ? renderLinesWithBreaks(line.zh) : '';
   return (
     <div className="kc-line">
       <div className="kc-line-main">
         <Ja text={line.text} ruby={line.ruby} rubyParts={line.rubyParts} className="kc-line-ja" />
         <LineVoice voice={line.voice} ctx={ctx} />
       </div>
-      {line.zh && <div className="kc-line-zh">{line.zh}</div>}
+      {zhContent && <div className="kc-line-zh">{zhContent}</div>}
       {line.tag && <span className="kc-badge kc-badge-tag">{line.tag}</span>}
     </div>
   );

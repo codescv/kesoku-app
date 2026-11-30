@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RubyText, parseRubyNotation, useT } from '@kesoku/ui';
 import type { StreamPreview, TurnEvent } from '../../lib/types';
 import { parseStreaming } from './streamParser';
-import { Markdown } from '../segments/Markdown';
+import { Markdown, renderLinesWithBreaks } from '../segments/Markdown';
 import { CardSkeleton } from '../segments/SegmentRenderer';
 
 /** Discord-style `● ● ●  Name Typing…` (or `Running <tool>…` while a tool runs). */
@@ -60,7 +60,8 @@ export function StreamingPreview({ preview, name, toolTitle }: { preview: Stream
                 <code>{b.text}</code>
               </pre>
             );
-          case 'bilingual':
+          case 'bilingual': {
+            const zhContent = b.zh ? renderLinesWithBreaks(b.zh) : '';
             return (
               <div key={i} className="k-bi is-skeleton">
                 {b.speaker && (
@@ -75,9 +76,10 @@ export function StreamingPreview({ preview, name, toolTitle }: { preview: Stream
                 ) : (
                   <CardSkeleton title={tr('stream.generatingJa')} />
                 )}
-                {b.zh && <div className="k-bi-zh is-open">{b.zh}</div>}
+                {zhContent && <div className="k-bi-zh is-open">{zhContent}</div>}
               </div>
             );
+          }
           case 'card':
             return <CardSkeleton key={i} kind={b.cardKind} title={b.title} />;
           case 'ui':
