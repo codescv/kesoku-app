@@ -7,6 +7,7 @@ import type { CardContext, RosterUpdatePatch } from '../../cards/types';
 import { MatchupRows, TypeBadge, matchupOf } from '../../cards/pokemon';
 import { PokemonDex } from '../../cards/kinds/PokemonDex';
 import { arr, isObj, num, obj, pick, str, strList, toMediaRef, useImageUrl, type Dict } from '../../cards/util';
+import { useStore } from '../../../lib/store';
 
 export type ModePanelKind = HudPanel;
 
@@ -347,10 +348,14 @@ function CastingPolicySection({
 function RosterEditSheet({
   member,
   ctx,
+  prefetchedCharacters,
+  prefetchedLoaded = false,
   onClose,
 }: {
   member: RosterMemberDraft | null;
   ctx: CardContext;
+  prefetchedCharacters?: RegisteredCharacter[];
+  prefetchedLoaded?: boolean;
   onClose: () => void;
 }) {
   const t = useT();
@@ -360,15 +365,24 @@ function RosterEditSheet({
   const [transformPromptVal, setTransformPromptVal] = useState('');
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(CHAR_PICKER_PAGE);
-  const [characters, setCharacters] = useState<RegisteredCharacter[]>(() => (ctx.characters?.length ? [...ctx.characters] : []));
+  const [characters, setCharacters] = useState<RegisteredCharacter[]>(() =>
+    prefetchedCharacters?.length ? [...prefetchedCharacters] : ctx.characters?.length ? [...ctx.characters] : [],
+  );
   const [charsLoading, setCharsLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const charsLoadedRef = useRef(Boolean(ctx.characters?.length));
+  const charsLoadedRef = useRef(Boolean(prefetchedLoaded || ctx.characters?.length));
   const listCharactersRef = useRef(ctx.listCharacters);
   listCharactersRef.current = ctx.listCharacters;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (prefetchedLoaded) {
+      charsLoadedRef.current = true;
+      if (prefetchedCharacters) setCharacters([...prefetchedCharacters]);
+    }
+  }, [prefetchedLoaded, prefetchedCharacters]);
 
   useEffect(() => {
     if (!member) return;
@@ -636,12 +650,63 @@ function RosterPanel({
   ctx: CardContext;
 }) {
   const t = useT();
+  const storeCharacters = useStore((s) => s.characters);
   const [editing, setEditing] = useState<RosterMemberDraft | null>(null);
   const roster = file(stateFiles, 'game/roster.json');
   const members = Object.entries(obj(roster.members ?? roster.cast ?? roster.characters)).filter(([, v]) => isObj(v)) as Array<[string, Dict]>;
   const resolvedDefaults = modeDefaults ?? ctx.modeDefaults;
+  const hasMemberRefs = members.some(([, m]) =>
+    Boolean(pick(m, 'ref') || pick(obj(m.base_appearance), 'ref') || pick(m, 'visual_ref')),
+  );
+  const [charsSynced, setCharsSynced] = useState(() => !(hasMemberRefs && ctx.listCharacters));
+  const [fetchedChars, setFetchedChars] = useState<{
+    src: RegisteredCharacter[] | undefined;
+    storeSrc: RegisteredCharacter[];
+    list: RegisteredCharacter[];
+  } | null>(null);
+  const listCharactersRef = useRef(ctx.listCharacters);
+  listCharactersRef.current = ctx.listCharacters;
+  const ctxCharsRef = useRef(ctx.characters);
+  ctxCharsRef.current = ctx.characters;
+  const storeCharsRef = useRef(storeCharacters);
+  storeCharsRef.current = storeCharacters;
+  const syncedOnceRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasMemberRefs || !listCharactersRef.current) {
+      if (!charsSynced) setCharsSynced(true);
+      return;
+    }
+    if (syncedOnceRef.current) return;
+    syncedOnceRef.current = true;
+    let alive = true;
+    setCharsSynced(false);
+    listCharactersRef.current()
+      .then((list) => {
+        if (!alive) return;
+        setFetchedChars({ src: ctxCharsRef.current, storeSrc: storeCharsRef.current, list: Array.isArray(list) ? list : [] });
+        setCharsSynced(true);
+      })
+      .catch(() => {
+        if (!alive) return;
+        // Graceful fallback on error so avatars still resolve using store/cached refs.
+        syncedOnceRef.current = false;
+        setCharsSynced(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [hasMemberRefs]);
+
+  const effectiveCharacters =
+    fetchedChars && fetchedChars.src === ctx.characters && fetchedChars.storeSrc === storeCharacters
+      ? fetchedChars.list
+      : storeCharacters.length
+        ? storeCharacters
+        : (ctx.characters ?? []);
+
   const charRevByRef = new Map<string, string>();
-  for (const c of ctx.characters ?? []) {
+  for (const c of effectiveCharacters) {
     if (!c.avatar_rev) continue;
     for (const alias of [c.ref, c.avatar, c.name, ...(c.aliases ?? [])]) {
       const k = alias?.trim().toLowerCase();
@@ -669,7 +734,7 @@ function RosterPanel({
           const role = pick(m, 'role');
           return (
             <li key={key} className="km-roster-row">
-              <RosterAvatar refStr={ref} rev={avatarRev} name={name} ctx={ctx} />
+              <RosterAvatar refStr={charsSynced ? ref : ''} rev={avatarRev} name={name} ctx={ctx} />
               <div className="km-roster-main">
                 <div className="km-roster-head">
                   <div className="km-roster-name">
@@ -732,7 +797,13 @@ function RosterPanel({
           );
         })}
       </ul>
-      <RosterEditSheet member={editing} ctx={ctx} onClose={() => setEditing(null)} />
+      <RosterEditSheet
+        member={editing}
+        ctx={ctx}
+        prefetchedCharacters={effectiveCharacters}
+        prefetchedLoaded={Boolean(fetchedChars)}
+        onClose={() => setEditing(null)}
+      />
     </Panel>
   );
 }

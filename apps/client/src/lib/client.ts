@@ -821,7 +821,7 @@ export const kesoku = {
 
     const cacheImageIfNeeded = async (
       url: string | null | undefined,
-      extra: { object?: string; mime?: string; kind?: string; rev?: string } = {},
+      extra: { object?: string; mime?: string; kind?: string; rev?: string; prune?: boolean } = {},
     ): Promise<string | null> => {
       if (!url) return null;
       const finalObj = ref.object || extra.object;
@@ -851,7 +851,7 @@ export const kesoku = {
         mime: ctx.mime || extra.mime,
         authoritative,
       });
-      if (ref.ref && finalRev && ctx.avatarRev === undefined && cachedUrl.startsWith('blob:')) {
+      if (extra.prune !== false && ref.ref && finalRev && ctx.avatarRev === undefined && cachedUrl.startsWith('blob:')) {
         await pruneStaleRefRevs(ref.ref, finalRev, ctx.sessionId).catch(() => {});
       }
       return cachedUrl;
@@ -886,11 +886,11 @@ export const kesoku = {
     if (ref.object) {
       const e = getState().media[`obj:${ref.object}`];
       if (!ctx.forceRefresh && fresh(e)) {
-        return cacheImageIfNeeded(e!.url!, { object: ref.object, mime: e?.mime, kind: e?.kind, rev: e?.rev });
+        return cacheImageIfNeeded(e!.url!, { object: ref.object, mime: e?.mime, kind: e?.kind, rev: e?.rev, prune: false });
       }
       try {
         const r = await kesoku.rpc<EngineToClientPayload<'media.refresh.ok'>>('media.refresh', { object: ref.object });
-        const finalUrl = await cacheImageIfNeeded(r.url, { object: ref.object, rev: effRev });
+        const finalUrl = await cacheImageIfNeeded(r.url, { object: ref.object, rev: effRev, prune: false });
         actions.setMedia(`obj:${ref.object}`, {
           status: 'ready',
           url: finalUrl ?? r.url,

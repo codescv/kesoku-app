@@ -1007,4 +1007,60 @@ describe('ModePanel', () => {
     await act(async () => {});
     expect(resolveMedia).toHaveBeenCalledWith({ ref: 'lin_shuang', rev: 'rev_c2' });
   });
+
+  it('roster panel starts with empty characters, fetches character.list asynchronously, and resolves avatar ONCE with fresh avatar_rev', async () => {
+    useStore.setState({ characters: [] });
+    let resolveChars!: (list: Array<{ name: string; ref: string; avatar: string; avatar_rev: string }>) => void;
+    const listCharacters = vi.fn(
+      () =>
+        new Promise<Array<{ name: string; ref: string; avatar: string; avatar_rev: string }>>((r) => {
+          resolveChars = r;
+        }),
+    );
+    const resolveMedia = vi.fn(async (r: { ref?: string; rev?: string }) => `https://media.test/${r.ref}?rev=${r.rev ?? ''}`);
+    const sf = {
+      'game/roster.json': {
+        members: {
+          主角: { name: '主角', base_appearance: { ref: 'Xiao Zhang' } },
+        },
+      },
+    };
+    const ctx = makeCtx({ resolveMedia, listCharacters, characters: [] });
+
+    try {
+      const { container } = render(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
+      // While character.list is in-flight, RosterAvatar holds off resolving (no stale unversioned resolve!).
+      expect(listCharacters).toHaveBeenCalledTimes(1);
+      expect(resolveMedia).not.toHaveBeenCalled();
+
+      // Resolve character.list (simulating kesoku.listCharacters updating useStore + returning fresh revs).
+      const freshList = [{ name: 'Xiao Zhang', ref: 'Xiao Zhang', avatar: 'characters/xz/avatar.webp', avatar_rev: 'rev_fresh_1' }];
+      await act(async () => {
+        useStore.setState({ characters: freshList });
+        resolveChars(freshList);
+      });
+      await act(async () => {});
+
+      expect(resolveMedia).toHaveBeenCalledTimes(1);
+      expect(resolveMedia).toHaveBeenCalledWith({ ref: 'Xiao Zhang', rev: 'rev_fresh_1' });
+      expect(container.querySelector('.km-roster-av img')?.getAttribute('src')).toBe('https://media.test/Xiao Zhang?rev=rev_fresh_1');
+
+      // Opening RosterEditSheet reuses prefetched list without a duplicate character.list RPC.
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '编辑 主角' }));
+      });
+      expect(listCharacters).toHaveBeenCalledTimes(1);
+
+      // Reactive store update (e.g. a later character.list refresh) updates avatar_rev automatically.
+      await act(async () => {
+        useStore.setState({
+          characters: [{ name: 'Xiao Zhang', ref: 'Xiao Zhang', avatar: 'characters/xz/avatar.webp', avatar_rev: 'rev_fresh_2' }],
+        });
+      });
+      await act(async () => {});
+      expect(resolveMedia).toHaveBeenCalledWith({ ref: 'Xiao Zhang', rev: 'rev_fresh_2' });
+    } finally {
+      useStore.setState({ characters: [] });
+    }
+  });
 });

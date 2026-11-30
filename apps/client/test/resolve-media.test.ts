@@ -193,7 +193,7 @@ describe('kesoku.resolveMedia persistent image cache integration', () => {
       'image/gif',
     );
     const oldRevUrl = await putCachedImage(
-      ['ref:roles/asuka/stickers/01_happy.gif@oldrev111111', 'obj:media/s1/old.gif'],
+      ['refv:roles/asuka/stickers/01_happy.gif@oldrev111111', 'obj:media/s1/old.gif'],
       new Blob([new Uint8Array(80)], { type: 'image/gif' }),
       'image/gif',
     );
@@ -225,7 +225,7 @@ describe('kesoku.resolveMedia persistent image cache integration', () => {
       expect(rpc).toHaveBeenCalledTimes(1);
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(revoked).toContain(oldRevUrl);
-      expect(await getCachedImageUrl(['ref:roles/asuka/stickers/01_happy.gif@oldrev111111'])).toBeNull();
+      expect(await getCachedImageUrl(['refv:roles/asuka/stickers/01_happy.gif@oldrev111111'])).toBeNull();
       expect(await getCachedImageUrl(['ref:roles/asuka/stickers/01_happy.gif'])).toBeNull();
       expect((await getMediaCacheStats()).count).toBe(1);
 
@@ -244,14 +244,14 @@ describe('kesoku.resolveMedia persistent image cache integration', () => {
     }
   });
 
-  it('does not short-circuit live placeholder to unversioned ref cache, but hits versioned ref cache when rev matches', async () => {
+  it('does not short-circuit live placeholder to unversioned ref cache, but hits versioned refv cache when rev matches', async () => {
     await putCachedImage(
       ['ref:roles/asuka/stickers/01_happy.gif'],
       new Blob([new Uint8Array(64)], { type: 'image/gif' }),
       'image/gif',
     );
     await putCachedImage(
-      ['ref:roles/asuka/stickers/01_happy.gif@rev_cached'],
+      ['refv:roles/asuka/stickers/01_happy.gif@rev_cached'],
       new Blob([new Uint8Array(96)], { type: 'image/gif' }),
       'image/gif',
     );
@@ -354,7 +354,7 @@ describe('kesoku.resolveMedia persistent image cache integration', () => {
       expect(urlB).toMatch(/^blob:resolve\//);
       expect(urlB).not.toBe(prevUrlB);
       expect(revokedB).toContain(prevUrlB);
-      expect(await getCachedImageUrl(['ref:s1:Xiao Zhang@xzrev2'])).toBe(urlB);
+      expect(await getCachedImageUrl(['refv:s1:Xiao Zhang@xzrev2'])).toBe(urlB);
       expect(await getCachedImageUrl(['obj:NEW2'])).toBe(urlB);
       expect(await getCachedImageUrl(['ref:s1:Xiao Zhang'])).toBeNull();
       expect(useStore.getState().media['ref:Xiao Zhang@xzrev2']?.rev).toBe('xzrev2');
@@ -362,5 +362,34 @@ describe('kesoku.resolveMedia persistent image cache integration', () => {
     } finally {
       unsubB();
     }
+  });
+
+  it('does not prune a newer cached rev when an older object-backed message refreshes via media.refresh', async () => {
+    const r2Url = await putCachedImage(
+      ['refv:roles/asuka/stickers/01_happy.gif@r2', 'obj:media/s1/v2.gif'],
+      new Blob([new Uint8Array(128)], { type: 'image/gif' }),
+      'image/gif',
+    );
+    const rpc = vi.spyOn(kesoku, 'rpc').mockResolvedValueOnce({
+      url: 'https://signed.invalid/v1.gif',
+      expires_at: Math.floor(Date.now() / 1000) + 900,
+    } as never);
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/gif' }),
+      blob: async () => new Blob([new Uint8Array(96)], { type: 'image/gif' }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const r1Url = await kesoku.resolveMedia(
+      { object: 'media/s1/v1.gif', ref: 'roles/asuka/stickers/01_happy.gif', rev: 'r1' },
+      { sessionId: 's1' },
+    );
+    expect(rpc).toHaveBeenCalledWith('media.refresh', { object: 'media/s1/v1.gif' });
+    expect(r1Url).toMatch(/^blob:resolve\//);
+    // Newer revision r2 MUST remain intact in cache (no scroll ping-pong pruning).
+    expect(await getCachedImageUrl(['refv:roles/asuka/stickers/01_happy.gif@r2'])).toBe(r2Url);
+    expect(await getCachedImageUrl(['refv:roles/asuka/stickers/01_happy.gif@r1'])).toBe(r1Url);
   });
 });

@@ -27,6 +27,10 @@ const aliasToId = new Map<string, string>();
 const lastTouchAt = new Map<string, number>();
 /** Deduplicate concurrent remote fetches by alias. */
 const inflight = new Map<string, Promise<string>>();
+/** Newest revision seen per ref base (guards against older remounted messages pruning a newer rev). */
+const latestRevByBase = new Map<string, string>();
+/** Set of revisions already seen per ref base so re-encountering an older rev never overwrites `latestRevByBase`. */
+const seenRevsByBase = new Map<string, Set<string>>();
 /** Listeners notified when `clearMediaCache()` runs (e.g., avatar / store caches). */
 const clearListeners = new Set<() => void>();
 /** Listeners notified whenever a single cached `blob:` URL is revoked (eviction, invalidate, prune, purge, clear). */
@@ -104,15 +108,45 @@ export function sanitizeMediaRev(rev?: string | null): string | undefined {
   return cleaned || undefined;
 }
 
+function refBaseSuffix(ref: string, sessionId?: string): string {
+  if (GLOBAL_REF_PREFIX_RE.test(ref)) return ref;
+  if (sessionId) return `${sessionId}:${ref}`;
+  return ref;
+}
+
 function refAliasBase(ref: string, sessionId?: string): string {
-  if (GLOBAL_REF_PREFIX_RE.test(ref)) return `ref:${ref}`;
-  if (sessionId) return `ref:${sessionId}:${ref}`;
-  return `ref:${ref}`;
+  return `ref:${refBaseSuffix(ref, sessionId)}`;
+}
+
+function parseRefvAlias(alias: string): { base: string; rev: string } | null {
+  if (!alias.startsWith('refv:')) return null;
+  const at = alias.lastIndexOf('@');
+  if (at <= 'refv:'.length || at >= alias.length - 1) return null;
+  return { base: alias.slice('refv:'.length, at), rev: alias.slice(at + 1) };
 }
 
 /**
- * True when an alias uniquely identifies immutable content (`obj:*`, `avatar:*@*`, or versioned `ref:*@<rev>`).
- * Filenames containing `@` (e.g. `assets/logo@2x.png` or `icon@2x`) are NOT treated as versioned aliases.
+ * Record a revision seen for `base`. Returns `true` when `rev` is newly discovered or matches the latest rev;
+ * returns `false` when `rev` is an older already-seen revision superseded by a newer rev.
+ */
+function noteRefRev(base: string, rev: string): boolean {
+  let seen = seenRevsByBase.get(base);
+  if (!seen) {
+    seen = new Set<string>();
+    seenRevsByBase.set(base, seen);
+  }
+  if (!seen.has(rev)) {
+    seen.add(rev);
+    latestRevByBase.set(base, rev);
+    return true;
+  }
+  return latestRevByBase.get(base) === rev;
+}
+
+/**
+ * True when an alias uniquely identifies immutable/versioned content (`obj:*`, `avatar:*@*`, or `refv:*@*`).
+ * Unversioned `ref:` aliases (including filenames with `@` like `assets/logo@2x.png`, `Mika@home`, `icon@hover`)
+ * are NEVER classified as authoritative.
  */
 export function isAuthoritativeAlias(alias: string): boolean {
   if (alias.startsWith('obj:') && alias.length > 4) return true;
@@ -120,14 +154,9 @@ export function isAuthoritativeAlias(alias: string): boolean {
     const at = alias.lastIndexOf('@');
     return at > 'avatar:'.length && at < alias.length - 1;
   }
-  if (alias.startsWith('ref:')) {
+  if (alias.startsWith('refv:')) {
     const at = alias.lastIndexOf('@');
-    const slash = alias.lastIndexOf('/');
-    const colon = alias.lastIndexOf(':');
-    if (at <= Math.max(slash, colon) || at >= alias.length - 1) return false;
-    const suffix = alias.slice(at + 1);
-    if (suffix.includes('.') || /^[1-4]x$/i.test(suffix)) return false;
-    return true;
+    return at > 'refv:'.length && at < alias.length - 1;
   }
   return false;
 }
@@ -144,11 +173,10 @@ function isCacheableImageMime(mime: string, aliases: readonly string[], url?: st
     const clean = stripUrlQuery(candidate);
     if (AUDIO_EXT_RE.test(clean) || VIDEO_EXT_RE.test(clean)) return false;
     if (IMAGE_EXT_RE.test(clean)) return true;
-    if (/^(avatar|ref):/.test(clean)) {
+    if (/^(avatar|refv):/.test(clean)) {
       const at = clean.lastIndexOf('@');
-      const slash = clean.lastIndexOf('/');
-      const colon = clean.lastIndexOf(':');
-      if (at > Math.max(slash, colon) && at < clean.length - 1) {
+      const colon = clean.indexOf(':');
+      if (at > colon + 1 && at < clean.length - 1) {
         const base = clean.slice(0, at);
         if (AUDIO_EXT_RE.test(base) || VIDEO_EXT_RE.test(base)) return false;
         if (IMAGE_EXT_RE.test(base)) return true;
@@ -161,7 +189,7 @@ function isCacheableImageMime(mime: string, aliases: readonly string[], url?: st
 /**
  * Build stable logical cache keys that survive 15-minute signed URL rotation:
  * - Avatars with numeric revision: `avatar:${ref}@${avatarRev}`
- * - Versioned refs (`rev`): `ref:${ref}@${rev}` (global) or `ref:${sessionId}:${ref}@${rev}` (session-scoped)
+ * - Versioned refs (`rev`): `refv:${ref}@${rev}` (global) or `refv:${sessionId}:${ref}@${rev}` (session-scoped)
  * - Global shared refs (`roles/`, `user/`, `pkmn/`, `characters/`, `games/`): `ref:${ref}`
  * - Session-scoped refs: `ref:${sessionId}:${ref}`
  * - Relay objects: `obj:${object}`
@@ -180,7 +208,7 @@ export function buildMediaAliases(opts: {
     if (opts.avatarRev !== undefined) {
       out.push(`avatar:${ref}@${opts.avatarRev}`);
     } else if (rev) {
-      out.push(`${refAliasBase(ref, opts.sessionId)}@${rev}`);
+      out.push(`refv:${refBaseSuffix(ref, opts.sessionId)}@${rev}`);
     } else {
       out.push(refAliasBase(ref, opts.sessionId));
     }
@@ -209,7 +237,7 @@ export function buildAuthoritativeMediaAliases(opts: {
     if (opts.avatarRev !== undefined) {
       out.push(`avatar:${ref}@${opts.avatarRev}`);
     } else if (rev) {
-      out.push(`${refAliasBase(ref, opts.sessionId)}@${rev}`);
+      out.push(`refv:${refBaseSuffix(ref, opts.sessionId)}@${rev}`);
     }
   }
   if (opts.object) {
@@ -303,7 +331,11 @@ function resolveAliasGroups(
 
 function isSupersededRemainingAlias(alias: string, nonAuthKeys: readonly string[]): boolean {
   if (alias.startsWith('obj:')) return true;
-  return nonAuthKeys.some((base) => base.startsWith('ref:') && alias.startsWith(`${base}@`));
+  return nonAuthKeys.some((base) => {
+    if (!base.startsWith('ref:')) return false;
+    const prefix = `refv:${base.slice(4)}@`;
+    return alias.startsWith(prefix) && alias.lastIndexOf('@') === prefix.length - 1;
+  });
 }
 
 /** Synchronous in-memory cache peek for 0ms initial render (e.g., right after Composer upload). */
@@ -630,6 +662,10 @@ async function putCachedImageInternal(
       return null;
     }
     linkAliasesInMemory(id, keys);
+    for (const k of authKeys) {
+      const parsed = parseRefvAlias(k);
+      if (parsed) noteRefRev(parsed.base, parsed.rev);
+    }
     lastTouchAt.set(id, now);
     for (const evId of writeRes.removedIds) revokeId(evId);
     return url;
@@ -784,23 +820,27 @@ export async function pruneOldAvatarRevs(ref: string, keepRev: number): Promise<
 }
 
 /**
- * Prune older versioned revisions (`ref:<base>@<oldRev>`) AND any legacy unversioned `ref:<base>` alias
- * for a file ref, keeping `ref:<base>@<keepRev>` and its target blob intact while deleting & revoking
- * unreferenced stale blobs.
+ * Prune older versioned revisions (`refv:<base>@<oldRev>`) AND any legacy unversioned `ref:<base>` alias
+ * for a file ref, keeping `refv:<base>@<keepRev>` and its target blob intact while deleting & revoking
+ * unreferenced stale blobs. Skips pruning if `keepRev` is an older already-seen revision superseded by a newer rev.
  */
 export async function pruneStaleRefRevs(ref: string, keepRev: string, sessionId?: string): Promise<void> {
   const cleanRef = ref?.trim();
   const cleanRev = sanitizeMediaRev(keepRev);
   if (!cleanRef || !cleanRev) return;
-  const baseAlias = refAliasBase(cleanRef, sessionId);
-  const prefix = `${baseAlias}@`;
-  const keepAlias = `${prefix}${cleanRev}`;
+  const baseSuffix = refBaseSuffix(cleanRef, sessionId);
+  if (!noteRefRev(baseSuffix, cleanRev)) return;
+  const versionedPrefix = `refv:${baseSuffix}@`;
+  const keepAlias = `${versionedPrefix}${cleanRev}`;
+  const legacyAlias = `ref:${baseSuffix}`;
   try {
     const [versionedRows, legacyRow] = await Promise.all([
-      db.media_aliases.where('alias').startsWith(prefix).toArray(),
-      db.media_aliases.get(baseAlias),
+      db.media_aliases.where('alias').startsWith(versionedPrefix).toArray(),
+      db.media_aliases.get(legacyAlias),
     ]);
-    const matchingVersioned = versionedRows.filter((r) => r.alias === keepAlias || !r.alias.slice(prefix.length).includes('/'));
+    const matchingVersioned = versionedRows.filter(
+      (r) => r.alias === keepAlias || r.alias.lastIndexOf('@') === versionedPrefix.length - 1,
+    );
     const keepTargetId = matchingVersioned.find((r) => r.alias === keepAlias)?.targetId ?? aliasToId.get(keepAlias);
     const stale = matchingVersioned.filter((r) => r.alias !== keepAlias);
     if (legacyRow) stale.push(legacyRow);
@@ -830,17 +870,19 @@ export async function pruneStaleRefRevs(ref: string, keepRev: string, sessionId?
   }
 }
 
-/** Purge all cached media rows scoped to a deleted session (`ref:${sessionId}:*` and `obj:media/${sessionId}/*`). */
+/** Purge all cached media rows scoped to a deleted session (`ref:${sessionId}:*`, `refv:${sessionId}:*`, and `obj:media/${sessionId}/*`). */
 export async function purgeSessionMediaCache(sessionId: string): Promise<void> {
   if (!sessionId) return;
   const refPrefix = `ref:${sessionId}:`;
+  const refvPrefix = `refv:${sessionId}:`;
   const objPrefix = `obj:media/${sessionId}/`;
   try {
-    const [refRows, objRows] = await Promise.all([
+    const [refRows, refvRows, objRows] = await Promise.all([
       db.media_aliases.where('alias').startsWith(refPrefix).toArray(),
+      db.media_aliases.where('alias').startsWith(refvPrefix).toArray(),
       db.media_aliases.where('alias').startsWith(objPrefix).toArray(),
     ]);
-    const rows = [...refRows, ...objRows];
+    const rows = [...refRows, ...refvRows, ...objRows];
     if (!rows.length) return;
     const targetIds = normalizeAliases(rows.map((r) => r.targetId));
     await evictByTargetIds(targetIds);
@@ -875,6 +917,8 @@ export async function clearMediaCache(): Promise<void> {
   aliasToId.clear();
   lastTouchAt.clear();
   inflight.clear();
+  latestRevByBase.clear();
+  seenRevsByBase.clear();
   try {
     await db.transaction('rw', [db.media_cache, db.media_aliases], async () => {
       await db.media_cache.clear();

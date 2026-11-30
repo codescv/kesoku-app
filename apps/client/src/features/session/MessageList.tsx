@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { Attachment, LexToken, MemoryProposal } from '@kesoku/protocol';
 import { Avatar, ModeIcon, UiIcon, VoicePill, modeMeta, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
-import { buildMediaAliases, getCachedImageUrl, onMediaCacheClear, onMediaCacheRevoke, peekCachedImageUrl } from '../../lib/mediaCache';
+import { buildAuthoritativeMediaAliases, buildMediaAliases, getCachedImageUrl, onMediaCacheClear, onMediaCacheRevoke, peekCachedImageUrl } from '../../lib/mediaCache';
 import { actions, useStore } from '../../lib/store';
 import type { ChatItem, TurnEvent } from '../../lib/types';
 import { SegmentList, type SegmentEnv } from '../segments/SegmentRenderer';
@@ -147,7 +147,11 @@ export function UserImageThumb({
     () => buildMediaAliases({ object: a.object || undefined, ref: a.ref || undefined, sessionId }),
     [a.object, a.ref, sessionId],
   );
-  const [url, setUrl] = useState<string | null>(() => a.url || (aliases.length ? peekCachedImageUrl(aliases) : null));
+  const authAliases = useMemo(
+    () => buildAuthoritativeMediaAliases({ object: a.object || undefined, ref: a.ref || undefined, sessionId }),
+    [a.object, a.ref, sessionId],
+  );
+  const [url, setUrl] = useState<string | null>(() => a.url || (aliases.length ? peekCachedImageUrl(aliases, { authoritative: authAliases }) : null));
   const [imgLoaded, setImgLoaded] = useState(false);
   const [failed, setFailed] = useState(!canResolve);
   const [inView, setInView] = useState(() => Boolean(eager || url || typeof IntersectionObserver === 'undefined'));
@@ -188,11 +192,11 @@ export function UserImageThumb({
   useEffect(() => {
     if (!aliases.length) return;
     if (url) {
-      if (url.startsWith('blob:')) peekCachedImageUrl(aliases);
+      if (url.startsWith('blob:')) peekCachedImageUrl(aliases, { authoritative: authAliases });
       return;
     }
     let alive = true;
-    void getCachedImageUrl(aliases).then((cached) => {
+    void getCachedImageUrl(aliases, { authoritative: authAliases }).then((cached) => {
       if (alive && cached) {
         setUrl(cached);
         setFailed(false);
@@ -201,7 +205,7 @@ export function UserImageThumb({
     return () => {
       alive = false;
     };
-  }, [aliases, url]);
+  }, [aliases, authAliases, url]);
 
   // Lazy-load uncached offscreen older history thumbnails when scrolled near viewport.
   useEffect(() => {
