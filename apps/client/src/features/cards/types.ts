@@ -70,7 +70,7 @@ export interface CardContext {
   copy: (text: string) => void;
   toast: (msg: string) => void;
   /** Tap-a-word AI breakdown (`lexical.explain`); interactive Japanese lines are plain text without it. */
-  explain?: (text: string, token: string) => Promise<LexToken | null>;
+  explain?: (text: string, token: string, offset?: number) => Promise<LexToken | null>;
   /** A word was explained (desktop mirrors it into the right-hand word inspector). */
   onWord?: (token: LexToken, sentence: string) => void;
 }

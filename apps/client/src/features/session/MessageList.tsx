@@ -12,7 +12,7 @@ import { ProposalCard } from '../proposals/ProposalCard';
 import { useAvatarUrl } from '../persona/avatar';
 import { fallbackRoleId, roleAvatarRef, roleFallbackName } from '../persona/model';
 import { makeCardContext } from './cardContext';
-import { explainLexical } from '../../lib/lexical';
+import { explainLexical, useLexicalPrefetch } from '../../lib/lexical';
 import { overlays } from './overlays';
 import { useIsDesktop } from '../../app/useMedia';
 import { splitUserQuote } from './SelectionQuote';
@@ -460,7 +460,11 @@ export function MessageList({
    */
   const byMessage = useMemo(() => anchorProposals(items, proposals), [proposals, items]);
 
-  const explain = useCallback((text: string, token: string): Promise<LexToken | null> => explainLexical(sessionId, text, token), [sessionId]);
+  const explain = useCallback(
+    (text: string, token: string, offset?: number): Promise<LexToken | null> => explainLexical(sessionId, text, token, offset),
+    [sessionId],
+  );
+  useLexicalPrefetch(sessionId, items, Boolean(preview && !preview.interrupted));
   const onWord = useCallback(
     (token: LexToken, sentence: string) => {
       if (desktop) actions.setUi({ inspector: { kind: 'word', token, sentence } });

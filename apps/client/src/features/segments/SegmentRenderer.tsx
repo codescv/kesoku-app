@@ -14,7 +14,7 @@ export interface SegmentEnv {
   ctx: CardContext;
   picked?: string[];
   onPick: (questionMessageId: string, choices: string[]) => void;
-  explain: (text: string, token: string) => Promise<LexToken | null>;
+  explain: (text: string, token: string, offset?: number) => Promise<LexToken | null>;
   onWord?: (token: LexToken, sentence: string) => void;
   readOnly?: boolean;
   inlineLex?: boolean;

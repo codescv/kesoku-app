@@ -6,6 +6,12 @@
 export interface RubyPart {
   base: string;
   rt?: string;
+  /** Nested ruby runs for a sense-group phrase unit, preserving per-kanji <ruby> tags. */
+  parts?: Array<{ base: string; rt?: string }>;
+  /** True when this unit was grouped by whole-sentence sense-group analysis. */
+  phrase?: boolean;
+  /** Explicit override for whether this unit is tappable (defaults to word-char check). */
+  clickable?: boolean;
 }
 
 const KANJI = '[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF々〆ヶヵ〇]';

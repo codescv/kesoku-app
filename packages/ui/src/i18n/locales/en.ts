@@ -484,6 +484,7 @@ export const en = {
   'seg.conj': 'Form',
   'seg.textbook': '📘 Textbook',
   'seg.colloquial': '🔥 Colloquial',
+  'seg.lexWords': 'Word breakdown',
   'seg.lexLoading': 'Analyzing…',
   'seg.zoomCharacterAria': 'View {label} full size',
   'seg.chooseCharacter': 'Choose Character',

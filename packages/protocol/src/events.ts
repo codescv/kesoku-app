@@ -167,7 +167,23 @@ export const ClientToEngine = {
   /** Relay-consumed. */
   'media.refresh': z.object({ object: z.string().max(200) }),
   'media.hydrate': z.object({ session_id: sid.optional(), message_id: z.string().optional(), ref: z.string().max(400) }),
-  'lexical.explain': z.object({ session_id: sid, text: z.string().max(2000), token: z.string().max(100) }),
+  'lexical.explain': z
+    .object({
+      session_id: sid,
+      text: z.string().max(2000),
+      token: z.string().max(100).optional(),
+      offset: z.number().int().nonnegative().optional(),
+      prefetch: z.boolean().optional(),
+    })
+    .superRefine((val, ctx) => {
+      if (val.prefetch !== true && (!val.token || !val.token.trim())) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['token'],
+          message: 'token is required unless prefetch is true',
+        });
+      }
+    }),
   'workspace.list': z.object({ rel_path: z.string().max(400).default('') }),
   'workspace.read': z.object({ rel_path: z.string().min(1).max(400) }),
   /** Create/overwrite a file: `content` (utf-8 text) or `base64` (binary upload). Uses `path`, not `rel_path`. */
@@ -354,7 +370,15 @@ export const EngineToClient = {
   'voice.preview.result': ok,
   'media.ticket.ok': z.object({ object: z.string(), put_url: z.string(), expires_at: z.number(), max_bytes: z.number().int(), headers: z.record(z.string()).optional() }).passthrough(),
   'media.refresh.ok': z.object({ object: z.string(), url: z.string(), expires_at: z.number() }).passthrough(),
-  'lexical.explain.result': z.object({ text: z.string().optional(), token: LexTokenSchema, tokens: z.array(LexTokenSchema).optional() }).passthrough(),
+  'lexical.explain.result': z
+    .object({
+      text: z.string().optional(),
+      token: LexTokenSchema.optional(),
+      tokens: z.array(LexTokenSchema).optional(),
+      cached: z.boolean().optional(),
+      prefetched: z.boolean().optional(),
+    })
+    .passthrough(),
   'workspace.list.result': z
     .object({
       rel_path: z.string().default(''),

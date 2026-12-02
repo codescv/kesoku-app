@@ -486,6 +486,7 @@ export const zhCN = {
   'seg.conj': '变形',
   'seg.textbook': '📘 教科书体',
   'seg.colloquial': '🔥 口语约音',
+  'seg.lexWords': '逐词拆解',
   'seg.lexLoading': '精讲生成中…',
   'seg.zoomCharacterAria': '查看 {label} 大图',
   'seg.chooseCharacter': '选择角色',

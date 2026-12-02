@@ -486,6 +486,7 @@ export const ja = {
   'seg.conj': '活用',
   'seg.textbook': '📘 教科書体',
   'seg.colloquial': '🔥 口語表現',
+  'seg.lexWords': '語彙分解',
   'seg.lexLoading': '解説を生成中…',
   'seg.zoomCharacterAria': '{label} を拡大表示',
   'seg.chooseCharacter': 'キャラクターを選択',

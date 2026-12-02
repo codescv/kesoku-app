@@ -28,6 +28,19 @@ export const LlmOverrideSchema = z
   .strict();
 export type LlmOverride = z.infer<typeof LlmOverrideSchema>;
 
+/** Single morpheme / word breakdown entry inside a sense-group `LexToken`. */
+export const LexWordSchema = z
+  .object({
+    surface: z.string(),
+    reading: z.string().optional(),
+    pos: z.string().optional(),
+    lemma: z.string().optional(),
+    conj: z.string().optional(),
+    gloss_zh: z.string().optional(),
+  })
+  .passthrough();
+export type LexWord = z.infer<typeof LexWordSchema>;
+
 /** Inline lexical breakdown token for bilingual cards. */
 export const LexTokenSchema = z
   .object({
@@ -43,7 +56,8 @@ export const LexTokenSchema = z
     colloquial: z.string().optional(),
     note: z.string().optional(),
     start: z.number().int().nonnegative().optional(),
-    end: z.number().int().nonnegative().optional(),
+    end: z.number().int().positive().optional(),
+    words: z.array(LexWordSchema).optional(),
   })
   .passthrough();
 export type LexToken = z.infer<typeof LexTokenSchema>;

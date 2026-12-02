@@ -23,26 +23,45 @@ function withBreaks(text: string, key: string | number): ReactNode {
   return out;
 }
 
+function renderPartInner(p: RubyPart, key: string | number): ReactNode {
+  if (Array.isArray(p.parts) && p.parts.length > 0) {
+    return p.parts.map((sub, j) =>
+      sub.rt ? (
+        <ruby key={j}>
+          {sub.base}
+          <rt>{sub.rt}</rt>
+        </ruby>
+      ) : (
+        <Fragment key={j}>{withBreaks(sub.base, `${key}-${j}`)}</Fragment>
+      ),
+    );
+  }
+  return p.rt ? (
+    <ruby>
+      {p.base}
+      <rt>{p.rt}</rt>
+    </ruby>
+  ) : (
+    withBreaks(p.base, key)
+  );
+}
+
 /** Renders parts as real <ruby>/<rt> React elements (JSX-escaped; never raw HTML injection). */
 export function RubyText({ parts, className, style, onPartClick, activeIndex }: RubyTextProps) {
   return (
     <span lang="ja" className={['k-ruby', className].filter(Boolean).join(' ')} style={style}>
       {parts.map((p, i) => {
-        const inner: ReactNode = p.rt ? (
-          <ruby>
-            {p.base}
-            <rt>{p.rt}</rt>
-          </ruby>
-        ) : (
-          withBreaks(p.base, i)
-        );
-        if (!onPartClick || (!p.rt && !WORD_CHAR_RE.test(p.base))) return <Fragment key={i}>{inner}</Fragment>;
+        const inner = renderPartInner(p, i);
+        const hasSubRuby = Array.isArray(p.parts) && p.parts.some((sub) => !!sub.rt);
+        const isClickable =
+          p.clickable !== undefined ? p.clickable : Boolean(p.rt || hasSubRuby || WORD_CHAR_RE.test(p.base));
+        if (!onPartClick || !isClickable) return <Fragment key={i}>{inner}</Fragment>;
         return (
           <span
             key={i}
             role="button"
             tabIndex={0}
-            className={'k-word' + (activeIndex === i ? ' is-active' : '')}
+            className={'k-word' + (p.phrase ? ' k-word-phrase' : '') + (activeIndex === i ? ' is-active' : '')}
             onClick={(e) => {
               e.stopPropagation();
               onPartClick(p, i);

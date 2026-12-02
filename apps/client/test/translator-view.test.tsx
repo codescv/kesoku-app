@@ -47,7 +47,7 @@ describe('translation card Japanese furigana + tap-a-word (v0.3.7 Item 7)', () =
     expect(word).toBeTruthy();
     await act(async () => fireEvent.click(word));
     await waitFor(() => expect(screen.getByRole('region', { name: '词汇与语法拆解' })).toBeTruthy());
-    expect(ctx.explain).toHaveBeenCalledWith('私はそばアレルギーです', 'アレルギー');
+    expect(ctx.explain).toHaveBeenCalledWith('私はそばアレルギーです', 'アレルギー', 4);
     expect(screen.getByText('释义:アレルギー')).toBeTruthy();
     expect(ctx.onWord).toHaveBeenCalledWith(expect.objectContaining({ surface: 'アレルギー' }), '私はそばアレルギーです');
     // Tap again closes it.

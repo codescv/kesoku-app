@@ -15,7 +15,7 @@ function LineRow({ line, ctx }: { line: LineLike; ctx: CardContext }) {
   return (
     <div className="kc-line">
       <div className="kc-line-main">
-        <Ja text={line.text} ruby={line.ruby} rubyParts={line.rubyParts} className="kc-line-ja" />
+        <Ja text={line.text} ruby={line.ruby} rubyParts={line.rubyParts} tokens={line.tokens} className="kc-line-ja" interactive ctx={ctx} />
         <LineVoice voice={line.voice} ctx={ctx} />
       </div>
       {zhContent && <div className="kc-line-zh">{zhContent}</div>}

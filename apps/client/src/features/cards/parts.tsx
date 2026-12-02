@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { LexToken } from '@kesoku/protocol';
 import { RubyText, Sheet, VoicePill, resolveRubyParts, useT, type RubyPart, type RubySpecInput } from '@kesoku/ui';
-import { LexCard, explainLexCached, findToken, getCachedSentenceLex, mergeTokens, toWordUnits } from '../segments/BilingualCard';
+import { LexCard, explainLexCached, findToken, mergeTokens, toWordUnits, useSentenceLex } from '../segments/BilingualCard';
 import type { CardContext } from './types';
 import { bboxPosition, cardMedia, hasKana, isObj, num, photoRef, pick, toBBox, useImageUrl, type BBox, type Dict } from './util';
 
@@ -46,16 +46,18 @@ const KANA_ONLY_RE = /^[\u3041-\u309f\u30a0-\u30ffー・\s]+$/;
 function InteractiveJa({ parts, className, ctx, tokens }: { parts: RubyPart[]; className?: string; ctx: CardContext; tokens?: LexToken[] }) {
   const t = useT();
   const plain = useMemo(() => parts.map((p) => p.base).join(''), [parts]);
-  const [sentenceTokens, setSentenceTokens] = useState<LexToken[] | undefined>(() => getCachedSentenceLex(plain));
-  useEffect(() => setSentenceTokens(getCachedSentenceLex(plain)), [plain]);
+  const sentenceTokens = useSentenceLex(plain);
   const effective = useMemo(() => mergeTokens(tokens, sentenceTokens), [tokens, sentenceTokens]);
   const units = useMemo(() => {
     const base = toWordUnits(parts, tokens?.length ? tokens : sentenceTokens);
     return base.map((u) => {
-      if (u.rt || !KANJI_RE.test(u.base)) return u;
-      const t = findToken(u, plain, effective);
-      const reading = t?.reading?.trim();
-      return reading && reading !== u.base && KANA_ONLY_RE.test(reading) && t?.surface === u.base ? { ...u, rt: reading } : u;
+      const hasRuby = Boolean(u.rt || u.parts?.some((sub) => !!sub.rt));
+      if (hasRuby || !KANJI_RE.test(u.base)) return u;
+      const tok = findToken(u, plain, effective);
+      const reading = tok?.reading?.trim();
+      return reading && reading !== u.base && KANA_ONLY_RE.test(reading) && tok?.surface === u.base
+        ? { ...u, rt: reading, parts: [{ base: u.base, rt: reading }] }
+        : u;
     });
   }, [parts, tokens, sentenceTokens, plain, effective]);
   const [activeAt, setActiveAt] = useState<number | null>(null);
@@ -73,6 +75,7 @@ function InteractiveJa({ parts, className, ctx, tokens }: { parts: RubyPart[]; c
     if (active === i) return close();
     const seq = ++seqRef.current;
     const u = units[i];
+    if (!u) return;
     setActiveAt(u.start);
     const hit = findToken(u, plain, effective);
     if (hit) {
@@ -84,9 +87,7 @@ function InteractiveJa({ parts, className, ctx, tokens }: { parts: RubyPart[]; c
     setLoading(true);
     setLex({ surface: u.base, reading: u.rt });
     try {
-      const r = await explainLexCached(plain, u.base, (text, token) => ctx.explain!(text, token));
-      const whole = getCachedSentenceLex(plain);
-      if (whole) setSentenceTokens(whole);
+      const r = await explainLexCached(plain, u.base, (text, token, offset) => ctx.explain!(text, token, offset), u.start);
       if (seq !== seqRef.current) return;
       if (r) {
         setLex(r);
@@ -147,11 +148,12 @@ export function Ja({
   return <RubyText parts={parts} className={className} />;
 }
 
-/** A `{ja|text, ruby?, zh?, voice?}` line object (or a plain string). */
+/** A `{ja|text, ruby?, ruby_parts?, tokens?, zh?, voice?}` line object (or a plain string). */
 export interface LineLike {
   text: string;
   ruby?: unknown;
   rubyParts?: unknown;
+  tokens?: unknown;
   zh: string;
   voice: Dict | null;
   tag: string;
@@ -167,6 +169,7 @@ export function toLine(v: unknown): LineLike | null {
     text,
     ruby: v.ruby,
     rubyParts: v.ruby_parts,
+    tokens: Array.isArray(v.tokens) ? v.tokens : undefined,
     zh: pick(v, 'zh', 'translation', 'meaning', 'note_zh'),
     voice,
     tag: pick(v, 'tag', 'scene', 'label', 'register'),

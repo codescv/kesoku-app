@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent } from 'react';
-import type { BilingualSegment, EngineToClientPayload, FileSegment, LexToken, MemoryPolicy, Segment } from '@kesoku/protocol';
+import type { BilingualSegment, FileSegment, LexToken, MemoryPolicy, Segment } from '@kesoku/protocol';
 import { PolicyBadge, SceneChips } from '@kesoku/hud';
 import { RubyText, VoicePill, parseRubyNotation, resolveRubyParts, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
 import type { ChatItem, StreamPreview } from '../../../lib/types';
-import { kesoku } from '../../../lib/client';
+import { explainLexical, useLexicalPrefetch } from '../../../lib/lexical';
 import { useStore } from '../../../lib/store';
 import type { CardContext, MediaRef } from '../../cards/types';
 import { toMediaRef, useImageUrl } from '../../cards/util';
-import { LexCard, cacheSentenceLex, explainLexCached, findToken, toWordUnits } from '../../segments/BilingualCard';
+import { LexCard, explainLexCached, findToken, mergeTokens, toWordUnits, useSentenceLex } from '../../segments/BilingualCard';
 import { Markdown, renderInline, renderLinesWithBreaks } from '../../segments/Markdown';
 import { CharacterPickerCard, hasCharacterPortraits } from '../../segments/CharacterPickerCard';
 import { StickerThumb, isStickerMedia, useVoiceStatus } from '../../segments/SegmentRenderer';
@@ -265,10 +265,18 @@ function Speech({
   const t = useT();
   const parts = useMemo(() => resolveRubyParts(seg), [seg]);
   const plain = useMemo(() => parts.map((p) => p.base).join(''), [parts]);
-  const units = useMemo(() => toWordUnits(parts, seg.tokens), [parts, seg.tokens]);
-  const [active, setActive] = useState<number | null>(null);
+  const sentenceTokens = useSentenceLex(plain);
+  const effectiveTokens = useMemo(() => mergeTokens(seg.tokens, sentenceTokens), [seg.tokens, sentenceTokens]);
+  const units = useMemo(() => toWordUnits(parts, seg.tokens?.length ? seg.tokens : sentenceTokens), [parts, seg.tokens, sentenceTokens]);
+  const [activeAt, setActiveAt] = useState<number | null>(null);
+  const active = useMemo(() => {
+    if (activeAt === null) return null;
+    const idx = units.findIndex((u) => u.start <= activeAt && activeAt < u.end);
+    return idx >= 0 ? idx : null;
+  }, [activeAt, units]);
   const [lex, setLex] = useState<LexToken | null>(null);
   const [loading, setLoading] = useState(false);
+  const reqSeq = useRef(0);
   const lexRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -278,44 +286,41 @@ function Speech({
   }, [lex]);
 
   async function onPart(_p: RubyPart, i: number) {
+    const seq = ++reqSeq.current;
     if (active === i) {
-      setActive(null);
+      setActiveAt(null);
       setLex(null);
+      setLoading(false);
       return;
     }
-    setActive(i);
-    onOpenLex?.();
     const u = units[i];
-    const bundled = findToken(u, plain, seg.tokens);
-    if (bundled) {
-      setLex(bundled);
+    if (!u) return;
+    setActiveAt(u.start);
+    onOpenLex?.();
+    const hit = findToken(u, plain, effectiveTokens);
+    if (hit) {
+      setLoading(false);
+      setLex(hit);
       return;
     }
     setLoading(true);
     setLex({ surface: u.base, reading: u.rt });
     try {
-      const explained = await explainLexCached(plain, u.base, async (txt, tok) => {
-        const r = await kesoku.rpc<EngineToClientPayload<'lexical.explain.result'> & { explanation_markdown?: string }>(
-          'lexical.explain',
-          { session_id: ctx.sessionId, text: txt, token: tok },
-          { timeoutMs: 30_000 },
-        );
-        const rawTok = (r as { token?: unknown }).token;
-        if (Array.isArray(r.tokens) && r.tokens.length > 0) cacheSentenceLex(txt, r.tokens);
-        if (rawTok && typeof rawTok === 'object') return rawTok as LexToken;
-        return { surface: u.base, reading: u.rt, note: typeof r.explanation_markdown === 'string' ? r.explanation_markdown : String(rawTok ?? '') };
-      });
+      const fetcher = (txt: string, tok: string, offset?: number) =>
+        ctx.explain ? ctx.explain(txt, tok, offset) : explainLexical(ctx.sessionId, txt, tok, offset);
+      const explained = await explainLexCached(plain, u.base, fetcher, u.start);
+      if (seq !== reqSeq.current) return;
       if (explained) setLex(explained);
     } catch {
       /* keep surface/reading fallback */
     } finally {
-      setLoading(false);
+      if (seq === reqSeq.current) setLoading(false);
     }
   }
 
   const zhContent = useMemo(() => (seg.zh ? renderLinesWithBreaks(seg.zh) : ''), [seg.zh]);
   return (
-    <div className="gg-speech" onClick={() => active !== null && (setActive(null), setLex(null))}>
+    <div className="gg-speech" onClick={() => activeAt !== null && (setActiveAt(null), setLex(null))}>
       {(showSpeaker || showVoice) && (
         <div className="gg-speech-head">
           {showSpeaker ? <span className="gg-speech-name">{speaker}</span> : <span />}
@@ -340,7 +345,7 @@ function Speech({
       )}
       {lex && (
         <div ref={lexRef} className="gg-lex" onClick={(e) => e.stopPropagation()}>
-          <LexCard token={lex} onClose={() => (setActive(null), setLex(null))} />
+          <LexCard token={lex} onClose={() => (setActiveAt(null), setLex(null))} />
           {loading && <div className="k-lex-loading">{t('seg.lexLoading')}</div>}
         </div>
       )}
@@ -411,6 +416,7 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   const streamText = preview && !preview.interrupted && preview.text.trim() ? preview.text : '';
   const streaming = !!streamText;
   const isWaiting = !!preview && !preview.interrupted && !streamText;
+  useLexicalPrefetch(ctx.sessionId, items, Boolean(preview && !preview.interrupted));
 
   const [zhClosed, setZhClosed] = useState<Record<number, boolean>>({});
   const [expanded, setExpanded] = useState(false);

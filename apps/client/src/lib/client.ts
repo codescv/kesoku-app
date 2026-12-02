@@ -28,6 +28,7 @@ import {
   pruneStaleRefRevs,
   sanitizeMediaRev,
 } from './mediaCache';
+import { clearLexicalCache } from './lexicalCache';
 import { createFrameBatcher } from '../features/stream/previewBuffer';
 import { KesokuSocket, RpcError, type SocketStatus } from './ws';
 import { actions, getState, useStore } from './store';
@@ -233,6 +234,7 @@ function onStatus(status: SocketStatus, info?: { retryInMs?: number; deviceId?: 
     // required): drop the local marker so the next boot shows the sign-in screen instead of retrying.
     useStore.setState({ auth: 'needed', authKind: null, email: null });
     void db.kv.delete('auth').catch(() => {});
+    clearLexicalCache();
     void clearMediaCache().catch(() => {});
   }
   if (status === 'online' && info?.deviceId) {

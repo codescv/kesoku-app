@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   ClientToEngine,
   DEFAULT_MEMORY_POLICIES,
+  ERROR_CODES,
   EngineToClient,
   EngineToRelay,
   LIMITS,
+  LexTokenSchema,
+  LexWordSchema,
   MODE_IDS,
   MediaPutHeaderSchema,
   RelayToEngine,
@@ -378,5 +381,65 @@ describe('roster editor & mode defaults frames', () => {
         member: { name: '角色甲', ref: 'lin_shuang', fusion: true, base_appearance: { ref: 'lin_shuang', prompt: '描述' } },
       })?.ok,
     ).toBe(true);
+  });
+});
+
+describe('lexical.explain prefetch & sense-group frames', () => {
+  it('validates interactive and prefetch lexical.explain requests', () => {
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: '今日は暑いね', token: '暑い' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: 'また、またね', token: 'また', offset: 3 })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: '今日は暑いね', prefetch: true })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: '今日は暑いね', token: '', prefetch: true })?.ok).toBe(true);
+
+    // Non-prefetch calls MUST supply a non-empty token.
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: '今日は暑いね' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: '今日は暑いね', token: '   ' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: '今日は暑いね', prefetch: false })?.ok).toBe(false);
+    // Offset must be a non-negative integer.
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: '今日は暑いね', token: '今日', offset: -1 })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'lexical.explain', { session_id: 's1', text: '今日は暑いね', token: '今日', offset: 1.5 })?.ok).toBe(false);
+  });
+
+  it('validates LexWord, LexToken spans/words, and interactive/prefetch lexical.explain.result', () => {
+    expect(LexWordSchema.safeParse({ surface: '食べ', reading: 'たべ', pos: '动词', lemma: '食べる', conj: '连用形', gloss_zh: '吃' }).success).toBe(true);
+    const senseGroup = {
+      surface: '食べてみない',
+      reading: 'たべてみない',
+      pos: '动词短语',
+      gloss_zh: '不尝尝看吗',
+      start: 0,
+      end: 6,
+      words: [
+        { surface: '食べて', reading: 'たべて', pos: '动词', lemma: '食べる', conj: 'て形', gloss_zh: '吃' },
+        { surface: 'みない', reading: 'みない', pos: '补助动词', lemma: 'みる', conj: '否定形', gloss_zh: '试着…吗' },
+      ],
+    };
+    expect(LexTokenSchema.safeParse(senseGroup).success).toBe(true);
+    expect(LexTokenSchema.safeParse({ surface: 'x', start: -1, end: 1 }).success).toBe(false);
+    expect(LexTokenSchema.safeParse({ surface: 'x', start: 0, end: 0 }).success).toBe(false);
+
+    // Interactive result
+    expect(
+      validatePayload(EngineToClient, 'lexical.explain.result', {
+        text: '食べてみない？',
+        token: senseGroup,
+        tokens: [senseGroup],
+        cached: true,
+      })?.ok,
+    ).toBe(true);
+
+    // Prefetch result (no single matched `token`, carries `prefetched: true` and `tokens`)
+    expect(
+      validatePayload(EngineToClient, 'lexical.explain.result', {
+        text: '食べてみない？',
+        tokens: [senseGroup],
+        cached: false,
+        prefetched: true,
+      })?.ok,
+    ).toBe(true);
+
+    // BUSY error code is part of the shared protocol error enum
+    expect(ERROR_CODES).toContain('BUSY');
+    expect(validatePayload(EngineToClient, 'error', { code: 'BUSY', message: 'busy' })?.ok).toBe(true);
   });
 });

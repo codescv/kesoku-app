@@ -83,7 +83,7 @@ export function Grading({ data, ctx }: CardProps<Dict>) {
         <div className="kc-grade-up">
           <div className="kc-grade-up-head">{t('card.nativeUpgrade')}</div>
           <div className="kc-line-main">
-            <Ja text={upgrade.text} ruby={upgrade.ruby} rubyParts={upgrade.rubyParts} className="kc-line-ja" />
+            <Ja text={upgrade.text} ruby={upgrade.ruby} rubyParts={upgrade.rubyParts} tokens={upgrade.tokens} className="kc-line-ja" interactive ctx={ctx} />
             <LineVoice voice={upgrade.voice} ctx={ctx} />
           </div>
           {upgradeZh && <div className="kc-line-zh">{upgradeZh}</div>}

@@ -42,7 +42,7 @@ export function makeCardContext(sessionId: string, messageId: string, modeId: st
       );
     },
     toast: (msg) => actions.toast(msg),
-    explain: (text, token) => explainLexical(sessionId, text, token),
+    explain: (text, token, offset) => explainLexical(sessionId, text, token, offset),
     onWord: (token, sentence) => showWordInInspector(token, sentence),
   };
 }

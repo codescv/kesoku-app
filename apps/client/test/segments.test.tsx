@@ -42,13 +42,15 @@ const seg: BilingualSegment = {
 };
 
 describe('word units', () => {
-  it('splits by token boundaries but never inside an annotated base', () => {
+  it('groups sense-group spans across ruby runs while never splitting inside an annotated base', () => {
     const units = toWordUnits(
       [{ base: '今日', rt: 'きょう' }, { base: 'は' }, { base: '暑', rt: 'あつ' }, { base: 'いね' }],
       seg.tokens,
     );
-    expect(units.map((u) => u.base)).toEqual(['今日', 'は', '暑', 'い', 'ね']);
-    expect(findToken(units[3], '今日は暑いね', seg.tokens)?.surface).toBe('暑い');
+    expect(units.map((u) => u.base)).toEqual(['今日', 'は', '暑い', 'ね']);
+    expect(units[2].parts).toEqual([{ base: '暑', rt: 'あつ' }, { base: 'い' }]);
+    expect(units[2].phrase).toBe(true);
+    expect(findToken(units[2], '今日は暑いね', seg.tokens)?.surface).toBe('暑い');
   });
   it('falls back to script-change heuristics without tokens', () => {
     expect(toWordUnits([{ base: 'これはテスト、です' }]).map((u) => u.base)).toEqual(['これは', 'テスト', '、', 'です']);
@@ -122,7 +124,7 @@ describe('<BilingualCard>', () => {
     const words = screen.getAllByRole('button').filter((b) => b.classList.contains('k-word'));
     await act(async () => fireEvent.click(words[0]));
     expect(explain).toHaveBeenCalledTimes(1);
-    expect(explain).toHaveBeenCalledWith('天気はいい', '天気');
+    expect(explain).toHaveBeenCalledWith('天気はいい', '天気', 0);
     expect(screen.getByText('天気-释义')).toBeTruthy();
 
     await act(async () => fireEvent.click(words[1]));

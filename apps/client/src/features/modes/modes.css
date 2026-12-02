@@ -116,6 +116,12 @@
 .gg-lex .k-lex { background: rgba(34, 28, 56, 0.92); border-color: rgba(167, 139, 250, 0.45); color: #fff; }
 .gg-lex .k-lex-col { background: rgba(20, 22, 32, 0.85); border-color: rgba(255, 255, 255, 0.16); color: #fff; }
 .gg-lex .k-lex-tag, .gg-lex .k-lex-note, .gg-lex .k-lex-close { color: rgba(255, 255, 255, 0.82); }
+.gg-lex .k-lex-words { border-top-color: rgba(167, 139, 250, 0.35); }
+.gg-lex .k-lex-words-title, .gg-lex .k-lex-word-meta { color: rgba(255, 255, 255, 0.78); }
+.gg-lex .k-lex-word-row { background: rgba(20, 22, 32, 0.85); border-color: rgba(255, 255, 255, 0.16); }
+.gg-lex .k-lex-word-surf, .gg-lex .k-lex-word-gloss { color: #fff; }
+.gg-lex .k-lex-word-read { color: #c4b5fd; }
+.gg-lex .k-lex-word-pos { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.18); color: rgba(255, 255, 255, 0.85); }
 .gg-nameplate {
   display: inline-flex; align-items: center; padding: 3px 12px; border-radius: 10px;
   background: color-mix(in srgb, var(--m-galgame) 80%, transparent); color: #fff; font-size: 16px; font-weight: 900;
