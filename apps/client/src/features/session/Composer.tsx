@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import { UiIcon, modeMeta, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { isImageMedia, putCachedImage } from '../../lib/mediaCache';
+import { formatPickedMessage } from '../../lib/pick';
 import { actions, useStore } from '../../lib/store';
 import { compressImage, HoldRecorder } from '../../lib/files';
 import { MediaPickerSheet, type StagedPhoto } from './MediaPickerSheet';
@@ -28,13 +29,35 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const online = useStore((s) => s.conn.status === 'online');
   const insert = useStore((s) => s.ui.composerInsert);
   const quote = useStore((s) => s.ui.composerQuote);
+  const pick = useStore((s) => s.ui.composerPick);
+  const sessionItems = useStore((s) => (sessionId ? s.items[sessionId] : undefined));
   const activeQuote = quote && (!quote.sessionId || quote.sessionId === sessionId) ? quote : null;
+  const pickMatchesSession = Boolean(pick && pick.items.length > 0 && sessionId && pick.sessionId === sessionId);
+  const pickAnswered = useMemo(() => {
+    if (!pickMatchesSession || !pick || !sessionItems?.length) return false;
+    const qIdx = sessionItems.findIndex(
+      (it) =>
+        it.message_id === pick.questionMessageId ||
+        it.key === pick.questionMessageId ||
+        (it.kind === 'assistant' &&
+          Array.isArray(it.segments) &&
+          it.segments.some((seg) => seg.type === 'question' && seg.question_message_id === pick.questionMessageId)),
+    );
+    if (qIdx < 0) return false;
+    if (sessionItems[qIdx]?.picked?.length) return true;
+    return sessionItems.slice(qIdx + 1).some((it) => it.kind === 'user' && it.status !== 'failed');
+  }, [pickMatchesSession, pick, sessionItems]);
+  const activePick = pickMatchesSession && !pickAnswered ? pick : null;
   const locale = useLocale();
   const t = useT();
   const taRef = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<HoldRecorder | null>(null);
   const filesRef = useRef<StagedPhoto[]>(files);
   filesRef.current = files;
+  const sessionIdRef = useRef<string | null>(sessionId);
+  sessionIdRef.current = sessionId;
+  const sendingRef = useRef(false);
+  const lastPickFocusRef = useRef<number>(0);
   const mountedRef = useRef(true);
   const meta = modeMeta(modeId, locale);
 
@@ -50,10 +73,30 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   }, [activeQuote?.n]);
 
   useEffect(() => {
+    const tick = activePick?.focusTick ?? 0;
+    if (tick > 0 && tick !== lastPickFocusRef.current) {
+      lastPickFocusRef.current = tick;
+      taRef.current?.focus({ preventScroll: true });
+    }
+  }, [activePick?.focusTick]);
+
+  useEffect(() => {
     if (quote?.sessionId && quote.sessionId !== sessionId) {
       actions.setUi({ composerQuote: null });
     }
   }, [sessionId, quote?.sessionId]);
+
+  useEffect(() => {
+    if (pick && pick.sessionId !== sessionId) {
+      actions.setUi({ composerPick: null });
+    }
+  }, [sessionId, pick]);
+
+  useEffect(() => {
+    if (pickAnswered) {
+      actions.setUi({ composerPick: null });
+    }
+  }, [pickAnswered]);
 
   useEffect(() => {
     const ta = taRef.current;
@@ -91,15 +134,37 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     [],
   );
 
-  const placeholder = activeQuote
-    ? t('composer.replyQuotePlaceholder')
-    : modeId === 'chat'
-      ? t('composer.messageRolePlaceholder', { role: roleName })
-      : meta.placeholder;
   const hasText = text.trim().length > 0;
   const hasFiles = files.length > 0;
-  const canSend = online && !busy && (hasText || hasFiles);
-  const rowStateClass = hasText ? ' has-text' : hasFiles ? ' has-files' : ' is-empty';
+  const hasPick = Boolean(activePick && activePick.items.length > 0);
+  const canSend = online && !busy && (hasText || hasFiles || hasPick);
+  const rowStateClass = hasText ? ' has-text' : hasFiles ? ' has-files' : hasPick ? ' has-pick' : ' is-empty';
+
+  const placeholder = activeQuote
+    ? t('composer.replyQuotePlaceholder')
+    : hasPick
+      ? t('composer.pickNotePlaceholder')
+      : modeId === 'chat'
+        ? t('composer.messageRolePlaceholder', { role: roleName })
+        : meta.placeholder;
+
+  const removePickItem = useCallback(
+    (index: number) => {
+      if (busy || !activePick) return;
+      const nextItems = activePick.items.filter((_, i) => i !== index);
+      if (nextItems.length === 0) {
+        actions.setUi({ composerPick: null });
+      } else {
+        actions.setUi({ composerPick: { ...activePick, items: nextItems } });
+      }
+    },
+    [busy, activePick],
+  );
+
+  const clearPick = useCallback(() => {
+    if (busy) return;
+    actions.setUi({ composerPick: null });
+  }, [busy]);
 
   const addImageFiles = useCallback(
     async (picked: File[]) => {
@@ -146,14 +211,27 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   );
 
   async function send(extraFiles: File[] = []) {
-    if (!online) return;
+    if (!online || sendingRef.current) return;
     const body = text.trim();
     const stagedSnapshot = filesRef.current;
     const all = [...stagedSnapshot.map((f) => f.file), ...extraFiles];
-    if (!body && !all.length) return;
+    const pickSnapshot = activePick;
+    const quoteSnapshot = activeQuote;
+    const choices = pickSnapshot ? pickSnapshot.items.map((it) => it.value) : [];
+    if (!body && !all.length && !choices.length) return;
+    sendingRef.current = true;
     setBusy(true);
     try {
       const sid = sessionId ?? (await kesoku.ensureSession());
+      // Case A: pure choice send (no note, no attachments, no quote) -> ui.pick RPC.
+      if (pickSnapshot && !body && all.length === 0 && !quoteSnapshot) {
+        actions.setUi({ composerPick: null });
+        const ok = await kesoku.pick(sid, pickSnapshot.questionMessageId, choices);
+        if (ok === false && mountedRef.current && sessionIdRef.current === sid && !useStore.getState().ui.composerPick) {
+          actions.setUi({ composerPick: pickSnapshot });
+        }
+        return;
+      }
       const attachments = [];
       for (const f of all) {
         const uploaded = await kesoku.upload(f, 'message', sid);
@@ -163,13 +241,25 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
           await putCachedImage([`obj:${uploaded.object}`], f, mime).catch(() => {});
         }
       }
+      // Re-read composerPick after async uploads so edits made while uploading are never silently dropped.
+      const latestStorePick = useStore.getState().ui.composerPick;
+      const effectivePick =
+        pickSnapshot
+          ? latestStorePick && latestStorePick.sessionId === sid && latestStorePick.items.length > 0
+            ? latestStorePick
+            : null
+          : null;
+      const effectiveChoices = effectivePick ? effectivePick.items.map((it) => it.value) : [];
       let msg = body;
-      if (!msg && all.some((f) => f.type.startsWith('image/'))) {
+      if (!msg && !effectivePick && all.some((f) => f.type.startsWith('image/'))) {
         if (modeId === 'pokemon_assistant') msg = t('composer.pkmnPhotoPrompt');
         else if (modeId === 'translator') msg = t('composer.translatePhotoPrompt');
       }
-      if (activeQuote) {
-        msg = formatQuotedMessage(activeQuote.text, msg);
+      if (effectivePick) {
+        msg = formatPickedMessage(effectiveChoices, msg, t('client.pickPrefix'), t('client.pickSep'));
+      }
+      if (quoteSnapshot) {
+        msg = formatQuotedMessage(quoteSnapshot.text, msg);
       }
       // Translator voice: send the bare audio (msg = ''); the engine transcribes it and
       // auto-detects the direction (native → foreign or foreign → native).
@@ -179,12 +269,32 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
       setText('');
       setFiles((cur) => cur.filter((f) => !sentSet.has(f)));
       setPickerOpen(false);
-      if (activeQuote) actions.setUi({ composerQuote: null });
-      await kesoku.sendMessage(sid, msg, attachments);
+      const clearQuote = Boolean(quoteSnapshot);
+      const clearEffectivePick = Boolean(effectivePick && useStore.getState().ui.composerPick === effectivePick);
+      if (clearQuote || clearEffectivePick) {
+        actions.setUi({
+          ...(clearQuote ? { composerQuote: null } : {}),
+          ...(clearEffectivePick ? { composerPick: null } : {}),
+        });
+      }
+      if (effectivePick) {
+        await kesoku.sendMessage(sid, msg, attachments, {
+          replyToQuestion: effectivePick.questionMessageId,
+          pickedChoices: effectiveChoices,
+        });
+      } else {
+        await kesoku.sendMessage(sid, msg, attachments);
+      }
     } catch {
+      if (pickSnapshot && !body && all.length === 0 && !quoteSnapshot) {
+        if (mountedRef.current && sessionIdRef.current === (sessionId ?? null) && !useStore.getState().ui.composerPick) {
+          actions.setUi({ composerPick: pickSnapshot });
+        }
+      }
       actions.toast(t('composer.uploadFailed'), 'error');
     } finally {
-      setBusy(false);
+      sendingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -270,6 +380,49 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {activePick && (
+        <div className="k-composer-pick" data-testid="composer-pick" role="region" aria-label={t('composer.pickRegionAria')}>
+          <div className="k-composer-pick-head">
+            <span className="k-composer-pick-label">
+              <UiIcon name="check" size={13} />
+              <span>
+                {activePick.multi
+                  ? activePick.max && activePick.max > 0
+                    ? t('composer.pickStatusMultiCap', { count: activePick.items.length, max: activePick.max })
+                    : t('composer.pickStatusMulti', { count: activePick.items.length })
+                  : t('composer.pickStatusSingle')}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="k-composer-pick-clear"
+              aria-label={t('composer.clearPickAria')}
+              disabled={busy}
+              onClick={clearPick}
+            >
+              <UiIcon name="close" size={14} />
+            </button>
+          </div>
+          <div className="k-composer-pick-chips">
+            {activePick.items.map((item, i) => (
+              <span key={item.key ?? `${item.value}-${i}`} className="k-composer-pick-chip" data-testid="composer-pick-chip">
+                <span className="k-composer-pick-chip-text" title={item.label}>
+                  {item.label}
+                </span>
+                <button
+                  type="button"
+                  className="k-composer-pick-chip-remove"
+                  aria-label={t('composer.removePickAria', { label: item.label })}
+                  disabled={busy}
+                  onClick={() => removePickItem(i)}
+                >
+                  <UiIcon name="close" size={11} />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       {activeQuote && (
         <div className="k-composer-quote" data-testid="composer-quote">
           <div className="k-composer-quote-body">
@@ -328,10 +481,17 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             onChange={(e) => setText(e.target.value)}
             onPaste={handlePaste}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && activeQuote) {
-                e.preventDefault();
-                actions.setUi({ composerQuote: null });
-                return;
+              if (e.key === 'Escape') {
+                if (activeQuote) {
+                  e.preventDefault();
+                  actions.setUi({ composerQuote: null });
+                  return;
+                }
+                if (activePick) {
+                  e.preventDefault();
+                  actions.setUi({ composerPick: null });
+                  return;
+                }
               }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();

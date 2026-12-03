@@ -23,6 +23,10 @@ export interface ChatItem {
   events?: TurnEvent[];
   /** Local picks already made on question segments (ui.pick). */
   picked?: string[];
+  /** Question message id answered by this user message (preserved across failed-message retry). */
+  reply_to_question?: string;
+  /** Original picked choice values for optimistic rollback / retry when sent via message.send. */
+  picked_choices?: string[];
 }
 
 /** Live streaming preview keyed by (turn_id, round_id). */

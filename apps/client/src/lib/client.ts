@@ -35,6 +35,7 @@ import { actions, getState, useStore } from './store';
 import type { ChatItem } from './types';
 import type { MediaRef, ResolveMediaOptions, RosterUpdatePatch } from '../features/cards/types';
 import { translatorStartPrefs } from './translatorPrefs';
+import { formatPickedMessage } from './pick';
 import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
@@ -436,9 +437,19 @@ export const kesoku = {
     actions.prependHistory(sessionId, res.messages, res.has_more);
   },
 
-  async sendMessage(sessionId: string, text: string, attachments: Array<{ object: string; mime: string; filename: string; bytes: number }> = []): Promise<void> {
+  async sendMessage(
+    sessionId: string,
+    text: string,
+    attachments: Array<{ object: string; mime: string; filename: string; bytes: number }> = [],
+    opts?: { replyToQuestion?: string; pickedChoices?: string[] },
+  ): Promise<boolean> {
     const client_msg_id = newId('cm');
     const s = getState();
+    const replyToQuestion = opts?.replyToQuestion;
+    const pickedChoices = opts?.pickedChoices;
+    if (replyToQuestion) {
+      actions.markPicked(sessionId, replyToQuestion, pickedChoices && pickedChoices.length ? pickedChoices : [text]);
+    }
     const item: ChatItem = {
       key: `c:${client_msg_id}`,
       kind: 'user',
@@ -447,6 +458,7 @@ export const kesoku = {
       attachments,
       ts: Date.now() / 1000,
       status: 'sending',
+      ...(replyToQuestion ? { reply_to_question: replyToQuestion, picked_choices: pickedChoices } : {}),
     };
     actions.addLocalUser(sessionId, item);
     actions.setUi({ launchpad: false });
@@ -454,29 +466,46 @@ export const kesoku = {
     try {
       const ack = await kesoku.rpc<EngineToClientPayload<'message.ack'>>(
         'message.send',
-        { client_msg_id, session_id: sessionId, text, attachments, ...(override ? { llm_override: override } : {}) },
+        {
+          client_msg_id,
+          session_id: sessionId,
+          text,
+          attachments,
+          ...(override ? { llm_override: override } : {}),
+          ...(replyToQuestion ? { reply_to_question: replyToQuestion } : {}),
+        },
         { session_id: sessionId, timeoutMs: 30_000 },
       );
       actions.markUser(sessionId, client_msg_id, { status: 'sent', message_id: ack.message_id });
       if (getState().origin[sessionId] && getState().origin[sessionId] !== 'app') {
         useStore.setState((st) => ({ takenOver: { ...st.takenOver, [sessionId]: true } }));
       }
+      return true;
     } catch (e) {
       actions.markUser(sessionId, client_msg_id, { status: 'failed' });
+      if (replyToQuestion) actions.markPicked(sessionId, replyToQuestion, []);
       const code = e instanceof RpcError ? e.code : '';
       if (code === 'TURN_BUSY') actions.toast(t('client.turnBusy'), 'error');
       else if (code === 'ENGINE_OFFLINE') actions.toast(t('client.engineOfflineNotSent'), 'error');
       else actions.toast(t('client.sendFailed'), 'error');
+      return false;
     }
   },
 
   async retry(sessionId: string, item: ChatItem): Promise<void> {
     useStore.setState((st) => ({ items: { ...st.items, [sessionId]: (st.items[sessionId] ?? []).filter((x) => x.key !== item.key) } }));
-    await kesoku.sendMessage(sessionId, item.text ?? '', (item.attachments ?? []) as never);
+    if (item.reply_to_question) {
+      await kesoku.sendMessage(sessionId, item.text ?? '', (item.attachments ?? []) as never, {
+        replyToQuestion: item.reply_to_question,
+        pickedChoices: item.picked_choices,
+      });
+    } else {
+      await kesoku.sendMessage(sessionId, item.text ?? '', (item.attachments ?? []) as never);
+    }
   },
 
-  async pick(sessionId: string, questionMessageId: string, choices: string[]): Promise<void> {
-    const text = choices.length === 1 ? choices[0].trim() : t('client.pickPrefix') + choices.map((c) => c.trim()).join(t('client.pickSep'));
+  async pick(sessionId: string, questionMessageId: string, choices: string[]): Promise<boolean> {
+    const text = formatPickedMessage(choices, '', t('client.pickPrefix'), t('client.pickSep'));
     const client_msg_id = newId('cm');
     actions.markPicked(sessionId, questionMessageId, choices);
     // One optimistic user bubble (also starts the 0 ms typing preview keyed by client_msg_id);
@@ -489,11 +518,13 @@ export const kesoku = {
         { session_id: sessionId },
       );
       actions.markUser(sessionId, client_msg_id, { status: 'sent', ...(ack?.message_id ? { message_id: ack.message_id } : {}) });
+      return true;
     } catch {
       useStore.setState((st) => ({ items: { ...st.items, [sessionId]: (st.items[sessionId] ?? []).filter((x) => x.client_msg_id !== client_msg_id) } }));
       actions.markPicked(sessionId, questionMessageId, []);
       actions.clearTyping(sessionId, client_msg_id);
       actions.toast(t('client.pickFailed'), 'error');
+      return false;
     }
   },
 

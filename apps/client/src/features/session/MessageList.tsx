@@ -478,7 +478,6 @@ export function MessageList({
     },
     [desktop],
   );
-  const onPick = useCallback((qid: string, choices: string[]) => void kesoku.pick(sessionId, qid, choices), [sessionId]);
 
   const previewEvents = (preview && turnEvents[preview.turn_id]) || EMPTY_EVENTS;
   const previewThinking = Boolean(preview?.thought);
@@ -561,7 +560,7 @@ export function MessageList({
             );
           let resolvedPicked = item.picked;
           if (!resolvedPicked?.length) {
-            const nextUser = items.slice(idx + 1).find((it) => it.kind === 'user');
+            const nextUser = items.slice(idx + 1).find((it) => it.kind === 'user' && it.status !== 'failed');
             if (nextUser) {
               const ut = (nextUser.text ?? '').trim();
               const pickMatch = /^(?:选择：|Selected:\s*|選択：)/.exec(ut);
@@ -572,7 +571,6 @@ export function MessageList({
           const env: SegmentEnv = {
             ctx: makeCardContext(sessionId, item.message_id ?? item.key, modeId),
             picked: resolvedPicked,
-            onPick,
             explain,
             onWord,
             readOnly,

@@ -70,6 +70,24 @@ export interface ComposerQuote {
   n: number;
 }
 
+export interface ComposerPickItem {
+  value: string;
+  label: string;
+  /** Optional positional key so duplicate choice values across groups never collide. */
+  key?: string;
+}
+
+export interface ComposerPick {
+  sessionId: string;
+  questionMessageId: string;
+  items: ComposerPickItem[];
+  multi?: boolean;
+  max?: number;
+  prompt?: string;
+  /** Increment only on desktop pointer-fine mouse clicks to gently focus Composer without popping up mobile keyboards. */
+  focusTick?: number;
+}
+
 export interface KesokuState {
   conn: { status: SocketStatus; engineOnline: boolean; latencyMs: number | null; deviceId: string | null; retryInMs?: number; engineSince?: number };
   auth: 'unknown' | 'needed' | 'ok';
@@ -119,6 +137,8 @@ export interface KesokuState {
     composerInsert: { text: string; n: number } | null;
     /** Active text quote attached to the composer reply bar. */
     composerQuote: ComposerQuote | null;
+    /** Active staged question choice(s) attached to the composer bar before sending. */
+    composerPick: ComposerPick | null;
     /** Session whose pinned notes (`notes.md`) sheet is open, or null. */
     sessionNotesId: string | null;
   };
@@ -170,7 +190,7 @@ export function initialState(): KesokuState {
     avatarJobs: {},
     searchHits: [],
     settings: { ...DEFAULT_SETTINGS },
-    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerQuote: null, sessionNotesId: null },
+    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerQuote: null, composerPick: null, sessionNotesId: null },
     toasts: [],
   };
 }
@@ -332,7 +352,12 @@ export const actions = {
     set((s) => {
       const sessions = { ...s.sessions };
       delete sessions[id];
-      return { sessions, currentSessionId: s.currentSessionId === id ? null : s.currentSessionId };
+      const clearPick = s.ui.composerPick?.sessionId === id;
+      return {
+        sessions,
+        currentSessionId: s.currentSessionId === id ? null : s.currentSessionId,
+        ...(clearPick ? { ui: { ...s.ui, composerPick: null } } : {}),
+      };
     });
   },
   applySnapshot(p: EngineToClientPayload<'session.snapshot'>) {
@@ -433,7 +458,27 @@ export const actions = {
     });
   },
   markPicked(sid: string, messageId: string, choices: string[]) {
-    set((s) => ({ items: { ...s.items, [sid]: (s.items[sid] ?? []).map((x) => (x.message_id === messageId ? { ...x, picked: choices } : x)) } }));
+    set((s) => {
+      const clearPick =
+        choices.length > 0 &&
+        s.ui.composerPick?.sessionId === sid &&
+        s.ui.composerPick?.questionMessageId === messageId;
+      return {
+        items: {
+          ...s.items,
+          [sid]: (s.items[sid] ?? []).map((x) => {
+            const matches =
+              x.message_id === messageId ||
+              x.key === messageId ||
+              (x.kind === 'assistant' &&
+                Array.isArray(x.segments) &&
+                x.segments.some((seg) => seg.type === 'question' && seg.question_message_id === messageId));
+            return matches ? { ...x, picked: choices } : x;
+          }),
+        },
+        ...(clearPick ? { ui: { ...s.ui, composerPick: null } } : {}),
+      };
+    });
   },
   /** Apply one seq'd / non-seq'd engine event for a session (gap handling is done by the controller). */
   applySessionEvent(sid: string, type: string, payload: Record<string, unknown>, seq?: number) {

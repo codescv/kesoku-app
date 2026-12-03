@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as RMouseEvent } from 'react';
 import type { CardSegment, ChoiceItem, DetailsSegment, FileSegment, LexToken, QuestionSegment, Segment } from '@kesoku/protocol';
 import { Skeleton, UiIcon, VoicePill, useT } from '@kesoku/ui';
 import { BilingualCard } from './BilingualCard';
@@ -6,14 +6,16 @@ import { CharacterPickerCard, hasCharacterPortraits } from './CharacterPickerCar
 import { Markdown, renderInline } from './Markdown';
 import { GenericCardSafe, getCard } from '../cards';
 import type { CardContext } from '../cards/types';
-import { actions, useStore } from '../../lib/store';
+import { actions, useStore, type ComposerPickItem } from '../../lib/store';
+import { nextPickFocusTick } from '../../lib/pick';
 import { buildMediaAliases, invalidateCachedImage, onMediaCacheClear, onMediaCacheRevoke, sanitizeMediaRev } from '../../lib/mediaCache';
 import { overlays } from '../session/overlays';
 
 export interface SegmentEnv {
   ctx: CardContext;
   picked?: string[];
-  onPick: (questionMessageId: string, choices: string[]) => void;
+  /** @deprecated Choices now stage into `ui.composerPick` and send via Composer. Kept optional for test compatibility. */
+  onPick?: (questionMessageId: string, choices: string[]) => void;
   explain: (text: string, token: string, offset?: number) => Promise<LexToken | null>;
   onWord?: (token: LexToken, sentence: string) => void;
   readOnly?: boolean;
@@ -38,11 +40,11 @@ export function isStickerMedia(media: { mime?: unknown; name?: unknown; ref?: un
 }
 
 function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) {
-  const t = useT();
-  const [sel, setSel] = useState<number[]>([]);
   const picked = env.picked;
   const qid = seg.question_message_id ?? env.ctx.messageId;
-  useEffect(() => setSel([]), [qid]);
+  const stagedPick = useStore((s) => s.ui.composerPick);
+  const activePick =
+    stagedPick && stagedPick.sessionId === env.ctx.sessionId && stagedPick.questionMessageId === qid ? stagedPick : null;
   const disabled = !!picked?.length || env.readOnly;
   // Rich-item-only questions (no plain `choices`) fall back to the item values as pills.
   const choices = seg.choices?.length ? seg.choices : (seg.choice_items ?? []).map((it) => it.value);
@@ -56,7 +58,7 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
       </div>
     ) : null;
   }
-  if (hasCharacterPortraits(seg)) return <CharacterPickerCard seg={seg} qid={qid} ctx={env.ctx} onPick={env.onPick} disabled={disabled} />;
+  if (hasCharacterPortraits(seg)) return <CharacterPickerCard seg={seg} qid={qid} ctx={env.ctx} disabled={disabled} />;
 
   const choiceItems = seg.choice_items ?? [];
   const itemByValue = new Map<string, ChoiceItem>();
@@ -83,20 +85,72 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
   }
   const hasGroups = Array.from(groupMap.keys()).some((g) => g.length > 0);
   const sections = Array.from(groupMap.entries()).map(([group, items]) => ({ group, items }));
-  const showMax = !hasGroups || seg.max !== undefined;
 
-  function toggleChoice(idx: number) {
+  const sel: number[] = [];
+  if (activePick) {
+    const used = new Set<number>();
+    for (const it of activePick.items) {
+      let idx = -1;
+      if (it.key !== undefined) {
+        const parsed = Number(it.key);
+        if (Number.isInteger(parsed) && parsed >= 0 && parsed < entries.length && entries[parsed]!.value === it.value && !used.has(parsed)) {
+          idx = parsed;
+        }
+      }
+      if (idx < 0) {
+        idx = entries.findIndex((entry, i) => entry.value === it.value && !used.has(i));
+      }
+      if (idx >= 0) {
+        used.add(idx);
+        sel.push(idx);
+      }
+    }
+  }
+
+  function stageIndices(nextIndices: number[], e: RMouseEvent<HTMLButtonElement>) {
+    if (nextIndices.length === 0) {
+      actions.setUi({ composerPick: null });
+      return;
+    }
+    const sorted = [...nextIndices].sort((a, b) => a - b);
+    const items: ComposerPickItem[] = sorted.map((i) => ({
+      value: entries[i]!.value,
+      label: entries[i]!.label,
+      key: String(i),
+    }));
+    const focusTick = nextPickFocusTick(e) ?? activePick?.focusTick;
+    actions.setUi({
+      composerPick: {
+        sessionId: env.ctx.sessionId,
+        questionMessageId: qid,
+        items,
+        multi: !!seg.multi,
+        ...(seg.multi ? (seg.max && seg.max > 0 ? { max: seg.max } : {}) : { max: 1 }),
+        ...(seg.prompt ? { prompt: seg.prompt } : {}),
+        ...(focusTick !== undefined ? { focusTick } : {}),
+      },
+    });
+  }
+
+  function toggleChoice(idx: number, e: RMouseEvent<HTMLButtonElement>) {
+    if (disabled) return;
     const entry = entries[idx];
     if (!entry) return;
-    if (!seg.multi) return env.onPick(qid, [entry.value]);
-    setSel((s) => {
-      if (s.includes(idx)) return s.filter((x) => x !== idx);
-      if (entry.group) {
-        const withoutGroup = s.filter((x) => entries[x]?.group !== entry.group);
-        return withoutGroup.length < max ? [...withoutGroup, idx] : s;
-      }
-      return s.length < max ? [...s, idx] : s;
-    });
+    if (!seg.multi) {
+      stageIndices(sel.includes(idx) ? [] : [idx], e);
+      return;
+    }
+    let next: number[];
+    if (sel.includes(idx)) {
+      next = sel.filter((x) => x !== idx);
+    } else if (entry.group) {
+      const withoutGroup = sel.filter((x) => entries[x]?.group !== entry.group);
+      next = withoutGroup.length < max ? [...withoutGroup, idx] : sel;
+    } else {
+      next = sel.length < max ? [...sel, idx] : sel;
+    }
+    if (next === sel) return;
+    stageIndices(next, e);
   }
 
   function renderChoiceButton(entry: (typeof entries)[number]) {
@@ -107,9 +161,14 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
         type="button"
         className={'k-choice' + (on ? ' is-on' : '') + (entry.subtitle ? ' has-sub' : '')}
         disabled={disabled}
-        aria-pressed={seg.multi ? on : undefined}
-        onClick={() => toggleChoice(entry.idx)}
+        aria-pressed={on}
+        onClick={(e) => toggleChoice(entry.idx, e)}
       >
+        {on && (
+          <span className="k-choice-check" aria-hidden>
+            <UiIcon name="check" size={14} />
+          </span>
+        )}
         {entry.subtitle ? (
           <span className="k-choice-body">
             <span className="k-choice-title">{renderInline(entry.label, `qc-${entry.idx}`)}</span>
@@ -141,16 +200,6 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
         </div>
       ) : (
         <div className="k-q-choices">{entries.map(renderChoiceButton)}</div>
-      )}
-      {seg.multi && !disabled && (
-        <button
-          type="button"
-          className="k-choice-confirm"
-          disabled={!sel.length}
-          onClick={() => env.onPick(qid, [...sel].sort((a, b) => a - b).map((idx) => entries[idx].value))}
-        >
-          {t('seg.confirmSelection', { count: sel.length, cap: showMax ? `/${max}` : '' })}
-        </button>
       )}
     </div>
   );

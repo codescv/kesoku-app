@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { BilingualSegment, Segment } from '@kesoku/protocol';
 import { BilingualCard, clearLexCacheForTest, findToken, toWordUnits, tokenSpans } from '../src/features/segments/BilingualCard';
@@ -7,7 +7,7 @@ import { SegmentList, isStickerMedia, type SegmentEnv } from '../src/features/se
 import { formatMessageTime, MessageList } from '../src/features/session/MessageList';
 import { db, purgeSessionFromDb, reconcileSessionsInDb } from '../src/lib/db';
 import type { CardContext } from '../src/features/cards/types';
-import { useStore } from '../src/lib/store';
+import { actions, useStore } from '../src/lib/store';
 
 function ctx(overrides: Partial<CardContext> = {}): CardContext {
   return {
@@ -316,15 +316,41 @@ describe('IndexedDB session reconciliation', () => {
 });
 
 describe('<SegmentList>', () => {
+  beforeEach(() => {
+    actions.setUi({ composerPick: null });
+  });
   function env(over: Partial<SegmentEnv> = {}): SegmentEnv {
-    return { ctx: ctx(), onPick: vi.fn(), explain: vi.fn(async () => null), ...over };
+    return { ctx: ctx(), explain: vi.fn(async () => null), ...over };
   }
-  it('renders question pills and sends ui.pick', () => {
-    const onPick = vi.fn();
+  it('renders question pills and stages single-select into composerPick (with switch & deselect)', () => {
     const segs: Segment[] = [{ type: 'question', prompt: '去哪？', choices: ['海边', '神社'], multi: false, question_message_id: 'q1' }];
-    render(<SegmentList segments={segs} env={env({ onPick })} />);
-    fireEvent.click(screen.getByText('神社'));
-    expect(onPick).toHaveBeenCalledWith('q1', ['神社']);
+    render(<SegmentList segments={segs} env={env()} />);
+    const beach = screen.getByText('海边').closest('button')!;
+    const shrine = screen.getByText('神社').closest('button')!;
+    expect(beach.getAttribute('aria-pressed')).toBe('false');
+    expect(shrine.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(shrine);
+    expect(shrine.classList.contains('is-on')).toBe(true);
+    expect(shrine.getAttribute('aria-pressed')).toBe('true');
+    expect(shrine.querySelector('[data-ui-icon="check"]')).toBeTruthy();
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      sessionId: 's1',
+      questionMessageId: 'q1',
+      multi: false,
+      items: [{ value: '神社', label: '神社' }],
+    });
+
+    // Clicking another option switches the staged selection.
+    fireEvent.click(beach);
+    expect(beach.classList.contains('is-on')).toBe(true);
+    expect(shrine.classList.contains('is-on')).toBe(false);
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['海边']);
+
+    // Clicking the same option again deselects it and clears composerPick.
+    fireEvent.click(beach);
+    expect(beach.classList.contains('is-on')).toBe(false);
+    expect(useStore.getState().ui.composerPick).toBeNull();
   });
   it('hides the choice pills once picked (the pick is shown once, as the user bubble)', () => {
     const segs: Segment[] = [{ type: 'question', prompt: '', choices: ['A', 'B'], multi: false }];
@@ -340,18 +366,26 @@ describe('<SegmentList>', () => {
     expect(r.container.querySelector('.k-q-choices')).toBeNull();
     expect(screen.queryByText('神社')).toBeNull();
   });
-  it('multi-select confirms the chosen set', () => {
-    const onPick = vi.fn();
+  it('multi-select stages the chosen set into composerPick without an inline confirm button', () => {
     const segs: Segment[] = [{ type: 'question', prompt: '', choices: ['A', 'B', 'C'], multi: true, max: 2 }];
-    render(<SegmentList segments={segs} env={env({ onPick })} />);
-    fireEvent.click(screen.getByText('A'));
+    const { container } = render(<SegmentList segments={segs} env={env()} />);
+    expect(container.querySelector('.k-choice-confirm')).toBeNull();
     fireEvent.click(screen.getByText('C'));
-    expect(screen.getByRole('button', { name: '确认选择 (2/2)' })).toBeTruthy();
-    fireEvent.click(screen.getByText(/确认选择/));
-    expect(onPick).toHaveBeenCalledWith('m1', ['A', 'C']);
+    fireEvent.click(screen.getByText('A'));
+    // Preserves original option index order and honours max=2.
+    fireEvent.click(screen.getByText('B'));
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      sessionId: 's1',
+      questionMessageId: 'm1',
+      multi: true,
+      max: 2,
+      items: [
+        { value: 'A', label: 'A' },
+        { value: 'C', label: 'C' },
+      ],
+    });
   });
   it('supports mutually exclusive option groups, subtitles, and ungrouped sections in multi-select QuestionPills', () => {
-    const onPick = vi.fn();
     const segs: Segment[] = [
       {
         type: 'question',
@@ -368,51 +402,53 @@ describe('<SegmentList>', () => {
         ],
       },
     ];
-    const { container } = render(<SegmentList segments={segs} env={env({ onPick })} />);
+    const { container } = render(<SegmentList segments={segs} env={env()} />);
 
     // Renders group headers in order of first appearance, plus an ungrouped section without a header.
     const labels = Array.from(container.querySelectorAll('.k-q-group-label')).map((el) => el.textContent);
     expect(labels).toEqual(['明日香', '绫波丽']);
     expect(container.querySelectorAll('.k-q-group')).toHaveLength(3);
+    expect(container.querySelector('.k-choice-confirm')).toBeNull();
 
     // Renders primary name and muted subtitle text.
     expect(screen.getByText('烈焰风暴').className).toContain('k-choice-title');
     expect(screen.getByText('威力 2d8 · 替换火球术').className).toContain('k-choice-sub');
-
-    const confirmBtn = screen.getByRole('button', { name: '确认选择 (0)' }) as HTMLButtonElement;
-    expect(confirmBtn.disabled).toBe(true);
+    expect(useStore.getState().ui.composerPick).toBeNull();
 
     // Auto-switches within the same group.
     fireEvent.click(screen.getByText('烈焰风暴'));
     expect(screen.getByText('烈焰风暴').closest('button')?.classList.contains('is-on')).toBe(true);
-    expect(screen.getByRole('button', { name: '确认选择 (1)' })).toBeTruthy();
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['asuka-a']);
 
     fireEvent.click(screen.getByText('保留现有 4 招'));
     expect(screen.getByText('烈焰风暴').closest('button')?.classList.contains('is-on')).toBe(false);
     expect(screen.getByText('保留现有 4 招').closest('button')?.classList.contains('is-on')).toBe(true);
-    expect(screen.getByRole('button', { name: '确认选择 (1)' })).toBeTruthy();
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['asuka-b']);
 
     // Allows simultaneous selection across different groups and ungrouped choices.
     fireEvent.click(screen.getByText('极寒新星'));
     fireEvent.click(screen.getByText('额外：补充药水'));
-    expect(screen.getByRole('button', { name: '确认选择 (3)' })).toBeTruthy();
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['asuka-b', 'rei-a', 'bonus']);
 
     // Clicking an already-selected choice deselects it.
     fireEvent.click(screen.getByText('额外：补充药水'));
     expect(screen.getByText('额外：补充药水').closest('button')?.classList.contains('is-on')).toBe(false);
-    expect(screen.getByRole('button', { name: '确认选择 (2)' })).toBeTruthy();
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['asuka-b', 'rei-a']);
 
     // Switching within the second group keeps the first group intact.
     fireEvent.click(screen.getByText('零度护盾'));
     expect(screen.getByText('极寒新星').closest('button')?.classList.contains('is-on')).toBe(false);
     expect(screen.getByText('零度护盾').closest('button')?.classList.contains('is-on')).toBe(true);
     expect(screen.getByText('保留现有 4 招').closest('button')?.classList.contains('is-on')).toBe(true);
-
-    fireEvent.click(screen.getByRole('button', { name: '确认选择 (2)' }));
-    expect(onPick).toHaveBeenCalledWith('q-lvl', ['asuka-b', 'rei-b']);
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      questionMessageId: 'q-lvl',
+      items: [
+        { value: 'asuka-b', label: '保留现有 4 招' },
+        { value: 'rei-b', label: '零度护盾' },
+      ],
+    });
   });
   it('still respects explicit max for ungrouped choices while allowing in-group switching', () => {
-    const onPick = vi.fn();
     const segs: Segment[] = [
       {
         type: 'question',
@@ -428,7 +464,7 @@ describe('<SegmentList>', () => {
         ],
       },
     ];
-    render(<SegmentList segments={segs} env={env({ onPick })} />);
+    render(<SegmentList segments={segs} env={env()} />);
     fireEvent.click(screen.getByText('G1-A'));
     fireEvent.click(screen.getByText('U1'));
     // At max (2), another ungrouped choice is ignored.
@@ -438,12 +474,16 @@ describe('<SegmentList>', () => {
     fireEvent.click(screen.getByText('G1-B'));
     expect(screen.getByText('G1-A').closest('button')?.classList.contains('is-on')).toBe(false);
     expect(screen.getByText('G1-B').closest('button')?.classList.contains('is-on')).toBe(true);
-    // Explicit max is displayed on confirm button, and picks are emitted in choice-index order.
-    fireEvent.click(screen.getByRole('button', { name: '确认选择 (2/2)' }));
-    expect(onPick).toHaveBeenCalledWith('m1', ['g1-b', 'u1']);
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      questionMessageId: 'm1',
+      max: 2,
+      items: [
+        { value: 'g1-b', label: 'G1-B' },
+        { value: 'u1', label: 'U1' },
+      ],
+    });
   });
   it('resolves duplicate choice values across groups by position without cross-group highlight or key collision', () => {
-    const onPick = vi.fn();
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const segs: Segment[] = [
@@ -460,7 +500,7 @@ describe('<SegmentList>', () => {
           ],
         },
       ];
-      render(<SegmentList segments={segs} env={env({ onPick })} />);
+      render(<SegmentList segments={segs} env={env()} />);
       const asukaGroup = screen.getByRole('group', { name: '明日香' });
       const reiGroup = screen.getByRole('group', { name: '绫波丽' });
       const asukaKeep = asukaGroup.querySelectorAll('button')[1];
@@ -479,8 +519,7 @@ describe('<SegmentList>', () => {
       expect(asukaKeep.classList.contains('is-on')).toBe(true);
       expect(reiKeep.classList.contains('is-on')).toBe(true);
 
-      fireEvent.click(screen.getByRole('button', { name: '确认选择 (2)' }));
-      expect(onPick).toHaveBeenCalledWith('m1', ['保留', '保留']);
+      expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['保留', '保留']);
       expect(errSpy).not.toHaveBeenCalled();
     } finally {
       errSpy.mockRestore();

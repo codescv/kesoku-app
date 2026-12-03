@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Segment } from '@kesoku/protocol';
 import { GalgameStage, ModePanel, PeekSheet, latestCg, latestTurn, previewLine } from '../../src/features/modes';
 import type { ChatItem } from '../../src/lib/types';
-import { useStore } from '../../src/lib/store';
+import { actions, useStore } from '../../src/lib/store';
 import { bondInfo, equipRows, formInfo, growthInfo, skillRows } from '../../src/features/modes/panels/ModePanel';
 import { makeCtx } from '../cards/ctx';
 
@@ -42,8 +42,12 @@ function stage(over: Partial<Parameters<typeof GalgameStage>[0]> = {}) {
 }
 
 describe('GalgameStage', () => {
-  it('renders the latest CG, line with ruby, scene pills and choices → onPick', async () => {
-    const { props, ctx, container } = stage();
+  beforeEach(() => {
+    actions.setUi({ composerPick: null });
+  });
+
+  it('renders the latest CG, line with ruby, scene pills and choices → stages into composerPick', async () => {
+    const { ctx, container } = stage();
     await act(async () => {});
     expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-new' });
     expect(ctx.resolveMedia).not.toHaveBeenCalledWith({ placeholder_id: 'cg-old' });
@@ -54,8 +58,23 @@ describe('GalgameStage', () => {
     expect(screen.getByText(/江之岛海边 · 17:42/)).toBeTruthy();
     expect(screen.getByText('猫耳发箍')).toBeTruthy();
     expect(screen.getByText(/记忆：确认/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /凑近尝一口汽水/ }));
-    expect(props.onPick).toHaveBeenCalledWith('m2', ['凑近尝一口汽水']);
+    const sodaBtn = screen.getByRole('button', { name: /凑近尝一口汽水/ });
+    expect(sodaBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(sodaBtn.querySelector('.gg-choice-ind')).toBeTruthy();
+    fireEvent.click(sodaBtn);
+    expect(sodaBtn.classList.contains('is-on')).toBe(true);
+    expect(sodaBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(sodaBtn.querySelector('.gg-choice-ind [data-ui-icon="check"]')).toBeTruthy();
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      sessionId: 's1',
+      questionMessageId: 'm2',
+      multi: false,
+      items: [{ value: '凑近尝一口汽水', label: '凑近尝一口汽水' }],
+    });
+    // Re-clicking deselects.
+    fireEvent.click(sodaBtn);
+    expect(sodaBtn.classList.contains('is-on')).toBe(false);
+    expect(useStore.getState().ui.composerPick).toBeNull();
   });
 
   it('buffers the ready voice in the background but never plays it before the tap', async () => {

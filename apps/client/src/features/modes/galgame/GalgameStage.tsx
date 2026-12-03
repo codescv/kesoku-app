@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent } from 'react';
-import type { BilingualSegment, FileSegment, LexToken, MemoryPolicy, Segment } from '@kesoku/protocol';
+import type { BilingualSegment, ChoiceItem, FileSegment, LexToken, MemoryPolicy, Segment } from '@kesoku/protocol';
 import { PolicyBadge, SceneChips } from '@kesoku/hud';
-import { RubyText, VoicePill, parseRubyNotation, resolveRubyParts, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
+import { RubyText, UiIcon, VoicePill, parseRubyNotation, resolveRubyParts, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
 import type { ChatItem, StreamPreview } from '../../../lib/types';
 import { explainLexical, useLexicalPrefetch } from '../../../lib/lexical';
-import { useStore } from '../../../lib/store';
+import { actions, useStore, type ComposerPickItem } from '../../../lib/store';
+import { nextPickFocusTick } from '../../../lib/pick';
 import type { CardContext, MediaRef } from '../../cards/types';
 import { toMediaRef, useImageUrl } from '../../cards/util';
 import { LexCard, explainLexCached, findToken, mergeTokens, toWordUnits, useSentenceLex } from '../../segments/BilingualCard';
@@ -20,7 +21,8 @@ export interface GalgameStageProps {
   ctx: CardContext;
   policy: MemoryPolicy;
   onPolicyChange: (p: MemoryPolicy) => void;
-  onPick: (questionMessageId: string, choices: string[]) => void;
+  /** @deprecated Choices now stage into `ui.composerPick` and send via Composer. Kept optional for test compatibility. */
+  onPick?: (questionMessageId: string, choices: string[]) => void;
   onExit: () => void;
   /** Full display name of the active role (from the live persona list); generic agent sender names are never shown. */
   personaName?: string;
@@ -141,7 +143,7 @@ export function latestLine(items: ChatItem[]): { seg: BilingualSeg; item: ChatIt
 export function openQuestion(items: ChatItem[]): { seg: QuestionSeg; id: string } | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.kind === 'user') return null; // the player already answered
+    if (it.kind === 'user' && it.status !== 'failed') return null; // the player already answered
     if (it.kind !== 'assistant') continue;
     if (it.picked && it.picked.length) return null;
     const segs = Array.isArray(it.segments) ? it.segments : [];
@@ -405,14 +407,17 @@ function StreamingBody({ text, speaker }: { text: string; speaker: string }) {
  * with the whole scene (narration + dialogue + stickers, in order), floating choice pills.
  * Voice playback is strictly tap-to-play; clips are only buffered in the background.
  */
-export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicyChange, onPick, onExit, personaName }: GalgameStageProps) {
+export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicyChange, onExit, personaName }: GalgameStageProps) {
   const t = useT();
   const media = useStore((s) => s.media);
+  const stagedPick = useStore((s) => s.ui.composerPick);
   const cgRef = useMemo(() => latestCg(items, media), [items, media]);
   const cgUrl = useImageUrl(ctx.resolveMedia, cgRef);
   const cgStatus = useMemo(() => pendingCgStatus(items, media), [items, media]);
   const turn = useMemo(() => latestTurn(items), [items]);
   const question = useMemo(() => openQuestion(items), [items]);
+  const activePick =
+    question && stagedPick && stagedPick.sessionId === ctx.sessionId && stagedPick.questionMessageId === question.id ? stagedPick : null;
   const streamText = preview && !preview.interrupted && preview.text.trim() ? preview.text : '';
   const streaming = !!streamText;
   const isWaiting = !!preview && !preview.interrupted && !streamText;
@@ -421,10 +426,8 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   const [zhClosed, setZhClosed] = useState<Record<number, boolean>>({});
   const [expanded, setExpanded] = useState(false);
   const [uiHidden, setUiHidden] = useState(false);
-  const [multi, setMulti] = useState<string[]>([]);
   const press = useRef<{ t: ReturnType<typeof setTimeout> | null; y: number | null }>({ t: null, y: null });
 
-  useEffect(() => setMulti([]), [question?.id]);
   useEffect(() => setZhClosed({}), [turn?.item.key]);
   useEffect(() => () => {
     if (press.current.t) clearTimeout(press.current.t);
@@ -493,38 +496,109 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
       <div className="gg-bottom">
         {question && hasCharacterPortraits(question.seg) && (
           <div className="gg-cpick" data-testid="gg-cpick">
-            <CharacterPickerCard seg={question.seg} qid={question.id} ctx={ctx} onPick={onPick} variant="stage" />
+            <CharacterPickerCard seg={question.seg} qid={question.id} ctx={ctx} variant="stage" />
           </div>
         )}
-        {question && !hasCharacterPortraits(question.seg) && (
-          <div className="gg-choices" role="group" aria-label={question.seg.prompt || t('galgame.choicesAria')}>
-            {question.seg.choices.map((c, idx) => {
-              const on = multi.includes(c);
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  className={'gg-choice' + (on ? ' is-on' : '')}
-                  aria-pressed={question.seg.multi ? on : undefined}
-                  onClick={() => {
-                    if (!question.seg.multi) return onPick(question.id, [c]);
-                    setMulti((m) => (m.includes(c) ? m.filter((x) => x !== c) : question.seg.max && m.length >= question.seg.max ? m : [...m, c]));
-                  }}
-                >
-                  <span aria-hidden>✦</span> <span className="gg-choice-text">{renderInline(c, `gc-${idx}`)}</span>
-                  <span className="gg-choice-go" aria-hidden>
-                    ›
-                  </span>
-                </button>
-              );
-            })}
-            {question.seg.multi && (
-              <button type="button" className="gg-choice is-confirm" disabled={!multi.length} onClick={() => onPick(question.id, multi)}>
-                {t('galgame.confirmCount', { count: multi.length })}
-              </button>
-            )}
-          </div>
-        )}
+        {question && !hasCharacterPortraits(question.seg) && (() => {
+          const choiceItems = question.seg.choice_items ?? [];
+          const itemByValue = new Map<string, ChoiceItem>();
+          for (const it of choiceItems) {
+            if (it?.value && !itemByValue.has(it.value)) itemByValue.set(it.value, it);
+          }
+          const entries = question.seg.choices.map((value, idx) => {
+            const pos = choiceItems[idx];
+            const item = pos?.value === value ? pos : itemByValue.get(value);
+            return {
+              idx,
+              value,
+              label: item?.name || value,
+              group: (item?.group ?? '').trim(),
+            };
+          });
+          const sel: number[] = [];
+          if (activePick) {
+            const used = new Set<number>();
+            for (const it of activePick.items) {
+              let idx = -1;
+              if (it.key !== undefined) {
+                const parsed = Number(it.key);
+                if (Number.isInteger(parsed) && parsed >= 0 && parsed < entries.length && entries[parsed]!.value === it.value && !used.has(parsed)) {
+                  idx = parsed;
+                }
+              }
+              if (idx < 0) {
+                idx = entries.findIndex((entry, i) => entry.value === it.value && !used.has(i));
+              }
+              if (idx >= 0) {
+                used.add(idx);
+                sel.push(idx);
+              }
+            }
+          }
+          const isMulti = !!question.seg.multi;
+          const max = question.seg.max ?? (isMulti ? entries.length : 1);
+          const stageIndices = (nextIndices: number[], e: RMouseEvent<HTMLButtonElement>) => {
+            if (nextIndices.length === 0) {
+              actions.setUi({ composerPick: null });
+              return;
+            }
+            const sorted = [...nextIndices].sort((a, b) => a - b);
+            const nextItems: ComposerPickItem[] = sorted.map((i) => ({
+              value: entries[i]!.value,
+              label: entries[i]!.label,
+              key: String(i),
+            }));
+            const focusTick = nextPickFocusTick(e) ?? activePick?.focusTick;
+            actions.setUi({
+              composerPick: {
+                sessionId: ctx.sessionId,
+                questionMessageId: question.id,
+                items: nextItems,
+                multi: isMulti,
+                ...(isMulti ? (question.seg.max && question.seg.max > 0 ? { max: question.seg.max } : {}) : { max: 1 }),
+                ...(question.seg.prompt ? { prompt: question.seg.prompt } : {}),
+                ...(focusTick !== undefined ? { focusTick } : {}),
+              },
+            });
+          };
+          return (
+            <div className="gg-choices" role="group" aria-label={question.seg.prompt || t('galgame.choicesAria')}>
+              {entries.map((entry) => {
+                const on = sel.includes(entry.idx);
+                return (
+                  <button
+                    key={entry.idx}
+                    type="button"
+                    className={'gg-choice' + (on ? ' is-on' : '')}
+                    aria-pressed={on}
+                    onClick={(e) => {
+                      if (!isMulti) {
+                        stageIndices(on ? [] : [entry.idx], e);
+                        return;
+                      }
+                      let next: number[];
+                      if (on) {
+                        next = sel.filter((x) => x !== entry.idx);
+                      } else if (entry.group) {
+                        const withoutGroup = sel.filter((x) => entries[x]?.group !== entry.group);
+                        next = withoutGroup.length < max ? [...withoutGroup, entry.idx] : sel;
+                      } else {
+                        next = sel.length < max ? [...sel, entry.idx] : sel;
+                      }
+                      if (next === sel) return;
+                      stageIndices(next, e);
+                    }}
+                  >
+                    <span aria-hidden>✦</span> <span className="gg-choice-text">{renderInline(entry.label, `gc-${entry.idx}`)}</span>
+                    <span className="gg-choice-ind" aria-hidden>
+                      {on ? <UiIcon name="check" size={13} /> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {(turn || streaming || isWaiting) && (
           <div className={'gg-box' + (expanded ? ' is-expanded' : '')} onClick={onBoxClick} data-testid="gg-box">

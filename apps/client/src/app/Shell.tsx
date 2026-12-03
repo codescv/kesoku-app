@@ -817,7 +817,6 @@ export function Shell() {
               ctx={makeCardContext(sid!, '', modeId)}
               policy={policy}
               onPolicyChange={(p: MemoryPolicy) => void kesoku.setPolicy('galgame', p)}
-              onPick={(qid: string, choices: string[]) => void kesoku.pick(sid!, qid, choices)}
               onExit={() => actions.setUi({ stageView: 'bubbles' })}
               personaName={fullRoleName}
             />

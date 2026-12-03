@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as RMouseEvent } from 'react';
 import type { ChoiceItem, QuestionSegment } from '@kesoku/protocol';
 import { UiIcon, useT } from '@kesoku/ui';
 import type { CardContext } from '../cards/types';
 import { buildMediaAliases, invalidateCachedImage, onMediaCacheClear, onMediaCacheRevoke, sanitizeMediaRev } from '../../lib/mediaCache';
-import { actions, useStore } from '../../lib/store';
+import { actions, useStore, type ComposerPickItem } from '../../lib/store';
+import { nextPickFocusTick } from '../../lib/pick';
 import { overlays } from '../session/overlays';
 import { renderInline } from './Markdown';
 
@@ -119,11 +120,10 @@ interface CharacterCardProps {
   selected: boolean;
   dim: boolean;
   disabled?: boolean;
-  multi: boolean;
-  onSelect: () => void;
+  onSelect: (e: RMouseEvent<HTMLButtonElement>) => void;
 }
 
-function CharacterCard({ item, ctx, selected, dim, disabled, multi, onSelect }: CharacterCardProps) {
+function CharacterCard({ item, ctx, selected, dim, disabled, onSelect }: CharacterCardProps) {
   const t = useT();
   const label = item.name || item.value;
   const { url, failed, onImgError } = usePortraitUrl(item.avatar, item.avatar_rev, ctx);
@@ -138,7 +138,7 @@ function CharacterCard({ item, ctx, selected, dim, disabled, multi, onSelect }: 
       <button
         type="button"
         className="k-cpick-hit"
-        aria-pressed={multi ? selected : undefined}
+        aria-pressed={selected}
         aria-disabled={dim || undefined}
         disabled={disabled}
         onClick={onSelect}
@@ -159,7 +159,7 @@ function CharacterCard({ item, ctx, selected, dim, disabled, multi, onSelect }: 
       </button>
       {selected && (
         <span className="k-cpick-check" aria-hidden>
-          ✓
+          <UiIcon name="check" size={13} />
         </span>
       )}
       {url && (
@@ -181,10 +181,11 @@ function CharacterCard({ item, ctx, selected, dim, disabled, multi, onSelect }: 
 
 export interface CharacterPickerCardProps {
   seg: QuestionSegment;
-  /** Question message id passed back to `onPick`. */
+  /** Question message id staged into `ui.composerPick`. */
   qid: string;
   ctx: CardContext;
-  onPick: (questionMessageId: string, choices: string[]) => void;
+  /** @deprecated Choices now stage into `ui.composerPick` and send via Composer. Kept optional for test compatibility. */
+  onPick?: (questionMessageId: string, choices: string[]) => void;
   disabled?: boolean;
   /** `stage` = frosted-glass container for the galgame stage; `list` = inline in the bubble flow. */
   variant?: 'list' | 'stage';
@@ -192,50 +193,100 @@ export interface CharacterPickerCardProps {
 
 /**
  * Portrait character picker for `question` segments whose `choice_items` carry avatars.
- * Single-select picks in one tap; multi-select toggles (capped by `max`) and confirms. Non-avatar items
- * (e.g. "🎲 再帮我想 8 个不同的候选") render as secondary pills and submit in one tap while nothing is selected.
+ * Selections stage into `ui.composerPick` (staying bidirectionally synced with Composer) so the user can
+ * review choices, optionally add a note, and send via the unified Composer Send button.
  */
-export function CharacterPickerCard({ seg, qid, ctx, onPick, disabled, variant = 'list' }: CharacterPickerCardProps) {
+export function CharacterPickerCard({ seg, qid, ctx, disabled, variant = 'list' }: CharacterPickerCardProps) {
   const t = useT();
-  const [sel, setSel] = useState<string[]>([]);
-  useEffect(() => setSel([]), [qid]);
+  const stagedPick = useStore((s) => s.ui.composerPick);
+  const activePick =
+    stagedPick && stagedPick.sessionId === ctx.sessionId && stagedPick.questionMessageId === qid ? stagedPick : null;
+  const sel = activePick ? activePick.items.map((it) => it.value) : [];
+
   const items = seg.choice_items ?? [];
+  const itemByValue = new Map<string, ChoiceItem>();
+  for (const it of items) {
+    if (it?.value && !itemByValue.has(it.value)) itemByValue.set(it.value, it);
+  }
   const avatarItems = items.filter((it): it is ChoiceItem & { avatar: string } => Boolean(it.avatar));
   const actionItems = items.filter((it) => !it.avatar);
+  const actionValueSet = new Set(actionItems.map((it) => it.value));
   const multi = !!seg.multi;
   const max = seg.max ?? 0;
   const capLabel = max > 1 ? '/' + max : '';
-  const full = multi && max > 1 && sel.length >= max;
+  const avatarSelCount = sel.filter((v) => !actionValueSet.has(v)).length;
+  const full = multi && max > 1 && avatarSelCount >= max;
 
-  const groupOf = (value: string) => (items.find((it) => it.value === value)?.group ?? '').trim();
+  const groupOf = (value: string) => (itemByValue.get(value)?.group ?? '').trim();
 
-  /** Multi-select toggle honouring `max` and per-group mutual exclusion (a cap of 1 swaps the selection instead of blocking). */
-  function toggle(value: string) {
-    setSel((s) => {
-      if (s.includes(value)) return s.filter((x) => x !== value);
-      if (max === 1) return [value];
-      const g = groupOf(value);
-      if (g) {
-        const withoutGroup = s.filter((x) => groupOf(x) !== g);
-        return max === 0 || withoutGroup.length < max ? [...withoutGroup, value] : s;
-      }
-      if (max > 0 && s.length >= max) return s;
-      return [...s, value];
+  function stageValues(nextValues: string[], e: RMouseEvent<HTMLButtonElement>) {
+    if (nextValues.length === 0) {
+      actions.setUi({ composerPick: null });
+      return;
+    }
+    const nextItems: ComposerPickItem[] = nextValues.map((value) => ({
+      value,
+      label: itemByValue.get(value)?.name || value,
+      key: value,
+    }));
+    const focusTick = nextPickFocusTick(e) ?? activePick?.focusTick;
+    actions.setUi({
+      composerPick: {
+        sessionId: ctx.sessionId,
+        questionMessageId: qid,
+        items: nextItems,
+        multi,
+        ...(multi ? (max > 0 ? { max } : {}) : { max: 1 }),
+        ...(seg.prompt ? { prompt: seg.prompt } : {}),
+        ...(focusTick !== undefined ? { focusTick } : {}),
+      },
     });
   }
 
-  function pickItem(value: string) {
-    if (disabled) return;
-    if (!multi) return onPick(qid, [value]);
-    toggle(value);
+  /** Multi-select toggle honouring `max` and per-group mutual exclusion (a cap of 1 swaps the selection instead of blocking). */
+  function computeToggled(current: string[], value: string): string[] {
+    if (current.includes(value)) return current.filter((x) => x !== value);
+    if (max === 1) return [value];
+    const g = groupOf(value);
+    if (g) {
+      const withoutGroup = current.filter((x) => groupOf(x) !== g);
+      return max === 0 || withoutGroup.length < max ? [...withoutGroup, value] : current;
+    }
+    if (max > 0 && current.length >= max) return current;
+    return [...current, value];
   }
+
+  function pickItem(value: string, e: RMouseEvent<HTMLButtonElement>) {
+    if (disabled) return;
+    if (!multi) {
+      stageValues(sel.length === 1 && sel[0] === value ? [] : [value], e);
+      return;
+    }
+    // Portrait cards and non-avatar reroll/action pills are mutually exclusive.
+    const portraitsOnly = sel.filter((v) => !actionValueSet.has(v));
+    const next = computeToggled(portraitsOnly, value);
+    if (next === portraitsOnly && portraitsOnly.length === sel.length) return;
+    stageValues(next, e);
+  }
+
+  function pickActionItem(value: string, e: RMouseEvent<HTMLButtonElement>) {
+    if (disabled) return;
+    // Non-avatar action pills always replace portrait selections (or deselect on re-tap).
+    stageValues(sel.length === 1 && sel[0] === value ? [] : [value], e);
+  }
+
+  const statusText = multi
+    ? t('seg.selectedCount', { count: sel.length, cap: capLabel })
+    : sel.length > 0
+      ? t('seg.selectedCount', { count: 1, cap: '/1' })
+      : t('seg.singleSelect');
 
   return (
     <div className={'k-cpick' + (variant === 'stage' ? ' is-stage' : '')} data-testid="character-picker" role="group" aria-label={seg.prompt || t('seg.chooseCharacter')}>
       <div className="k-cpick-head">
         <div className="k-cpick-prompt">{seg.prompt ? renderInline(seg.prompt, 'cpp') : t('seg.chooseCharacter')}</div>
-        <span className="k-cpick-status" data-testid="cpick-status">
-          {multi ? t('seg.selectedCount', { count: sel.length, cap: capLabel }) : t('seg.singleSelect')}
+        <span className={'k-cpick-status' + (sel.length > 0 ? ' is-active' : '')} data-testid="cpick-status">
+          {statusText}
         </span>
       </div>
       <div className="k-cpick-grid">
@@ -246,11 +297,10 @@ export function CharacterPickerCard({ seg, qid, ctx, onPick, disabled, variant =
               key={it.value}
               item={it}
               ctx={ctx}
-              multi={multi}
               selected={selected}
               dim={full && !selected}
               disabled={disabled}
-              onSelect={() => pickItem(it.value)}
+              onSelect={(e) => pickItem(it.value, e)}
             />
           );
         })}
@@ -264,29 +314,14 @@ export function CharacterPickerCard({ seg, qid, ctx, onPick, disabled, variant =
                 key={it.value}
                 type="button"
                 className={'k-cpick-action' + (on ? ' is-on' : '')}
+                aria-pressed={on}
                 disabled={disabled}
-                onClick={() => {
-                  // Reroll-style actions submit in one tap while nothing is selected, even in multi-select.
-                  if (!multi || sel.length === 0) return onPick(qid, [it.value]);
-                  toggle(it.value);
-                }}
+                onClick={(e) => pickActionItem(it.value, e)}
               >
                 {renderInline(it.name || it.value, `cpa-${idx}`)}
               </button>
             );
           })}
-        </div>
-      )}
-      {multi && !disabled && (
-        <div className="k-cpick-bar">
-          {sel.length > 0 && (
-            <button type="button" className="k-cpick-clear" onClick={() => setSel([])}>
-              {t('common.clear')}
-            </button>
-          )}
-          <button type="button" className="k-cpick-confirm" disabled={sel.length === 0} onClick={() => onPick(qid, sel)}>
-            {t('seg.confirmSelection', { count: sel.length, cap: capLabel })}
-          </button>
         </div>
       )}
     </div>

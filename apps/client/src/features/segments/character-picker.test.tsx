@@ -10,7 +10,7 @@ import { useOverlays } from '../session/overlays';
 import type { CardContext } from '../cards/types';
 import type { ChatItem } from '../../lib/types';
 import { APP_VERSION } from '../../lib/client';
-import { useStore } from '../../lib/store';
+import { actions, useStore } from '../../lib/store';
 
 function makeCtx(over: Partial<CardContext> = {}): CardContext {
   return {
@@ -66,6 +66,7 @@ function hit(value: string): HTMLButtonElement {
 
 beforeEach(() => {
   useStore.setState({ media: {} });
+  actions.setUi({ composerPick: null });
   useOverlays.setState({ fullscreen: null, peek: null, image: null });
 });
 
@@ -79,11 +80,13 @@ describe('hasCharacterPortraits', () => {
 });
 
 describe('<CharacterPickerCard> · single-select', () => {
-  it('hydrates avatars via ctx.resolveMedia, caches them under ref:, and picks in one tap', async () => {
+  it('hydrates avatars via ctx.resolveMedia, caches them under ref:, and stages selection (switch & deselect)', async () => {
     const e = env();
     render(<SegmentList segments={[question() as Segment]} env={e} />);
     expect(screen.getByTestId('character-picker')).toBeTruthy();
-    expect(screen.getByTestId('cpick-status').textContent).toBe('单选');
+    const status = screen.getByTestId('cpick-status');
+    expect(status.textContent).toBe('单选');
+    expect(status.classList.contains('is-active')).toBe(false);
     expect(screen.getAllByTestId('cpick-card')).toHaveLength(3);
     // Names fall back to the value; subtitles render when present.
     expect(screen.getByText('明日香')).toBeTruthy();
@@ -100,10 +103,32 @@ describe('<CharacterPickerCard> · single-select', () => {
     expect(card('asuka').querySelector('.k-cpick-portrait')?.classList.contains('is-loading')).toBe(false);
 
     fireEvent.click(hit('rei'));
-    expect(e.onPick).toHaveBeenCalledTimes(1);
-    expect(e.onPick).toHaveBeenCalledWith('q1', ['rei']);
-    // No multi-select bar in single-select mode.
+    expect(card('rei').classList.contains('is-selected')).toBe(true);
+    expect(hit('rei').getAttribute('aria-pressed')).toBe('true');
+    expect(card('rei').querySelector('.k-cpick-check [data-ui-icon="check"]')).toBeTruthy();
+    expect(status.textContent).toBe('已选 1/1');
+    expect(status.classList.contains('is-active')).toBe(true);
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      sessionId: 's1',
+      questionMessageId: 'q1',
+      multi: false,
+      items: [{ value: 'rei', label: '绫波丽' }],
+    });
+    // No inline confirm bar.
     expect(screen.queryByRole('button', { name: /确认选择/ })).toBeNull();
+
+    // Switching to another card replaces the staged choice.
+    fireEvent.click(hit('asuka'));
+    expect(card('rei').classList.contains('is-selected')).toBe(false);
+    expect(card('asuka').classList.contains('is-selected')).toBe(true);
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['asuka']);
+
+    // Re-tapping deselects and clears composerPick.
+    fireEvent.click(hit('asuka'));
+    expect(card('asuka').classList.contains('is-selected')).toBe(false);
+    expect(status.textContent).toBe('单选');
+    expect(status.classList.contains('is-active')).toBe(false);
+    expect(useStore.getState().ui.composerPick).toBeNull();
   });
 
   it('reuses cached ref: URLs without calling resolveMedia again', async () => {
@@ -193,21 +218,21 @@ describe('<CharacterPickerCard> · single-select', () => {
 });
 
 describe('<CharacterPickerCard> · multi-select', () => {
-  it('toggles, enforces max, dims the rest, clears and confirms', async () => {
+  it('toggles, enforces max, dims the rest, and syncs bidirectionally with composerPick (no inline bar)', async () => {
     const e = env();
     render(<SegmentList segments={[question({ multi: true, max: 2 })]} env={e} />);
     const status = screen.getByTestId('cpick-status');
     expect(status.textContent).toBe('已选 0/2');
-    const confirm = screen.getByRole('button', { name: '确认选择 (0/2)' }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
-    expect(screen.queryByRole('button', { name: '清空' })).toBeNull();
+    expect(status.classList.contains('is-active')).toBe(false);
+    expect(document.querySelector('.k-cpick-bar')).toBeNull();
+    expect(screen.queryByRole('button', { name: /确认选择/ })).toBeNull();
 
     fireEvent.click(hit('asuka'));
-    expect(e.onPick).not.toHaveBeenCalled();
     expect(card('asuka').classList.contains('is-selected')).toBe(true);
-    expect(card('asuka').querySelector('.k-cpick-check')?.textContent).toBe('✓');
+    expect(card('asuka').querySelector('.k-cpick-check [data-ui-icon="check"]')).toBeTruthy();
     expect(hit('asuka').getAttribute('aria-pressed')).toBe('true');
     expect(status.textContent).toBe('已选 1/2');
+    expect(status.classList.contains('is-active')).toBe(true);
 
     fireEvent.click(hit('rei'));
     expect(status.textContent).toBe('已选 2/2');
@@ -219,16 +244,24 @@ describe('<CharacterPickerCard> · multi-select', () => {
     expect(card('misato').classList.contains('is-selected')).toBe(false);
     expect(status.textContent).toBe('已选 2/2');
 
-    // Toggle off, then clear.
+    // Toggle off, then clear via composerPick.
     fireEvent.click(hit('rei'));
     expect(status.textContent).toBe('已选 1/2');
-    fireEvent.click(screen.getByRole('button', { name: '清空' }));
+    act(() => actions.setUi({ composerPick: null }));
     expect(status.textContent).toBe('已选 0/2');
+    expect(card('asuka').classList.contains('is-selected')).toBe(false);
 
     fireEvent.click(hit('misato'));
     fireEvent.click(hit('asuka'));
-    fireEvent.click(screen.getByRole('button', { name: '确认选择 (2/2)' }));
-    expect(e.onPick).toHaveBeenCalledWith('q1', ['misato', 'asuka']);
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      questionMessageId: 'q1',
+      multi: true,
+      max: 2,
+      items: [
+        { value: 'misato', label: 'misato' },
+        { value: 'asuka', label: '明日香' },
+      ],
+    });
     await act(async () => {});
   });
 
@@ -238,39 +271,60 @@ describe('<CharacterPickerCard> · multi-select', () => {
     for (const v of ['asuka', 'rei', 'misato']) fireEvent.click(hit(v));
     expect(screen.getByTestId('cpick-status').textContent).toBe('已选 3');
     expect(document.querySelectorAll('.k-cpick-card.is-dim')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: '确认选择 (3)' }));
-    expect(e.onPick).toHaveBeenCalledWith('q1', ['asuka', 'rei', 'misato']);
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['asuka', 'rei', 'misato']);
     await act(async () => {});
   });
 
-  it('rerolls in one tap via the secondary action while nothing is selected', async () => {
+  it('reroll action stages [item] when nothing is selected and deselects on re-tap', async () => {
     const e = env();
     render(<SegmentList segments={[question({ multi: true, max: 3 })]} env={e} />);
     const reroll = screen.getByRole('button', { name: REROLL });
     expect(reroll.closest('.k-cpick-actions')).toBeTruthy();
     fireEvent.click(reroll);
-    expect(e.onPick).toHaveBeenCalledTimes(1);
-    expect(e.onPick).toHaveBeenCalledWith('q1', [REROLL]);
+    expect(reroll.classList.contains('is-on')).toBe(true);
+    expect(reroll.getAttribute('aria-pressed')).toBe('true');
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual([REROLL]);
+
+    // Re-tapping sole staged action deselects it.
+    fireEvent.click(reroll);
+    expect(reroll.classList.contains('is-on')).toBe(false);
+    expect(useStore.getState().ui.composerPick).toBeNull();
     await act(async () => {});
   });
 
-  it('with a selection, an action item joins the selection instead of submitting', async () => {
+  it('action items and portrait cards are mutually exclusive in multi-select', async () => {
     const e = env();
     render(<SegmentList segments={[question({ multi: true, max: 3 })]} env={e} />);
+    const reroll = screen.getByRole('button', { name: REROLL });
+
+    // Select portraits, then tap reroll -> replaces portraits with [REROLL].
     fireEvent.click(hit('asuka'));
-    fireEvent.click(screen.getByRole('button', { name: REROLL }));
-    expect(e.onPick).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: REROLL }).classList.contains('is-on')).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '确认选择 (2/3)' }));
-    expect(e.onPick).toHaveBeenCalledWith('q1', ['asuka', REROLL]);
+    fireEvent.click(hit('rei'));
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['asuka', 'rei']);
+
+    fireEvent.click(reroll);
+    expect(reroll.classList.contains('is-on')).toBe(true);
+    expect(card('asuka').classList.contains('is-selected')).toBe(false);
+    expect(card('rei').classList.contains('is-selected')).toBe(false);
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual([REROLL]);
+
+    // Tap a portrait while reroll is staged -> clears reroll and selects that portrait.
+    fireEvent.click(hit('misato'));
+    expect(reroll.classList.contains('is-on')).toBe(false);
+    expect(card('misato').classList.contains('is-selected')).toBe(true);
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual(['misato']);
     await act(async () => {});
   });
 
-  it('single-select action items also submit in one tap', async () => {
+  it('single-select action items stage into composerPick and deselect on re-tap', async () => {
     const e = env();
     render(<SegmentList segments={[question()]} env={e} />);
-    fireEvent.click(screen.getByRole('button', { name: REROLL }));
-    expect(e.onPick).toHaveBeenCalledWith('q1', [REROLL]);
+    const reroll = screen.getByRole('button', { name: REROLL });
+    fireEvent.click(reroll);
+    expect(reroll.classList.contains('is-on')).toBe(true);
+    expect(useStore.getState().ui.composerPick?.items.map((x) => x.value)).toEqual([REROLL]);
+    fireEvent.click(reroll);
+    expect(useStore.getState().ui.composerPick).toBeNull();
     await act(async () => {});
   });
 });
@@ -349,7 +403,7 @@ describe('GalgameStage · character picker', () => {
   const line = { type: 'bilingual', ja_plain: '誰にする？', zh: '选谁呢？' } as Segment;
 
   it('renders the frosted picker card above the dialogue box instead of plain choice pills', async () => {
-    const { props, ctx } = stage([assistant('m9', [line, question({ question_message_id: undefined })])]);
+    const { ctx } = stage([assistant('m9', [line, question({ question_message_id: undefined })])]);
     const wrap = screen.getByTestId('gg-cpick');
     const picker = within(wrap).getByTestId('character-picker');
     expect(picker.classList.contains('is-stage')).toBe(true);
@@ -359,15 +413,28 @@ describe('GalgameStage · character picker', () => {
     expect(wrap.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await waitFor(() => expect(ctx.resolveMedia).toHaveBeenCalledWith({ ref: 'cand/asuka.webp' }));
     fireEvent.click(hit('asuka'));
-    expect(props.onPick).toHaveBeenCalledWith('m9', ['asuka']);
+    expect(card('asuka').classList.contains('is-selected')).toBe(true);
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      sessionId: 's1',
+      questionMessageId: 'm9',
+      items: [{ value: 'asuka', label: '明日香' }],
+    });
   });
 
-  it('multi-select on the stage confirms with the selected values', async () => {
-    const { props } = stage([assistant('m9', [line, question({ multi: true, max: 2 })])]);
+  it('multi-select on the stage stages the selected values into composerPick', async () => {
+    stage([assistant('m9', [line, question({ multi: true, max: 2 })])]);
     fireEvent.click(hit('rei'));
     fireEvent.click(hit('misato'));
-    fireEvent.click(screen.getByRole('button', { name: '确认选择 (2/2)' }));
-    expect(props.onPick).toHaveBeenCalledWith('q1', ['rei', 'misato']);
+    expect(useStore.getState().ui.composerPick).toMatchObject({
+      sessionId: 's1',
+      questionMessageId: 'q1',
+      multi: true,
+      max: 2,
+      items: [
+        { value: 'rei', label: '绫波丽' },
+        { value: 'misato', label: 'misato' },
+      ],
+    });
     await act(async () => {});
   });
 
