@@ -9,10 +9,12 @@ import {
   isSessionActive,
   monthFromDate,
   monthToDocKey,
+  type ExerciseCatalogFile,
   type MonthlyWorkoutLogFile,
 } from '../../src/features/workout/types';
+import { mergeCatalog } from '../../src/features/workout/merge';
 import { resetWorkoutChannelForTest } from '../../src/features/workout/channel';
-import { selectActiveSession, useWorkoutStore, waitForPendingPersists, workoutActions } from '../../src/features/workout/store';
+import { onWorkoutDirty, selectActiveSession, useWorkoutStore, waitForPendingPersists, workoutActions } from '../../src/features/workout/store';
 import { workoutSync } from '../../src/features/workout/sync';
 
 async function clearDb() {
@@ -667,5 +669,215 @@ describe('WorkoutSyncEngine: CAS, legacy engine, upgrade merge, workspace isolat
     vi.spyOn(kesoku, 'rpc').mockRejectedValueOnce(new RpcError('DISCONNECTED', 'connection lost'));
     const pullRes = await workoutSync.pullSingleDoc('ws_disc', docKey);
     expect(pullRes).toEqual({ ok: false, reason: 'offline' });
+  });
+});
+
+describe('workout catalog CRUD & exercise reordering', () => {
+  it('createTemplate validates input, rejects duplicates, revives archived templates monotonically, and blocks read-only tabs', async () => {
+    await workoutActions.hydrate();
+
+    expect(workoutActions.createTemplate({ name: '   ', equipment: 'barbell' })).toEqual({ ok: false, error: 'empty_name' });
+    expect(workoutActions.createTemplate({ name: '深蹲', equipment: 'barbell', stepKg: 0 })).toEqual({
+      ok: false,
+      error: 'invalid_step',
+    });
+
+    const created = workoutActions.createTemplate({
+      name: '  哑铃划船 ',
+      equipment: 'dumbbell',
+      weightBasis: 'per_hand',
+      stepKg: 2,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error('expected ok');
+    expect(created.template.id).toBe('dumbbell:哑铃划船');
+    expect(created.template.name).toBe('哑铃划船');
+    expect(created.template.weightBasis).toBe('per_hand');
+    expect(created.template.stepKg).toBe(2);
+
+    // Duplicate active template rejected
+    expect(workoutActions.createTemplate({ name: '哑铃划船', equipment: 'dumbbell' })).toEqual({
+      ok: false,
+      error: 'duplicate',
+    });
+
+    // Soft-delete -> archive tombstone -> create revives with strictly monotonic updatedAt
+    const prevUpdatedAt = created.template.updatedAt;
+    expect(workoutActions.deleteTemplate(created.template.id)).toBe(true);
+    const archivedEntry = useWorkoutStore.getState().catalog.templates.find((t) => t.id === created.template.id);
+    expect(archivedEntry?.archived).toBe(true);
+    expect(archivedEntry!.updatedAt).toBeGreaterThan(prevUpdatedAt);
+
+    const revived = workoutActions.createTemplate({
+      name: '哑铃划船',
+      equipment: 'dumbbell',
+      weightBasis: 'total',
+      stepKg: 2.5,
+    });
+    expect(revived.ok).toBe(true);
+    if (!revived.ok) throw new Error('expected ok');
+    expect(revived.template.archived).toBe(false);
+    expect(revived.template.weightBasis).toBe('total');
+    expect(revived.template.stepKg).toBe(2.5);
+    expect(revived.template.updatedAt).toBeGreaterThan(archivedEntry!.updatedAt);
+
+    // Read-only tab blocks catalog mutations
+    useWorkoutStore.setState({ isReadOnlyTab: true });
+    expect(workoutActions.createTemplate({ name: '硬拉', equipment: 'barbell' })).toEqual({
+      ok: false,
+      error: 'readonly',
+    });
+    expect(workoutActions.deleteTemplate(revived.template.id)).toBe(false);
+  });
+
+  it('updateTemplate handles in-place edits, ID migration with LWW tombstone safety, duplicate checks, and live-session-only propagation', async () => {
+    await workoutActions.hydrate();
+
+    // Completed past workout using dumbbell:卧推 (must NEVER be mutated when catalog is edited)
+    const pastSess = workoutActions.startBlankSession('Past')!;
+    const pastMonth = monthFromDate(pastSess.date);
+    workoutActions.createTemplateAndAdd('卧推', 'dumbbell');
+    workoutActions.finishActiveSession('Past', '');
+
+    const oldTpl = useWorkoutStore.getState().catalog.templates.find((t) => t.id === 'dumbbell:卧推')!;
+
+    // Another active template to test duplicate rejection
+    workoutActions.createTemplate({ name: '胸推', equipment: 'cable', stepKg: 5 });
+
+    // Start live active workout with dumbbell:卧推
+    workoutActions.startBlankSession('Today');
+    const addedLive = workoutActions.addExerciseFromTemplate('dumbbell:卧推')!;
+    workoutActions.setWeightExact(addedLive.id, 20, 'per_hand');
+
+    // 1. In-place edit (stepKg + weightBasis, same ID)
+    const inPlace = workoutActions.updateTemplate('dumbbell:卧推', {
+      name: '卧推',
+      equipment: 'dumbbell',
+      weightBasis: 'total',
+      stepKg: 4,
+    });
+    expect(inPlace.ok).toBe(true);
+    if (!inPlace.ok) throw new Error('expected ok');
+    expect(inPlace.template.id).toBe('dumbbell:卧推');
+    expect(inPlace.template.stepKg).toBe(4);
+    expect(selectActiveSession(useWorkoutStore.getState())!.exercises[0]!.weightBasis).toBe('total');
+
+    // 2. Duplicate target rejected
+    expect(workoutActions.updateTemplate('dumbbell:卧推', { name: '胸推', equipment: 'cable', stepKg: 5 })).toEqual({
+      ok: false,
+      error: 'duplicate',
+    });
+
+    // 3. Rename + equipment migration: dumbbell:卧推 -> barbell:平板卧推
+    const migrated = workoutActions.updateTemplate('dumbbell:卧推', {
+      name: '平板卧推',
+      equipment: 'barbell',
+      stepKg: 2.5,
+    });
+    expect(migrated.ok).toBe(true);
+    if (!migrated.ok) throw new Error('expected ok');
+    expect(migrated.template.id).toBe('barbell:平板卧推');
+
+    const catalog = useWorkoutStore.getState().catalog;
+    const oldTombstone = catalog.templates.find((t) => t.id === 'dumbbell:卧推');
+    expect(oldTombstone?.archived).toBe(true);
+    expect(oldTombstone!.updatedAt).toBeGreaterThan(oldTpl.updatedAt);
+
+    // Multi-device LWW merge with stale remote holding old unarchived template MUST NOT resurrect old ID
+    const staleRemote: ExerciseCatalogFile = {
+      schemaVersion: 1,
+      updatedAt: oldTpl.updatedAt,
+      templates: [oldTpl],
+    };
+    const mergedForward = mergeCatalog(catalog, staleRemote);
+    const mergedReverse = mergeCatalog(staleRemote, catalog);
+    expect(mergedForward.templates.find((t) => t.id === 'dumbbell:卧推')?.archived).toBe(true);
+    expect(mergedReverse.templates.find((t) => t.id === 'dumbbell:卧推')?.archived).toBe(true);
+    expect(mergedForward.templates.find((t) => t.id === 'barbell:平板卧推')?.archived).toBe(false);
+
+    // Live active session exercise updated in place while keeping sets
+    const liveEx = selectActiveSession(useWorkoutStore.getState())!.exercises[0]!;
+    expect(liveEx.templateId).toBe('barbell:平板卧推');
+    expect(liveEx.name).toBe('平板卧推');
+    expect(liveEx.equipment).toBe('barbell');
+    expect(liveEx.weightBasis).toBe('total');
+    expect(liveEx.sets[0]!.weightKg).toBe(20);
+
+    // Past completed session stays immutable
+    const pastAfter = useWorkoutStore.getState().logs[pastMonth]!.sessions.find((s) => s.id === pastSess.id)!;
+    expect(pastAfter.exercises[0]!.templateId).toBe('dumbbell:卧推');
+    expect(pastAfter.exercises[0]!.name).toBe('卧推');
+    expect(pastAfter.exercises[0]!.equipment).toBe('dumbbell');
+  });
+
+  it('deleteTemplate soft-deletes with tombstone that survives mergeCatalog against older remote', async () => {
+    await workoutActions.hydrate();
+    const res = workoutActions.createTemplate({ name: '侧平举', equipment: 'dumbbell' });
+    if (!res.ok) throw new Error('expected ok');
+    const createdCopy = { ...res.template };
+
+    expect(workoutActions.deleteTemplate(createdCopy.id)).toBe(true);
+    expect(workoutActions.deleteTemplate(createdCopy.id)).toBe(false); // already archived
+
+    const localCat = useWorkoutStore.getState().catalog;
+    const staleRemote: ExerciseCatalogFile = {
+      schemaVersion: 1,
+      updatedAt: createdCopy.updatedAt,
+      templates: [createdCopy],
+    };
+    expect(mergeCatalog(staleRemote, localCat).templates.find((t) => t.id === createdCopy.id)?.archived).toBe(true);
+  });
+
+  it('reorderExercise & moveExercise reorder live and unlocked history workouts, preserve focus, and block read-only states', async () => {
+    await workoutActions.hydrate();
+    const sess = workoutActions.startBlankSession('Order Test')!;
+    const ex1 = workoutActions.createTemplateAndAdd('卧推', 'barbell')!.exercise;
+    const ex2 = workoutActions.createTemplateAndAdd('划船', 'barbell')!.exercise;
+    const ex3 = workoutActions.createTemplateAndAdd('推举', 'dumbbell')!.exercise;
+
+    workoutActions.focusSet(ex2.id, 1);
+
+    expect(workoutActions.moveExercise(ex1.id, -1)).toBe(false); // already first
+    expect(workoutActions.moveExercise(ex3.id, 1)).toBe(false); // already last
+    expect(workoutActions.reorderExercise(0, 0)).toBe(false); // no-op
+    expect(workoutActions.reorderExercise(-1, 2)).toBe(false); // out of bounds
+
+    expect(workoutActions.moveExercise(ex3.id, -1)).toBe(true);
+    expect(selectActiveSession(useWorkoutStore.getState())!.exercises.map((e) => e.id)).toEqual([ex1.id, ex3.id, ex2.id]);
+    // Expanded + focus map follow exercise IDs across moves
+    expect(useWorkoutStore.getState().expandedExerciseId).toBe(ex2.id);
+    expect(useWorkoutStore.getState().focusedSetByExercise[ex2.id]).toBe(1);
+
+    expect(workoutActions.reorderExercise(2, 0)).toBe(true);
+    expect(selectActiveSession(useWorkoutStore.getState())!.exercises.map((e) => e.id)).toEqual([ex2.id, ex1.id, ex3.id]);
+
+    // Finish session, open as read-only history -> blocked; unlock -> allowed + triggers RECENT.md write
+    workoutActions.finishActiveSession('Order Test', '');
+    workoutActions.openHistorySession(sess.id, true);
+    expect(workoutActions.moveExercise(ex1.id, -1)).toBe(false);
+
+    const dirtyEvents: Array<{ docKey: string; writeRecent?: boolean }> = [];
+    const unsubDirty = onWorkoutDirty((docKey, opts) => {
+      dirtyEvents.push({ docKey, writeRecent: opts?.writeRecent });
+    });
+    try {
+      workoutActions.setHistoryReadOnly(false);
+      const month = monthFromDate(sess.date);
+      expect(workoutActions.moveExercise(ex1.id, -1)).toBe(true);
+      await waitForPendingPersists();
+      expect(
+        useWorkoutStore
+          .getState()
+          .logs[month]!.sessions.find((s) => s.id === sess.id)!
+          .exercises.map((e) => e.id),
+      ).toEqual([ex1.id, ex2.id, ex3.id]);
+      expect(dirtyEvents.some((ev) => ev.docKey === monthToDocKey(month) && ev.writeRecent === true)).toBe(true);
+    } finally {
+      unsubDirty();
+    }
+
+    // Read-only tab blocks live reorder
+    useWorkoutStore.setState({ isReadOnlyTab: true });
+    expect(workoutActions.reorderExercise(0, 1)).toBe(false);
   });
 });

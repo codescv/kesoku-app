@@ -96,7 +96,7 @@ describe('<ModeIcon>', () => {
 describe('<UiIcon>', () => {
   it('covers every required UI glyph without emoji', () => {
     const required = [
-      'menu', 'search', 'plus', 'close', 'check', 'chevron-right', 'chevron-down', 'arrow-left', 'refresh', 'external', 'sliders', 'spark', 'pin',
+      'menu', 'search', 'plus', 'close', 'check', 'chevron-right', 'chevron-down', 'arrow-left', 'arrow-up', 'arrow-down', 'grip', 'refresh', 'external', 'sliders', 'spark', 'pin',
       'camera', 'image', 'mic', 'send', 'play', 'pause', 'volume', 'sticker',
       'brain', 'persona', 'folder', 'folder-open', 'file-text', 'file-code', 'file-image', 'file-audio', 'file-pdf', 'file', 'upload', 'download', 'edit', 'trash', 'folder-plus', 'file-plus', 'save', 'note', 'copy', 'apps', 'dumbbell',
       'qr', 'globe', 'smartphone', 'laptop', 'link', 'shield',

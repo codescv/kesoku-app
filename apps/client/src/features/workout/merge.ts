@@ -2,6 +2,7 @@ import {
   EQUIPMENT_TYPES,
   MONTH_KEY_RE,
   TOMBSTONE_TTL_MS,
+  normalizeExerciseName,
   roundWeightKg,
   type EquipmentType,
   type ExerciseCatalogFile,
@@ -282,4 +283,30 @@ export function deriveTemplateStats(
     }
   }
   return stats;
+}
+
+/** Shared template search + equipment filter + recency sort used by QuickAdd and Exercise Library. */
+export function filterAndSortTemplates(
+  templates: readonly ExerciseTemplate[],
+  stats: ReadonlyMap<string, TemplateRuntimeStat>,
+  eqFilter: EquipmentType | 'all',
+  query: string,
+  getEqLabel: (eq: EquipmentType) => string,
+): ExerciseTemplate[] {
+  const q = normalizeExerciseName(query);
+  return templates
+    .filter((tpl) => !tpl.archived)
+    .filter((tpl) => eqFilter === 'all' || tpl.equipment === eqFilter)
+    .filter((tpl) => {
+      if (!q) return true;
+      const nameNorm = normalizeExerciseName(tpl.name);
+      const eqNorm = normalizeExerciseName(getEqLabel(tpl.equipment));
+      return nameNorm.includes(q) || eqNorm.includes(q) || tpl.equipment.includes(q);
+    })
+    .sort((a, b) => {
+      const la = stats.get(a.id)?.lastUsedAt ?? 0;
+      const lb = stats.get(b.id)?.lastUsedAt ?? 0;
+      if (la !== lb) return lb - la;
+      return b.updatedAt - a.updatedAt || a.name.localeCompare(b.name);
+    });
 }

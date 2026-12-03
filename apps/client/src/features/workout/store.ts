@@ -26,6 +26,7 @@ import {
   newSessionId,
   newSetId,
   roundWeightKg,
+  supportsWeightBasisToggle,
   type EquipmentType,
   type ExerciseCatalogFile,
   type ExerciseEntry,
@@ -39,6 +40,10 @@ import { deriveTemplateStats, mergeCatalog, mergeMonthlyLog, parseCatalogJson, p
 import { broadcastWorkoutEvent } from './channel';
 
 export type WorkoutSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'local_only' | 'error' | 'corrupt';
+
+export type CatalogMutationResult =
+  | { ok: true; template: ExerciseTemplate }
+  | { ok: false; error: 'readonly' | 'empty_name' | 'invalid_step' | 'not_found' | 'duplicate' };
 
 export interface UndoDeletedExercise {
   sessionId: string;
@@ -628,6 +633,211 @@ export const workoutActions = {
     return updated ? entry : null;
   },
 
+  createTemplate(input: {
+    name: string;
+    equipment: EquipmentType;
+    weightBasis?: WeightBasis;
+    stepKg?: number;
+  }): CatalogMutationResult {
+    const s = get();
+    if (s.isReadOnlyTab) return { ok: false, error: 'readonly' };
+    const name = input.name.trim();
+    if (!name) return { ok: false, error: 'empty_name' };
+    const rawStep = input.stepKg ?? DEFAULT_STEP_KG[input.equipment];
+    if (typeof rawStep !== 'number' || !Number.isFinite(rawStep) || rawStep <= 0) {
+      return { ok: false, error: 'invalid_step' };
+    }
+    const stepKg = roundWeightKg(rawStep);
+    if (stepKg <= 0) return { ok: false, error: 'invalid_step' };
+
+    const weightBasis: WeightBasis = supportsWeightBasisToggle(input.equipment)
+      ? (input.weightBasis ?? DEFAULT_WEIGHT_BASIS[input.equipment])
+      : 'total';
+    const id = makeTemplateId(name, input.equipment);
+    const existing = s.catalog.templates.find((t) => t.id === id);
+    if (existing && !existing.archived) {
+      return { ok: false, error: 'duplicate' };
+    }
+
+    const now = Math.max(Date.now(), existing ? existing.updatedAt + 1 : 0);
+    const template: ExerciseTemplate = existing
+      ? {
+          id,
+          name,
+          equipment: input.equipment,
+          weightBasis,
+          stepKg,
+          archived: false,
+          createdAt: existing.createdAt,
+          updatedAt: now,
+        }
+      : {
+          id,
+          name,
+          equipment: input.equipment,
+          weightBasis,
+          stepKg,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+    let nextCatalog!: ExerciseCatalogFile;
+    set((prev) => {
+      nextCatalog = {
+        schemaVersion: 1,
+        updatedAt: Math.max(prev.catalog.updatedAt, now),
+        templates: [...prev.catalog.templates.filter((t) => t.id !== id), template].sort((a, b) =>
+          a.id.localeCompare(b.id),
+        ),
+      };
+      return { catalog: nextCatalog };
+    });
+    void persistDocToDb(s.ownerKey, 'catalog', nextCatalog, { dirty: 1 });
+    return { ok: true, template };
+  },
+
+  updateTemplate(
+    templateId: string,
+    patch: {
+      name: string;
+      equipment: EquipmentType;
+      weightBasis?: WeightBasis;
+      stepKg?: number;
+    },
+  ): CatalogMutationResult {
+    const s = get();
+    if (s.isReadOnlyTab) return { ok: false, error: 'readonly' };
+    const oldTpl = s.catalog.templates.find((t) => t.id === templateId && !t.archived);
+    if (!oldTpl) return { ok: false, error: 'not_found' };
+
+    const name = patch.name.trim();
+    if (!name) return { ok: false, error: 'empty_name' };
+    const rawStep = patch.stepKg ?? oldTpl.stepKg;
+    if (typeof rawStep !== 'number' || !Number.isFinite(rawStep) || rawStep <= 0) {
+      return { ok: false, error: 'invalid_step' };
+    }
+    const stepKg = roundWeightKg(rawStep);
+    if (stepKg <= 0) return { ok: false, error: 'invalid_step' };
+
+    const weightBasis: WeightBasis = supportsWeightBasisToggle(patch.equipment)
+      ? (patch.weightBasis ??
+        (supportsWeightBasisToggle(oldTpl.equipment) ? oldTpl.weightBasis : DEFAULT_WEIGHT_BASIS[patch.equipment]))
+      : 'total';
+
+    const newId = makeTemplateId(name, patch.equipment);
+    const existingAtNew = newId !== oldTpl.id ? s.catalog.templates.find((t) => t.id === newId) : undefined;
+    if (existingAtNew && !existingAtNew.archived) {
+      return { ok: false, error: 'duplicate' };
+    }
+
+    const now = Math.max(Date.now(), oldTpl.updatedAt + 1, existingAtNew ? existingAtNew.updatedAt + 1 : 0);
+    const nextTemplate: ExerciseTemplate = {
+      id: newId,
+      name,
+      equipment: patch.equipment,
+      weightBasis,
+      stepKg,
+      archived: false,
+      createdAt: newId === oldTpl.id ? oldTpl.createdAt : (existingAtNew?.createdAt ?? oldTpl.createdAt),
+      updatedAt: now,
+    };
+
+    let nextCatalog!: ExerciseCatalogFile;
+    set((prev) => {
+      let templates: ExerciseTemplate[];
+      if (newId === oldTpl.id) {
+        templates = prev.catalog.templates.map((t) => (t.id === oldTpl.id ? nextTemplate : t));
+      } else {
+        // Keep archived tombstone for oldId so multi-device LWW union never resurrects it.
+        const tombstone: ExerciseTemplate = { ...oldTpl, archived: true, updatedAt: now };
+        templates = [
+          ...prev.catalog.templates.filter((t) => t.id !== oldTpl.id && t.id !== newId),
+          tombstone,
+          nextTemplate,
+        ].sort((a, b) => a.id.localeCompare(b.id));
+      }
+      nextCatalog = {
+        schemaVersion: 1,
+        updatedAt: Math.max(prev.catalog.updatedAt, now),
+        templates,
+      };
+      return { catalog: nextCatalog };
+    });
+    void persistDocToDb(s.ownerKey, 'catalog', nextCatalog, { dirty: 1 });
+
+    // Sync live active in_progress session only (never rewrite past completed logs or read-only history).
+    const active = selectActiveSession(get());
+    if (active && active.exercises.some((ex) => ex.templateId === oldTpl.id)) {
+      const month = monthFromDate(active.date);
+      const sessionNow = Math.max(Date.now(), active.updatedAt + 1);
+      const eqChanged = oldTpl.equipment !== nextTemplate.equipment;
+      const basisChanged = oldTpl.weightBasis !== nextTemplate.weightBasis;
+      let persistedLog: MonthlyWorkoutLogFile | null = null;
+
+      set((prev) => {
+        const curActive = selectActiveSession(prev);
+        if (!curActive || curActive.id !== active.id) return {};
+        const curMonth = monthFromDate(curActive.date);
+        const file = prev.logs[curMonth];
+        if (!file) return {};
+        const nextExercises = curActive.exercises.map((ex) => {
+          if (ex.templateId !== oldTpl.id) return ex;
+          const syncedBasis: WeightBasis = !supportsWeightBasisToggle(nextTemplate.equipment)
+            ? 'total'
+            : eqChanged || basisChanged
+              ? nextTemplate.weightBasis
+              : ex.weightBasis;
+          return {
+            ...ex,
+            templateId: nextTemplate.id,
+            name: nextTemplate.name,
+            equipment: nextTemplate.equipment,
+            weightBasis: syncedBasis,
+          };
+        });
+        const stamped: WorkoutSession = {
+          ...curActive,
+          exercises: nextExercises,
+          updatedAt: sessionNow,
+          deviceId: prev.deviceId || curActive.deviceId,
+        };
+        persistedLog = {
+          schemaVersion: 1,
+          month: curMonth,
+          updatedAt: Math.max(file.updatedAt, sessionNow),
+          sessions: file.sessions.map((x) => (x.id === stamped.id ? stamped : x)),
+        };
+        return { logs: { ...prev.logs, [curMonth]: persistedLog } };
+      });
+
+      if (persistedLog) {
+        void persistDocToDb(s.ownerKey, monthToDocKey(month), persistedLog, { dirty: 1 });
+      }
+    }
+
+    return { ok: true, template: nextTemplate };
+  },
+
+  deleteTemplate(templateId: string): boolean {
+    const s = get();
+    if (s.isReadOnlyTab) return false;
+    const tpl = s.catalog.templates.find((t) => t.id === templateId && !t.archived);
+    if (!tpl) return false;
+    const now = Math.max(Date.now(), tpl.updatedAt + 1);
+    const archivedTpl: ExerciseTemplate = { ...tpl, archived: true, updatedAt: now };
+    let nextCatalog!: ExerciseCatalogFile;
+    set((prev) => {
+      nextCatalog = {
+        schemaVersion: 1,
+        updatedAt: Math.max(prev.catalog.updatedAt, now),
+        templates: prev.catalog.templates.map((t) => (t.id === templateId ? archivedTpl : t)),
+      };
+      return { catalog: nextCatalog };
+    });
+    void persistDocToDb(s.ownerKey, 'catalog', nextCatalog, { dirty: 1 });
+    return true;
+  },
+
   createTemplateAndAdd(
     rawName: string,
     equipment: EquipmentType,
@@ -638,9 +848,9 @@ export const workoutActions = {
     if (!name) return null;
     const id = makeTemplateId(name, equipment);
     const existing = s.catalog.templates.find((t) => t.id === id);
-    const now = Date.now();
     let template = existing;
     if (!template) {
+      const now = Date.now();
       template = {
         id,
         name,
@@ -654,7 +864,7 @@ export const workoutActions = {
       set((prev) => {
         nextCatalog = {
           schemaVersion: 1,
-          updatedAt: now,
+          updatedAt: Math.max(prev.catalog.updatedAt, now),
           templates: [...prev.catalog.templates.filter((t) => t.id !== id), template!].sort((a, b) =>
             a.id.localeCompare(b.id),
           ),
@@ -663,12 +873,13 @@ export const workoutActions = {
       });
       void persistDocToDb(s.ownerKey, 'catalog', nextCatalog, { dirty: 1 });
     } else if (template.archived) {
-      template = { ...template, archived: false, updatedAt: now };
+      const now = Math.max(Date.now(), template.updatedAt + 1);
+      template = { ...template, name, archived: false, updatedAt: now };
       let nextCatalog!: ExerciseCatalogFile;
       set((prev) => {
         nextCatalog = {
           schemaVersion: 1,
-          updatedAt: now,
+          updatedAt: Math.max(prev.catalog.updatedAt, now),
           templates: prev.catalog.templates.map((t) => (t.id === id ? template! : t)),
         };
         return { catalog: nextCatalog };
@@ -684,6 +895,35 @@ export const workoutActions = {
       template,
       shouldOpenWeightPad: !existing && isFreshNoWeight && equipment !== 'bodyweight',
     };
+  },
+
+  reorderExercise(fromIndex: number, toIndex: number): boolean {
+    if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex)) return false;
+    const updated = mutateTargetSession((sess) => {
+      if (
+        fromIndex < 0 ||
+        fromIndex >= sess.exercises.length ||
+        toIndex < 0 ||
+        toIndex >= sess.exercises.length ||
+        fromIndex === toIndex
+      ) {
+        return null;
+      }
+      const next = [...sess.exercises];
+      const [moved] = next.splice(fromIndex, 1);
+      if (!moved) return null;
+      next.splice(toIndex, 0, moved);
+      return { ...sess, exercises: next };
+    });
+    return updated !== null;
+  },
+
+  moveExercise(exerciseId: string, direction: -1 | 1): boolean {
+    const target = selectTargetSession(get());
+    if (!target) return false;
+    const idx = target.exercises.findIndex((e) => e.id === exerciseId);
+    if (idx < 0) return false;
+    return workoutActions.reorderExercise(idx, idx + direction);
   },
 
   setExpandedExercise(exerciseId: string | null) {

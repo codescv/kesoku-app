@@ -8,9 +8,13 @@ export interface ActiveExerciseCardProps {
   focusedSetIndex: number;
   lastPerformed: ExerciseEntry | null;
   readOnly?: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   onTapSet: (setIndex: number) => void;
   onCollapse: () => void;
   onRemove: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
 }
 
 export function ActiveExerciseCard({
@@ -18,14 +22,19 @@ export function ActiveExerciseCard({
   focusedSetIndex,
   lastPerformed,
   readOnly = false,
+  canMoveUp = false,
+  canMoveDown = false,
   onTapSet,
   onCollapse,
   onRemove,
+  onMoveUp,
+  onMoveDown,
 }: ActiveExerciseCardProps) {
   const locale = useLocale();
   const tr = useT();
   const eqText = equipmentLabel(exercise.equipment, locale);
   const lastSummary = lastPerformed ? formatExerciseInlineSummary(lastPerformed, locale) : null;
+  const showMoveControls = !readOnly && (canMoveUp || canMoveDown);
 
   return (
     <article className="k-wk-card is-active" data-testid={`active-exercise-${exercise.id}`}>
@@ -66,7 +75,39 @@ export function ActiveExerciseCard({
       </header>
 
       <div className="k-wk-last-row">
-        {lastSummary ? tr('workout.lastPerformed', { summary: lastSummary }) : tr('workout.noHistory')}
+        <span className="k-wk-last-text">
+          {lastSummary ? tr('workout.lastPerformed', { summary: lastSummary }) : tr('workout.noHistory')}
+        </span>
+        {showMoveControls && (
+          <div className="k-wk-move-btns">
+            <button
+              type="button"
+              className="k-wk-move-btn"
+              disabled={!canMoveUp}
+              aria-label={tr('workout.moveUpAria', { name: exercise.name })}
+              data-testid="exercise-move-up-btn"
+              onClick={() => {
+                void hapticTap();
+                onMoveUp?.();
+              }}
+            >
+              <UiIcon name="arrow-up" size={15} />
+            </button>
+            <button
+              type="button"
+              className="k-wk-move-btn"
+              disabled={!canMoveDown}
+              aria-label={tr('workout.moveDownAria', { name: exercise.name })}
+              data-testid="exercise-move-down-btn"
+              onClick={() => {
+                void hapticTap();
+                onMoveDown?.();
+              }}
+            >
+              <UiIcon name="arrow-down" size={15} />
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="k-wk-set-grid" role="list" aria-label={exercise.name}>

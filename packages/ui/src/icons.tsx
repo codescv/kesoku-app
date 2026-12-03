@@ -303,6 +303,20 @@ const UI_GLYPHS = {
   'chevron-down': { ink: <path d="M5.5 9.5L12 16l6.5-6.5" /> },
   'chevron-left': { ink: <path d="M14.5 5.5L8 12l6.5 6.5" /> },
   'arrow-left': { ink: <path d="M19 12H5M11 6l-6 6 6 6" /> },
+  'arrow-up': { ink: <path d="M12 19V5M6 11l6-6 6 6" /> },
+  'arrow-down': { ink: <path d="M12 5v14M6 13l6 6 6-6" /> },
+  grip: {
+    ink: (
+      <>
+        <Dot cx={9} cy={6.5} r={1.35} />
+        <Dot cx={15} cy={6.5} r={1.35} />
+        <Dot cx={9} cy={12} r={1.35} />
+        <Dot cx={15} cy={12} r={1.35} />
+        <Dot cx={9} cy={17.5} r={1.35} />
+        <Dot cx={15} cy={17.5} r={1.35} />
+      </>
+    ),
+  },
   refresh: { ink: <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.8 4v4.6h-4.6" /> },
   external: { ink: <path d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" /> },
   sliders: {

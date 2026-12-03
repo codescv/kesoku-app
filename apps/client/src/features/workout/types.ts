@@ -62,7 +62,7 @@ export function normalizeExerciseName(raw: string): string {
   return raw.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-/** Deterministic template ID across devices (e.g. "dumbbell:卧推"); V1 does not support renaming. */
+/** Deterministic template ID across devices (e.g. "dumbbell:卧推"); edits changing name/equipment migrate to the new ID while archiving the old ID as an LWW tombstone. */
 export function makeTemplateId(name: string, equipment: EquipmentType): string {
   return `${equipment}:${normalizeExerciseName(name)}`;
 }

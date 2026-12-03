@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { setUiLanguage } from '@kesoku/ui';
 import { db } from '../../src/lib/db';
 import { kesoku } from '../../src/lib/client';
@@ -10,9 +10,11 @@ import { SessionPanel } from '../../src/features/session/SessionPanel';
 import { ToolsPanel } from '../../src/features/tools/ToolsPanel';
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen';
 import { NumericPadSheet } from '../../src/features/workout/NumericPadSheet';
+import { QuickAddSheet } from '../../src/features/workout/QuickAddSheet';
 import { ThumbActionDock } from '../../src/features/workout/ThumbActionDock';
+import { WorkoutPanel } from '../../src/features/workout/WorkoutPanel';
 import { useWorkoutStore, workoutActions } from '../../src/features/workout/store';
-import type { ExerciseEntry, SetEntry } from '../../src/features/workout/types';
+import type { ExerciseEntry, ExerciseTemplate, MonthlyWorkoutLogFile, SetEntry } from '../../src/features/workout/types';
 
 beforeAll(() => setUiLanguage('zh-CN'));
 afterAll(() => setUiLanguage('system'));
@@ -294,5 +296,223 @@ describe('Tools hub, SessionPanel foot, TopBar active indicator & return paths',
     render(<ToolsPanel onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe('<QuickAddSheet> minimal list & catalog shortcut', () => {
+  it('renders ONLY exercise name and equipment tag (no last-performed summary or no-history text) and triggers onManageCatalog', () => {
+    const templates: ExerciseTemplate[] = [
+      {
+        id: 'dumbbell:卧推',
+        name: '卧推',
+        equipment: 'dumbbell',
+        weightBasis: 'per_hand',
+        stepKg: 2,
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      {
+        id: 'cable:高位下拉',
+        name: '高位下拉',
+        equipment: 'cable',
+        weightBasis: 'total',
+        stepKg: 5,
+        createdAt: 100,
+        updatedAt: 200,
+      },
+    ];
+    const now = Date.now();
+    const logs: Record<string, MonthlyWorkoutLogFile> = {
+      '2026-12': {
+        schemaVersion: 1,
+        month: '2026-12',
+        updatedAt: now - 10_000,
+        sessions: [
+          {
+            id: 'wk_1',
+            date: '2026-12-01',
+            tzOffsetMin: 480,
+            startedAt: now - 60_000,
+            finishedAt: now - 10_000,
+            status: 'completed',
+            exercises: [
+              {
+                id: 'ex_old',
+                templateId: 'dumbbell:卧推',
+                name: '卧推',
+                equipment: 'dumbbell',
+                weightBasis: 'per_hand',
+                sets: [{ id: 's1', weightKg: 22.5, reps: 10, done: true }],
+              },
+            ],
+            updatedAt: now - 10_000,
+          },
+        ],
+      },
+    };
+    const onClose = vi.fn();
+    const onManageCatalog = vi.fn();
+
+    render(
+      <QuickAddSheet
+        open
+        templates={templates}
+        logs={logs}
+        onClose={onClose}
+        onSelectTemplate={() => {}}
+        onCreateAndAdd={() => {}}
+        onManageCatalog={onManageCatalog}
+      />,
+    );
+
+    // Recent template sorts first, and rows show ONLY name + equipment
+    const items = screen.getAllByRole('listitem');
+    expect(items[0]!.getAttribute('data-testid')).toBe('quick-add-item-dumbbell:卧推');
+    expect(items[0]!.textContent).toBe('卧推哑铃');
+    expect(items[0]!.textContent).not.toContain('22.5');
+    expect(items[1]!.textContent).toBe('高位下拉龙门架');
+    expect(items[1]!.textContent).not.toContain('暂无历史记录');
+
+    fireEvent.click(screen.getByTestId('quick-add-manage-catalog'));
+    expect(onClose).toHaveBeenCalled();
+    expect(onManageCatalog).toHaveBeenCalled();
+  });
+});
+
+describe('<WorkoutPanel> Exercise Library CRUD & Exercise Reordering', () => {
+  it('supports create, edit (with equipment default step + basis toggle), duplicate error, and inline 2-step delete in 动作库', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    await workoutActions.hydrate();
+
+    render(<WorkoutPanel onClose={() => {}} />);
+
+    // Open 动作库 from Idle Home
+    fireEvent.click(screen.getByTestId('workout-catalog-btn'));
+    expect(screen.getByTestId('workout-catalog-view')).toBeTruthy();
+
+    // Create a new dumbbell exercise
+    fireEvent.click(screen.getByTestId('catalog-new-btn'));
+    fireEvent.change(screen.getByTestId('template-name-input'), { target: { value: '哑铃飞鸟' } });
+    expect(screen.getByTestId('template-basis-per-hand')).toBeTruthy();
+    expect((screen.getByTestId('template-step-input') as HTMLInputElement).value).toBe('2');
+    fireEvent.click(screen.getByTestId('template-save-btn'));
+
+    const createdRow = await screen.findByTestId('catalog-item-dumbbell:哑铃飞鸟');
+    expect(createdRow.textContent).toContain('哑铃飞鸟');
+    expect(createdRow.textContent).toContain('哑铃');
+
+    // Create another exercise so we can verify duplicate detection
+    fireEvent.click(screen.getByTestId('catalog-new-btn'));
+    fireEvent.change(screen.getByTestId('template-name-input'), { target: { value: '龙门夹胸' } });
+    fireEvent.click(screen.getByTestId('template-eq-cable'));
+    expect(screen.queryByTestId('template-basis-per-hand')).toBeNull();
+    expect((screen.getByTestId('template-step-input') as HTMLInputElement).value).toBe('5');
+    fireEvent.click(screen.getByTestId('template-save-btn'));
+    expect(screen.getByTestId('catalog-item-cable:龙门夹胸')).toBeTruthy();
+
+    // Edit dumbbell:哑铃飞鸟 -> attempt duplicate cable:龙门夹胸 -> expect inline error
+    fireEvent.click(screen.getByTestId('catalog-edit-dumbbell:哑铃飞鸟'));
+    fireEvent.change(screen.getByTestId('template-name-input'), { target: { value: '龙门夹胸' } });
+    fireEvent.click(screen.getByTestId('template-eq-cable'));
+    expect(screen.queryByTestId('template-basis-per-hand')).toBeNull();
+    expect((screen.getByTestId('template-step-input') as HTMLInputElement).value).toBe('5');
+    fireEvent.click(screen.getByTestId('template-save-btn'));
+    expect(screen.getByTestId('template-form-error')).toBeTruthy();
+
+    // Fix name to unique cable:绳索飞鸟 and save
+    fireEvent.change(screen.getByTestId('template-name-input'), { target: { value: '绳索飞鸟' } });
+    fireEvent.click(screen.getByTestId('template-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('template-form')).toBeNull());
+    expect(screen.getByTestId('catalog-item-cable:绳索飞鸟')).toBeTruthy();
+    expect(screen.queryByTestId('catalog-item-dumbbell:哑铃飞鸟')).toBeNull();
+
+    // Inline 2-step delete (zero window.confirm)
+    fireEvent.click(screen.getByTestId('catalog-delete-cable:绳索飞鸟'));
+    fireEvent.click(screen.getByTestId('catalog-confirm-delete-cable:绳索飞鸟'));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('catalog-item-cable:绳索飞鸟')).toBeNull();
+
+    // Also verify QuickAdd -> 动作库 -> Back returns straight to active workout
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    fireEvent.click(screen.getByTestId('workout-start-blank'));
+    fireEvent.click(screen.getByTestId('dock-add-exercise'));
+    expect(screen.queryByTestId('quick-add-item-cable:绳索飞鸟')).toBeNull();
+    fireEvent.click(screen.getByTestId('quick-add-manage-catalog'));
+    expect(screen.getByTestId('workout-catalog-view')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(screen.getByTestId('workout-empty-active')).toBeTruthy();
+  });
+
+  it('supports reordering via expanded card arrow buttons, dedicated Reorder list buttons, and pointer drag', async () => {
+    await workoutActions.hydrate();
+    workoutActions.startBlankSession('Push Day');
+    const ex1 = workoutActions.createTemplateAndAdd('卧推', 'barbell')!.exercise;
+    const ex2 = workoutActions.createTemplateAndAdd('上斜推', 'dumbbell')!.exercise;
+    const ex3 = workoutActions.createTemplateAndAdd('飞鸟', 'cable')!.exercise;
+    // Focus middle exercise so both move-up and move-down are enabled
+    workoutActions.setExpandedExercise(ex2.id);
+
+    const { container } = render(<WorkoutPanel onClose={() => {}} />);
+
+    // 1. Expanded card quick move up
+    fireEvent.click(screen.getByTestId('exercise-move-up-btn'));
+    expect(
+      useWorkoutStore
+        .getState()
+        .logs[Object.keys(useWorkoutStore.getState().logs)[0]!]!.sessions[0]!.exercises.map((e) => e.id),
+    ).toEqual([ex2.id, ex1.id, ex3.id]);
+    expect((screen.getByTestId('exercise-move-up-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('exercise-move-down-btn') as HTMLButtonElement).disabled).toBe(false);
+
+    // 2. Toggle 调整顺序 mode -> tap move down on ex2, then pointer-drag ex2 from index 1 back to 2
+    fireEvent.click(screen.getByTestId('workout-reorder-toggle'));
+    const reorderList = screen.getByTestId('workout-reorder-list');
+    expect(reorderList).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId(`reorder-down-${ex2.id}`));
+    expect(
+      within(reorderList)
+        .getAllByRole('listitem')
+        .map((el) => el.getAttribute('data-testid')),
+    ).toEqual([`reorder-row-${ex1.id}`, `reorder-row-${ex2.id}`, `reorder-row-${ex3.id}`]);
+
+    // Drag ex1 (index 0) down past ex3 (nominal pitch 60px -> +140px moves past index 1 & 2 to index 2)
+    // jsdom lacks PointerEvent, so dispatch MouseEvent-backed pointer events carrying clientY.
+    const handle1 = screen.getByTestId(`reorder-handle-${ex1.id}`);
+    fireEvent(
+      handle1,
+      new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientY: 100, button: 0 }),
+    );
+    fireEvent(
+      handle1,
+      new MouseEvent('pointermove', { bubbles: true, cancelable: true, clientY: 240, button: 0 }),
+    );
+    fireEvent(
+      handle1,
+      new MouseEvent('pointerup', { bubbles: true, cancelable: true, clientY: 240, button: 0 }),
+    );
+
+    expect(
+      within(reorderList)
+        .getAllByRole('listitem')
+        .map((el) => el.getAttribute('data-testid')),
+    ).toEqual([`reorder-row-${ex2.id}`, `reorder-row-${ex3.id}`, `reorder-row-${ex1.id}`]);
+
+    // Exit reorder mode and verify collapsed/active cards preserve final order
+    fireEvent.click(screen.getByTestId('workout-reorder-toggle'));
+    const cardIds = [...container.querySelectorAll('.k-wk-card-list > [data-testid]')].map((el) =>
+      el.getAttribute('data-testid'),
+    );
+    expect(cardIds).toEqual([
+      `active-exercise-${ex2.id}`,
+      `collapsed-exercise-${ex3.id}`,
+      `collapsed-exercise-${ex1.id}`,
+    ]);
+
+    // 3. Read-only history hides reorder controls
+    workoutActions.finishActiveSession('Push Day', '');
+    const finishedId = Object.values(useWorkoutStore.getState().logs)[0]!.sessions[0]!.id;
+    workoutActions.openHistorySession(finishedId, true);
+    await waitFor(() => expect(screen.queryByTestId('workout-reorder-toggle')).toBeNull());
   });
 });

@@ -4,6 +4,9 @@ import { actions, useStore } from '../../lib/store';
 import { kvSet } from '../../lib/db';
 import { hapticTap } from '../../native/haptics';
 import { ActiveExerciseCard } from './ActiveExerciseCard';
+import { ExerciseLibraryView } from './ExerciseLibraryView';
+import { ExerciseReorderList } from './ExerciseReorderList';
+import { ExerciseTemplateSheet } from './ExerciseTemplateSheet';
 import {
   equipmentLabel,
   formatExerciseInlineSummary,
@@ -31,6 +34,7 @@ import {
   REST_TARGET_OPTIONS,
   monthFromDate,
   type EquipmentType,
+  type ExerciseTemplate,
   type WorkoutSession,
 } from './types';
 import { WorkoutSummarySheet } from './WorkoutSummarySheet';
@@ -82,6 +86,19 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [restSheetOpen, setRestSheetOpen] = useState(false);
   const [historyListMode, setHistoryListMode] = useState(false);
+  const [catalogMode, setCatalogMode] = useState(false);
+  const [reorderMode, setReorderMode] = useState(false);
+  const [templateSheet, setTemplateSheet] = useState<{
+    open: boolean;
+    mode: 'create' | 'edit';
+    template: ExerciseTemplate | null;
+    initialName?: string;
+    initialEquipment?: EquipmentType;
+  }>({
+    open: false,
+    mode: 'create',
+    template: null,
+  });
   const [pullingHistory, setPullingHistory] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmCorruptKey, setConfirmCorruptKey] = useState<string | null>(null);
@@ -143,6 +160,15 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
   const isEditingHistory = historySession !== null;
   const isReadOnly = wk.isReadOnlyTab || (isEditingHistory && wk.editingHistoryReadOnly);
   const isLiveWorkout = !isEditingHistory && activeSession !== null && !historyListMode;
+  const isReordering = reorderMode && !isReadOnly && !catalogMode && (displaySession?.exercises.length ?? 0) >= 2;
+
+  useEffect(() => {
+    if (isReadOnly || catalogMode) setReorderMode(false);
+  }, [isReadOnly, catalogMode]);
+
+  useEffect(() => {
+    setReorderMode(false);
+  }, [displaySession?.id]);
 
   const allSessions = useMemo(() => allSessionsFromLogs(wk.logs), [wk.logs]);
   const completedOrPast = useMemo(
@@ -177,6 +203,14 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
   };
 
   const handleBack = () => {
+    if (catalogMode) {
+      setCatalogMode(false);
+      return;
+    }
+    if (isReordering) {
+      setReorderMode(false);
+      return;
+    }
     if (isEditingHistory) {
       workoutActions.closeHistorySession();
       setConfirmDeleteId(null);
@@ -230,13 +264,15 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
     downloadJsonFile(json, `kesoku-workouts-backup-${new Date().toISOString().slice(0, 10)}.json`);
   };
 
-  const headerTitle = isEditingHistory
-    ? `${historySession.title || tr('workout.defaultSessionTitle')} · ${formatShortDate(historySession.date)}`
-    : historyListMode
-      ? tr('workout.history')
-      : isLiveWorkout
-        ? `${activeSession.title || tr('workout.defaultSessionTitle')} · ${formatShortDate(activeSession.date)}`
-        : tr('workout.title');
+  const headerTitle = catalogMode
+    ? tr('workout.catalogTitle')
+    : isEditingHistory
+      ? `${historySession.title || tr('workout.defaultSessionTitle')} · ${formatShortDate(historySession.date)}`
+      : historyListMode
+        ? tr('workout.history')
+        : isLiveWorkout
+          ? `${activeSession.title || tr('workout.defaultSessionTitle')} · ${formatShortDate(activeSession.date)}`
+          : tr('workout.title');
 
   const corruptList = Object.values(wk.corruptDocs);
 
@@ -268,51 +304,84 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="k-wk-topbar-right">
-          {isLiveWorkout && (
+          {catalogMode ? (
             <button
               type="button"
-              className={'k-wk-rest-pill' + (restReached ? ' is-ready' : '') + (wk.restTargetSec === 0 ? ' is-off' : '')}
-              aria-label={tr('workout.restTimerAria')}
-              data-testid="workout-rest-pill"
-              onClick={() => {
-                void hapticTap();
-                setRestSheetOpen(true);
-              }}
-            >
-              <UiIcon name="clock" size={14} />
-              <span>
-                {wk.restTargetSec === 0
-                  ? tr('workout.restOff')
-                  : wk.restStartedAt
-                    ? formatRestElapsed(restElapsedSec)
-                    : tr('workout.restSec', { s: wk.restTargetSec })}
-              </span>
-            </button>
-          )}
-
-          {isLiveWorkout ? (
-            <button
-              type="button"
-              className="k-wk-finish-btn"
-              data-testid="workout-finish-btn"
+              className="k-wk-finish-btn k-wk-cat-new-btn"
+              data-testid="catalog-new-btn"
               disabled={wk.isReadOnlyTab}
               onClick={() => {
                 void hapticTap();
-                setSummaryOpen(true);
+                setTemplateSheet({ open: true, mode: 'create', template: null });
               }}
             >
-              {tr('workout.finish')}
+              <UiIcon name="plus" size={16} />
+              <span>{tr('workout.newTemplate')}</span>
             </button>
-          ) : !isEditingHistory && !historyListMode && allSessions.length > 0 ? (
-            <button
-              type="button"
-              className="k-wk-head-ghost"
-              data-testid="workout-history-btn"
-              onClick={() => setHistoryListMode(true)}
-            >
-              {tr('workout.history')}
-            </button>
-          ) : null}
+          ) : (
+            <>
+              {isLiveWorkout && (
+                <button
+                  type="button"
+                  className={'k-wk-rest-pill' + (restReached ? ' is-ready' : '') + (wk.restTargetSec === 0 ? ' is-off' : '')}
+                  aria-label={tr('workout.restTimerAria')}
+                  data-testid="workout-rest-pill"
+                  onClick={() => {
+                    void hapticTap();
+                    setRestSheetOpen(true);
+                  }}
+                >
+                  <UiIcon name="clock" size={14} />
+                  <span>
+                    {wk.restTargetSec === 0
+                      ? tr('workout.restOff')
+                      : wk.restStartedAt
+                        ? formatRestElapsed(restElapsedSec)
+                        : tr('workout.restSec', { s: wk.restTargetSec })}
+                  </span>
+                </button>
+              )}
+
+              {isLiveWorkout ? (
+                <button
+                  type="button"
+                  className="k-wk-finish-btn"
+                  data-testid="workout-finish-btn"
+                  disabled={wk.isReadOnlyTab}
+                  onClick={() => {
+                    void hapticTap();
+                    setSummaryOpen(true);
+                  }}
+                >
+                  {tr('workout.finish')}
+                </button>
+              ) : !isEditingHistory && !historyListMode ? (
+                <>
+                  <button
+                    type="button"
+                    className="k-wk-head-ghost"
+                    data-testid="workout-catalog-btn"
+                    onClick={() => {
+                      void hapticTap();
+                      setCatalogMode(true);
+                    }}
+                  >
+                    {tr('workout.catalogShort')}
+                  </button>
+                  {allSessions.length > 0 && (
+                    <button
+                      type="button"
+                      className="k-wk-head-ghost"
+                      data-testid="workout-history-btn"
+                      onClick={() => setHistoryListMode(true)}
+                    >
+                      {tr('workout.history')}
+                    </button>
+                  )}
+                </>
+              ) : null}
+            </>
+          )}
         </div>
       </header>
 
@@ -415,7 +484,34 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
       ))}
 
       {/* Main content stage */}
-      {displaySession ? (
+      {catalogMode ? (
+        <ExerciseLibraryView
+          templates={wk.catalog.templates}
+          logs={wk.logs}
+          readOnly={wk.isReadOnlyTab}
+          onCreateNew={(initialName, initialEquipment) =>
+            setTemplateSheet({
+              open: true,
+              mode: 'create',
+              template: null,
+              initialName,
+              initialEquipment,
+            })
+          }
+          onEditTemplate={(tpl) =>
+            setTemplateSheet({
+              open: true,
+              mode: 'edit',
+              template: tpl,
+            })
+          }
+          onDeleteTemplate={(templateId) => {
+            if (workoutActions.deleteTemplate(templateId)) {
+              actions.toast(tr('workout.templateDeletedToast'));
+            }
+          }}
+        />
+      ) : displaySession ? (
         <>
           <div className="k-wk-stage">
             {isEditingHistory && (
@@ -498,57 +594,96 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
                 <p>{tr('workout.emptyActiveHint')}</p>
               </div>
             ) : (
-              <div className="k-wk-card-list">
-                {displaySession.exercises.map((ex) => {
-                  const isExpanded = ex.id === wk.expandedExerciseId && !isReadOnly;
-                  if (isExpanded) {
-                    const lastEx = templateStats.get(ex.templateId)?.lastExercise ?? null;
-                    const lastPerformed = lastEx && lastEx.id !== ex.id ? lastEx : null;
-                    return (
-                      <ActiveExerciseCard
-                        key={ex.id}
-                        exercise={ex}
-                        focusedSetIndex={getFocusedSetIndex(wk, ex)}
-                        lastPerformed={lastPerformed}
-                        readOnly={isReadOnly}
-                        onTapSet={(setIdx) => workoutActions.tapSetCapsule(ex.id, setIdx)}
-                        onCollapse={() => workoutActions.setExpandedExercise(null)}
-                        onRemove={() => workoutActions.removeExercise(ex.id)}
-                      />
-                    );
-                  }
-                  const doneCount = ex.sets.filter((s) => s.done).length;
-                  const allDone = ex.sets.length > 0 && doneCount === ex.sets.length;
-                  return (
+              <>
+                {!isReadOnly && displaySession.exercises.length >= 2 && (
+                  <div className="k-wk-stage-toolbar">
+                    <span className="k-wk-stage-count">
+                      {tr('workout.exerciseCount', { n: displaySession.exercises.length })}
+                    </span>
                     <button
-                      key={ex.id}
                       type="button"
-                      className={'k-wk-card is-collapsed' + (allDone ? ' is-all-done' : '')}
-                      data-testid={`collapsed-exercise-${ex.id}`}
-                      aria-label={tr('workout.expandExerciseAria', { name: ex.name })}
+                      className={'k-wk-reorder-toggle' + (isReordering ? ' is-active' : '')}
+                      data-testid="workout-reorder-toggle"
+                      aria-pressed={isReordering}
                       onClick={() => {
-                        if (isReadOnly) return;
                         void hapticTap();
-                        workoutActions.setExpandedExercise(ex.id);
+                        setReorderMode((v) => !v);
                       }}
                     >
-                      <span className="k-wk-collapsed-main">
-                        <span className={'k-wk-collapsed-mark' + (allDone ? ' is-done' : '')} aria-hidden>
-                          {allDone ? '✓' : '○'}
-                        </span>
-                        <b className="k-wk-collapsed-name">{ex.name}</b>
-                        <span className="k-wk-eq-tag">{equipmentLabel(ex.equipment, locale)}</span>
-                      </span>
-                      <span className="k-wk-collapsed-summary">{formatExerciseInlineSummary(ex, locale)}</span>
+                      <UiIcon name={isReordering ? 'check' : 'grip'} size={15} />
+                      <span>{isReordering ? tr('workout.doneReorder') : tr('workout.reorderExercises')}</span>
                     </button>
-                  );
-                })}
-              </div>
+                  </div>
+                )}
+
+                {isReordering ? (
+                  <ExerciseReorderList
+                    exercises={displaySession.exercises}
+                    onMove={(exId, dir) => {
+                      workoutActions.moveExercise(exId, dir);
+                    }}
+                    onReorder={(fromIdx, toIdx) => {
+                      workoutActions.reorderExercise(fromIdx, toIdx);
+                    }}
+                  />
+                ) : (
+                  <div className="k-wk-card-list">
+                    {displaySession.exercises.map((ex, idx) => {
+                      const isExpanded = ex.id === wk.expandedExerciseId && !isReadOnly;
+                      if (isExpanded) {
+                        const lastEx = templateStats.get(ex.templateId)?.lastExercise ?? null;
+                        const lastPerformed = lastEx && lastEx.id !== ex.id ? lastEx : null;
+                        return (
+                          <ActiveExerciseCard
+                            key={ex.id}
+                            exercise={ex}
+                            focusedSetIndex={getFocusedSetIndex(wk, ex)}
+                            lastPerformed={lastPerformed}
+                            readOnly={isReadOnly}
+                            canMoveUp={idx > 0}
+                            canMoveDown={idx < displaySession.exercises.length - 1}
+                            onTapSet={(setIdx) => workoutActions.tapSetCapsule(ex.id, setIdx)}
+                            onCollapse={() => workoutActions.setExpandedExercise(null)}
+                            onRemove={() => workoutActions.removeExercise(ex.id)}
+                            onMoveUp={() => workoutActions.moveExercise(ex.id, -1)}
+                            onMoveDown={() => workoutActions.moveExercise(ex.id, 1)}
+                          />
+                        );
+                      }
+                      const doneCount = ex.sets.filter((s) => s.done).length;
+                      const allDone = ex.sets.length > 0 && doneCount === ex.sets.length;
+                      return (
+                        <button
+                          key={ex.id}
+                          type="button"
+                          className={'k-wk-card is-collapsed' + (allDone ? ' is-all-done' : '')}
+                          data-testid={`collapsed-exercise-${ex.id}`}
+                          aria-label={tr('workout.expandExerciseAria', { name: ex.name })}
+                          onClick={() => {
+                            if (isReadOnly) return;
+                            void hapticTap();
+                            workoutActions.setExpandedExercise(ex.id);
+                          }}
+                        >
+                          <span className="k-wk-collapsed-main">
+                            <span className={'k-wk-collapsed-mark' + (allDone ? ' is-done' : '')} aria-hidden>
+                              {allDone ? '✓' : '○'}
+                            </span>
+                            <b className="k-wk-collapsed-name">{ex.name}</b>
+                            <span className="k-wk-eq-tag">{equipmentLabel(ex.equipment, locale)}</span>
+                          </span>
+                          <span className="k-wk-collapsed-summary">{formatExerciseInlineSummary(ex, locale)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
 
           {/* 40px inline undo bar (only after exercise deletion, never obscures Dock) */}
-          {wk.undoDeleted && wk.undoDeleted.sessionId === displaySession.id && (
+          {!isReordering && wk.undoDeleted && wk.undoDeleted.sessionId === displaySession.id && (
             <div className="k-wk-undo-bar" role="status" data-testid="workout-undo-bar">
               <span>{tr('workout.deletedUndo', { name: wk.undoDeleted.exercise.name })}</span>
               <button
@@ -566,30 +701,35 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
           )}
 
           {/* 2-row 120px Thumb Action Dock */}
-          <ThumbActionDock
-            exercise={expandedExercise}
-            focusedSetIndex={expandedExercise ? getFocusedSetIndex(wk, expandedExercise) : 0}
-            stepKg={
-              expandedExercise
-                ? wk.catalog.templates.find((t) => t.id === expandedExercise.templateId)?.stepKg ??
-                  DEFAULT_STEP_KG[expandedExercise.equipment]
-                : undefined
-            }
-            readOnly={isReadOnly}
-            onAddExercise={() => setQuickAddOpen(true)}
-            onAdjustWeight={(delta) => expandedExercise && workoutActions.adjustWeight(expandedExercise.id, delta)}
-            onOpenWeightPad={() =>
-              expandedExercise && setPadState({ open: true, mode: 'weight', exerciseId: expandedExercise.id })
-            }
-            onAdjustSetCount={(delta) => expandedExercise && workoutActions.adjustSetCount(expandedExercise.id, delta)}
-            onAdjustReps={(delta) => expandedExercise && workoutActions.adjustReps(expandedExercise.id, delta)}
-            onOpenRepsPad={() =>
-              expandedExercise && setPadState({ open: true, mode: 'reps-seq', exerciseId: expandedExercise.id })
-            }
-            onCompleteSet={() => expandedExercise && workoutActions.completeFocusedSet(expandedExercise.id)}
-            onCompleteAll={() => expandedExercise && workoutActions.completeAllSets(expandedExercise.id)}
-            onCollapseDone={() => workoutActions.setExpandedExercise(null)}
-          />
+          {!isReordering && (
+            <ThumbActionDock
+              exercise={expandedExercise}
+              focusedSetIndex={expandedExercise ? getFocusedSetIndex(wk, expandedExercise) : 0}
+              stepKg={
+                expandedExercise
+                  ? wk.catalog.templates.find((t) => t.id === expandedExercise.templateId)?.stepKg ??
+                    DEFAULT_STEP_KG[expandedExercise.equipment]
+                  : undefined
+              }
+              readOnly={isReadOnly}
+              onAddExercise={() => {
+                setReorderMode(false);
+                setQuickAddOpen(true);
+              }}
+              onAdjustWeight={(delta) => expandedExercise && workoutActions.adjustWeight(expandedExercise.id, delta)}
+              onOpenWeightPad={() =>
+                expandedExercise && setPadState({ open: true, mode: 'weight', exerciseId: expandedExercise.id })
+              }
+              onAdjustSetCount={(delta) => expandedExercise && workoutActions.adjustSetCount(expandedExercise.id, delta)}
+              onAdjustReps={(delta) => expandedExercise && workoutActions.adjustReps(expandedExercise.id, delta)}
+              onOpenRepsPad={() =>
+                expandedExercise && setPadState({ open: true, mode: 'reps-seq', exerciseId: expandedExercise.id })
+              }
+              onCompleteSet={() => expandedExercise && workoutActions.completeFocusedSet(expandedExercise.id)}
+              onCompleteAll={() => expandedExercise && workoutActions.completeAllSets(expandedExercise.id)}
+              onCollapseDone={() => workoutActions.setExpandedExercise(null)}
+            />
+          )}
         </>
       ) : (
         /* Idle Home / History List */
@@ -674,9 +814,38 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
         open={quickAddOpen}
         templates={wk.catalog.templates}
         logs={wk.logs}
+        readOnly={wk.isReadOnlyTab}
         onClose={() => setQuickAddOpen(false)}
         onSelectTemplate={handleSelectTemplate}
         onCreateAndAdd={handleCreateAndAdd}
+        onManageCatalog={() => {
+          setReorderMode(false);
+          setCatalogMode(true);
+        }}
+      />
+
+      <ExerciseTemplateSheet
+        open={templateSheet.open}
+        mode={templateSheet.mode}
+        template={templateSheet.template}
+        initialName={templateSheet.initialName}
+        initialEquipment={templateSheet.initialEquipment}
+        onClose={() => setTemplateSheet((prev) => ({ ...prev, open: false }))}
+        onSave={(input) => {
+          if (templateSheet.mode === 'edit' && templateSheet.template) {
+            const res = workoutActions.updateTemplate(templateSheet.template.id, input);
+            if (res.ok) actions.toast(tr('workout.templateSavedToast'));
+            return res;
+          }
+          const res = workoutActions.createTemplate(input);
+          if (res.ok) actions.toast(tr('workout.templateCreatedToast'));
+          return res;
+        }}
+        onDelete={(templateId) => {
+          if (workoutActions.deleteTemplate(templateId)) {
+            actions.toast(tr('workout.templateDeletedToast'));
+          }
+        }}
       />
 
       <NumericPadSheet
