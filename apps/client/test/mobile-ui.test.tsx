@@ -283,6 +283,9 @@ describe('v0.1.21+ · version & mobile small-screen (< 768px) UI optimizations',
     await act(async () => {
       fireEvent.click(screen.getByLabelText('拍照或选图'));
     });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('media-tile-gallery'));
+    });
     expect(row.className).toContain('has-files');
     expect(row.className).not.toContain('is-empty');
 

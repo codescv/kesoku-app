@@ -1,28 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import { UiIcon, modeMeta, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { isImageMedia, putCachedImage } from '../../lib/mediaCache';
 import { actions, useStore } from '../../lib/store';
 import { compressImage, HoldRecorder } from '../../lib/files';
-import { pickImages } from '../../native/camera';
+import { MediaPickerSheet, type StagedPhoto } from './MediaPickerSheet';
 import { formatQuotedMessage } from './SelectionQuote';
+
+const MAX_ATTACHMENTS = 6;
 
 function fmtSec(sec: number): string {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
 
-interface Pending {
-  file: File;
-  preview: string;
-}
-
 /**
- * Persistent bottom dock (Plan A: no tab bar): always-visible multi-line text box + 📷 + 🎙️ + send.
+ * Persistent bottom dock (Plan A: no tab bar): always-visible multi-line text box + media picker + voice + send.
  * travel_companion / translator / pokemon_assistant keep the keyboard box visible at all times (iron rule).
  */
 export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId: string | null; modeId: string; readOnly?: boolean; roleName: string }) {
   const [text, setText] = useState('');
-  const [files, setFiles] = useState<Pending[]>([]);
+  const [files, setFiles] = useState<StagedPhoto[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -34,11 +33,14 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const t = useT();
   const taRef = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<HoldRecorder | null>(null);
+  const filesRef = useRef<StagedPhoto[]>(files);
+  filesRef.current = files;
+  const mountedRef = useRef(true);
   const meta = modeMeta(modeId, locale);
 
   useEffect(() => {
     if (!insert) return;
-    setText((t) => (t ? `${t} ${insert.text}` : insert.text));
+    setText((cur) => (cur ? `${cur} ${insert.text}` : insert.text));
     taRef.current?.focus();
   }, [insert]);
 
@@ -64,13 +66,20 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     }
   }, [text]);
 
-  useEffect(() => () => files.forEach((f) => URL.revokeObjectURL(f.preview)), [files]);
+  // Revoke any remaining staged preview URLs on unmount only (individual removals revoke their own URL).
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      filesRef.current.forEach((f) => URL.revokeObjectURL(f.preview));
+    };
+  }, []);
 
   useEffect(() => {
     if (!recording) return;
     setRecordSec(0);
-    const t = setInterval(() => setRecordSec((x) => x + 1), 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setRecordSec((x) => x + 1), 1000);
+    return () => clearInterval(timer);
   }, [recording]);
 
   // Leaving the screen mid-recording discards it (and releases the microphone).
@@ -92,10 +101,55 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const canSend = online && !busy && (hasText || hasFiles);
   const rowStateClass = hasText ? ' has-text' : hasFiles ? ' has-files' : ' is-empty';
 
+  const addImageFiles = useCallback(
+    async (picked: File[]) => {
+      if (!picked.length) return;
+      const remaining = Math.max(0, MAX_ATTACHMENTS - filesRef.current.length);
+      if (remaining <= 0) {
+        actions.toast(t('media.limitReachedToast', { max: MAX_ATTACHMENTS }));
+        return;
+      }
+      if (picked.length > remaining) {
+        actions.toast(t('media.limitReachedToast', { max: MAX_ATTACHMENTS }));
+      }
+      const next: StagedPhoto[] = [];
+      for (const f of picked.slice(0, remaining)) {
+        const c = await compressImage(f);
+        if (!mountedRef.current) {
+          next.forEach((item) => URL.revokeObjectURL(item.preview));
+          return;
+        }
+        next.push({ file: c, preview: URL.createObjectURL(c) });
+      }
+      if (!next.length) return;
+      const room = Math.max(0, MAX_ATTACHMENTS - filesRef.current.length);
+      const accepted = next.slice(0, room);
+      const overflow = next.slice(room);
+      for (const extra of overflow) URL.revokeObjectURL(extra.preview);
+      if (!accepted.length) return;
+      filesRef.current = [...filesRef.current, ...accepted];
+      setFiles((cur) => [...cur, ...accepted]);
+    },
+    [t],
+  );
+
+  const removeFile = useCallback(
+    (index: number) => {
+      if (busy) return;
+      const target = filesRef.current[index];
+      if (!target) return;
+      URL.revokeObjectURL(target.preview);
+      filesRef.current = filesRef.current.filter((f) => f !== target);
+      setFiles((cur) => cur.filter((f) => f !== target));
+    },
+    [busy],
+  );
+
   async function send(extraFiles: File[] = []) {
     if (!online) return;
     const body = text.trim();
-    const all = [...files.map((f) => f.file), ...extraFiles];
+    const stagedSnapshot = filesRef.current;
+    const all = [...stagedSnapshot.map((f) => f.file), ...extraFiles];
     if (!body && !all.length) return;
     setBusy(true);
     try {
@@ -119,8 +173,12 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
       }
       // Translator voice: send the bare audio (msg = ''); the engine transcribes it and
       // auto-detects the direction (native → foreign or foreign → native).
+      const sentSet = new Set(stagedSnapshot);
+      stagedSnapshot.forEach((f) => URL.revokeObjectURL(f.preview));
+      filesRef.current = filesRef.current.filter((f) => !sentSet.has(f));
       setText('');
-      setFiles([]);
+      setFiles((cur) => cur.filter((f) => !sentSet.has(f)));
+      setPickerOpen(false);
       if (activeQuote) actions.setUi({ composerQuote: null });
       await kesoku.sendMessage(sid, msg, attachments);
     } catch {
@@ -130,19 +188,47 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     }
   }
 
-  async function onPick() {
-    const picked = await pickImages(6 - files.length);
-    const next: Pending[] = [];
-    for (const f of picked.slice(0, 6 - files.length)) {
-      const c = await compressImage(f);
-      next.push({ file: c, preview: URL.createObjectURL(c) });
+  function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const pastedImages: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) pastedImages.push(file);
+      }
     }
-    setFiles((x) => [...x, ...next]);
+    if (pastedImages.length > 0) {
+      e.preventDefault();
+      void addImageFiles(pastedImages);
+    }
+  }
+
+  function handleDragOver(e: DragEvent<HTMLDivElement>) {
+    if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
+      e.preventDefault();
+      if (!dragOver) setDragOver(true);
+    }
+  }
+
+  function handleDragLeave(e: DragEvent<HTMLDivElement>) {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setDragOver(false);
+    }
+  }
+
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setDragOver(false);
+    const dropped = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/'));
+    if (dropped.length > 0) {
+      void addImageFiles(dropped);
+    }
   }
 
   async function startRecording() {
     if (recording || recRef.current) return;
     if (!HoldRecorder.supported()) return actions.toast(t('composer.recordingUnsupported'));
+    setPickerOpen(false);
     const rec = new HoldRecorder();
     recRef.current = rec;
     try {
@@ -177,7 +263,13 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   if (readOnly) return null;
 
   return (
-    <div className="k-composer" style={{ ['--mode' as string]: meta.color }}>
+    <div
+      className={'k-composer' + (dragOver ? ' is-drag-over' : '')}
+      style={{ ['--mode' as string]: meta.color }}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       {activeQuote && (
         <div className="k-composer-quote" data-testid="composer-quote">
           <div className="k-composer-quote-body">
@@ -206,7 +298,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             <span key={f.preview} className="k-thumb">
               <img src={f.preview} alt={t('common.imageN', { n: i + 1 })} />
               <span className="k-thumb-label">{t('common.imageN', { n: i + 1 })}</span>
-              <button type="button" aria-label={t('common.remove')} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))}>
+              <button type="button" aria-label={t('common.remove')} disabled={busy} onClick={() => removeFile(i)}>
                 <UiIcon name="close" size={12} />
               </button>
             </span>
@@ -234,6 +326,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             value={text}
             placeholder={placeholder}
             onChange={(e) => setText(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && activeQuote) {
                 e.preventDefault();
@@ -247,8 +340,21 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             }}
             aria-label={t('composer.inputAria')}
           />
-          <button type="button" className="k-composer-btn k-composer-cam" aria-label={t('composer.pickPhotoAria')} onClick={() => void onPick()} disabled={busy}>
+          <button
+            type="button"
+            className={'k-composer-btn k-composer-cam' + (files.length > 0 ? ' has-badge' : '')}
+            aria-label={t('composer.pickPhotoAria')}
+            aria-haspopup="dialog"
+            aria-expanded={pickerOpen}
+            onClick={() => setPickerOpen(true)}
+            disabled={busy}
+          >
             <UiIcon name="camera" size={22} />
+            {files.length > 0 && (
+              <span className="k-composer-cam-badge" aria-hidden>
+                {files.length}
+              </span>
+            )}
           </button>
           <button type="button" className="k-composer-btn k-composer-mic" aria-label={t('composer.startVoiceAria')} onClick={() => void startRecording()} disabled={busy || !online}>
             <UiIcon name="mic" size={22} />
@@ -258,6 +364,15 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
           </button>
         </div>
       )}
+      <MediaPickerSheet
+        open={pickerOpen}
+        files={files}
+        maxFiles={MAX_ATTACHMENTS}
+        busy={busy}
+        onClose={() => setPickerOpen(false)}
+        onAddFiles={addImageFiles}
+        onRemoveFile={removeFile}
+      />
     </div>
   );
 }

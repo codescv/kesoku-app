@@ -13,6 +13,10 @@ vi.mock('../../src/lib/client', () => ({ kesoku: m }));
 
 const camMock = vi.hoisted(() => ({
   pickImages: vi.fn(async () => [] as File[]),
+  supportsDesktopLiveCamera: vi.fn(() => false),
+  isCameraCancelError: vi.fn(() => false),
+  isCameraPermissionError: vi.fn(() => false),
+  isCameraUnavailableError: vi.fn(() => false),
 }));
 vi.mock('../../src/native/camera', () => camMock);
 
@@ -154,7 +158,7 @@ describe('UserAttachmentItem & UserImageThumb', () => {
     await waitFor(() => expect(m.resolveMedia).toHaveBeenCalledTimes(1));
   });
 
-  it('UserBubble groups images in .k-user-imgs (single, 2-col, 3-col grids) and keeps voice in .k-attach-row', async () => {
+  it('UserBubble renders images bubble-free above .k-bubble-user and keeps text/voice inside .k-bubble-user', async () => {
     const rec = {
       message_id: 'u1',
       role: 'user',
@@ -163,17 +167,21 @@ describe('UserAttachmentItem & UserImageThumb', () => {
     } as MessageRecord;
     useStore.setState({ items: { s1: [recordToItem(rec)] }, sessions: { s1: { session_id: 's1', title: 't', updated_at: 1 } as never } });
     render(<MessageList sessionId="s1" modeId="chat" />);
-    const bubble = document.querySelector('.k-bubble-user')!;
+    const row = document.querySelector('.k-row-user')!;
+    const bubble = row.querySelector('.k-bubble-user')!;
+    const imgsWrap = row.querySelector('.k-user-imgs.is-single')!;
     expect(bubble.textContent).toContain('听听这个');
     expect(bubble.textContent).not.toMatch(/saved at|Attachments:/);
     expect(bubble.querySelector('.k-attach-row .k-voice')).toBeTruthy();
-    const imgsWrap = bubble.querySelector('.k-user-imgs.is-single')!;
+    // Image grid must NOT be inside the chat bubble, and must appear stacked above the bubble.
     expect(imgsWrap).toBeTruthy();
+    expect(bubble.querySelector('.k-user-imgs')).toBeNull();
+    expect(imgsWrap.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await waitFor(() => expect(imgsWrap.querySelector('img')?.getAttribute('src')).toBe('https://cdn.invalid/media.png'));
     expect(imgsWrap.querySelector('button[aria-label="查看图2"]')).toBeTruthy();
   });
 
-  it('renders 2-col grid for 2 or 4 images and 3-col grid for 3 or 5 images', async () => {
+  it('renders image-only user messages without any .k-bubble-user wrapper across 1, 2-col, and 3-col grids', async () => {
     const makeAtts = (n: number) =>
       Array.from({ length: n }, (_, i) => ({
         object: `media/s1/img${i}.jpg`,
@@ -197,11 +205,68 @@ describe('UserAttachmentItem & UserImageThumb', () => {
         sessions: { s1: { session_id: 's1', title: 't', updated_at: 1 } as never },
       });
       render(<MessageList sessionId="s1" modeId="chat" />);
-      const wrap = document.querySelector('.k-user-imgs')!;
+      const row = document.querySelector('.k-row-user')!;
+      expect(row.querySelector('.k-bubble-user')).toBeNull();
+      const wrap = row.querySelector('.k-user-imgs')!;
       expect(wrap.className).toContain(expectedClass);
       expect(wrap.getAttribute('data-count')).toBe(String(count));
+      expect(wrap.hasAttribute('data-quote-ignore')).toBe(true);
       await waitFor(() => expect(wrap.querySelectorAll('img')).toHaveLength(count));
     }
+  });
+
+  it('shows .is-failed and retry button on failed image-only messages without a bubble, and standalone sending indicator when sending', async () => {
+    useStore.setState({
+      items: {
+        s1: [
+          {
+            key: 'u-fail',
+            kind: 'user',
+            message_id: 'u-fail',
+            ts: 1,
+            text: '',
+            attachments: [{ object: 'media/s1/fail.jpg', mime: 'image/jpeg', filename: 'fail.jpg', bytes: 100 }],
+            status: 'failed',
+          },
+          {
+            key: 'u-send',
+            kind: 'user',
+            message_id: 'u-send',
+            ts: 2,
+            text: '',
+            attachments: [{ object: 'media/s1/send.jpg', mime: 'image/jpeg', filename: 'send.jpg', bytes: 100 }],
+            status: 'sending',
+          },
+        ],
+      },
+      sessions: { s1: { session_id: 's1', title: 't', updated_at: 2 } as never },
+    });
+    render(<MessageList sessionId="s1" modeId="chat" />);
+    const rows = document.querySelectorAll('.k-row-user');
+    expect(rows).toHaveLength(2);
+
+    // Failed image-only message
+    expect(rows[0]!.className).toContain('is-failed');
+    expect(rows[0]!.querySelector('.k-bubble-user')).toBeNull();
+    expect(rows[0]!.querySelector('.k-user-imgs.is-single')).toBeTruthy();
+    const retryBtn = rows[0]!.querySelector<HTMLButtonElement>('.k-retry')!;
+    expect(retryBtn).toBeTruthy();
+    fireEvent.click(retryBtn);
+    expect(m.retry).toHaveBeenCalledTimes(1);
+
+    // Sending image-only message
+    expect(rows[1]!.querySelector('.k-bubble-user')).toBeNull();
+    expect(rows[1]!.querySelector('.k-sending-standalone')).toBeTruthy();
+  });
+
+  it('orders failed image border rules after dark-theme overrides in global.css so dark mode keeps the red border', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const css = readFileSync(resolve(__dirname, '../../src/app/global.css'), 'utf8');
+    const darkRuleIdx = css.lastIndexOf(":root[data-theme='system'] .k-user-img");
+    const failedRuleIdx = css.indexOf('.k-row.k-row-user.is-failed .k-user-img');
+    expect(darkRuleIdx).toBeGreaterThan(-1);
+    expect(failedRuleIdx).toBeGreaterThan(darkRuleIdx);
   });
 });
 
@@ -214,6 +279,9 @@ describe('Composer image upload cache seeding (0ms thumbnail)', () => {
     render(<Composer sessionId="s1" modeId="chat" roleName="飞鸟" />);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '拍照或选图' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('media-tile-gallery'));
     });
     await waitFor(() => expect(document.querySelector('.k-composer-files img')).toBeTruthy());
 

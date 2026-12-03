@@ -380,6 +380,8 @@ function UserBubble({ item, sessionId, eager = true }: { item: ChatItem; session
   const indexed = (item.attachments ?? []).map((a, index) => ({ a, index }));
   const imageAtts = indexed.filter(({ a }) => isImageAttachment(a));
   const otherAtts = indexed.filter(({ a }) => !isImageAttachment(a));
+  const hasBubbleContent = Boolean(quote || otherAtts.length > 0 || reply);
+  const showBubble = hasBubbleContent || imageAtts.length === 0;
   const imgGridClass =
     imageAtts.length === 1
       ? 'k-user-imgs is-single'
@@ -389,29 +391,34 @@ function UserBubble({ item, sessionId, eager = true }: { item: ChatItem; session
 
   return (
     <div className={'k-row k-row-user' + (item.status === 'failed' ? ' is-failed' : '')}>
-      <div className="k-bubble k-bubble-user">
-        {quote && (
-          <blockquote className="k-user-quote" data-testid="user-quote">
-            {quote}
-          </blockquote>
-        )}
-        {imageAtts.length > 0 && (
-          <div className={imgGridClass} data-count={imageAtts.length}>
-            {imageAtts.map(({ a, index }) => (
-              <UserImageThumb key={a.object || a.ref || index} a={a} index={index} sessionId={sessionId} messageId={item.message_id} eager={eager} />
-            ))}
-          </div>
-        )}
-        {otherAtts.length > 0 && (
-          <div className="k-attach-row">
-            {otherAtts.map(({ a, index }) => (
-              <UserAttachmentItem key={a.object || a.ref || index} a={a} index={index} sessionId={sessionId} messageId={item.message_id} eager={eager} />
-            ))}
-          </div>
-        )}
-        {reply && <div className="k-user-text">{reply}</div>}
-        {item.status === 'sending' && <span className="k-sending" aria-label={t('msg.sendingAria')}>···</span>}
-      </div>
+      {imageAtts.length > 0 && (
+        <div className={imgGridClass} data-count={imageAtts.length} data-quote-ignore="">
+          {imageAtts.map(({ a, index }) => (
+            <UserImageThumb key={a.object || a.ref || index} a={a} index={index} sessionId={sessionId} messageId={item.message_id} eager={eager} />
+          ))}
+        </div>
+      )}
+      {showBubble && (
+        <div className="k-bubble k-bubble-user">
+          {quote && (
+            <blockquote className="k-user-quote" data-testid="user-quote">
+              {quote}
+            </blockquote>
+          )}
+          {otherAtts.length > 0 && (
+            <div className="k-attach-row">
+              {otherAtts.map(({ a, index }) => (
+                <UserAttachmentItem key={a.object || a.ref || index} a={a} index={index} sessionId={sessionId} messageId={item.message_id} eager={eager} />
+              ))}
+            </div>
+          )}
+          {reply && <div className="k-user-text">{reply}</div>}
+          {item.status === 'sending' && <span className="k-sending" aria-label={t('msg.sendingAria')}>···</span>}
+        </div>
+      )}
+      {!showBubble && item.status === 'sending' && (
+        <span className="k-sending k-sending-standalone" aria-label={t('msg.sendingAria')}>···</span>
+      )}
       {timeLabel && item.status !== 'failed' && (
         <time className="k-msg-time k-msg-time-user" data-testid="msg-time">
           {timeLabel}
