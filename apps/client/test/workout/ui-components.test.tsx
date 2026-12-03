@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { setUiLanguage } from '@kesoku/ui';
-import { db } from '../../src/lib/db';
+import { db, kvGet, kvSet } from '../../src/lib/db';
 import { kesoku } from '../../src/lib/client';
 import { actions, useStore } from '../../src/lib/store';
 import { Shell } from '../../src/app/Shell';
@@ -9,6 +9,7 @@ import { TopBar } from '../../src/app/TopBar';
 import { SessionPanel } from '../../src/features/session/SessionPanel';
 import { ToolsPanel } from '../../src/features/tools/ToolsPanel';
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen';
+import { generateShareSummary } from '../../src/features/workout/format';
 import { NumericPadSheet } from '../../src/features/workout/NumericPadSheet';
 import { QuickAddSheet } from '../../src/features/workout/QuickAddSheet';
 import { ThumbActionDock } from '../../src/features/workout/ThumbActionDock';
@@ -514,5 +515,165 @@ describe('<WorkoutPanel> Exercise Library CRUD & Exercise Reordering', () => {
     const finishedId = Object.values(useWorkoutStore.getState().logs)[0]!.sessions[0]!.id;
     workoutActions.openHistorySession(finishedId, true);
     await waitFor(() => expect(screen.queryByTestId('workout-reorder-toggle')).toBeNull());
+  });
+});
+
+describe('Workout coach review enters a new session', () => {
+  function seedPriorGalgameSession() {
+    useStore.setState({
+      conn: { status: 'online', engineOnline: true, latencyMs: 12, deviceId: 'dev_1' },
+      personas: [
+        { role_id: 'asuka', display_name: '飞鸟', tagline: 'Coach', builtin: true, avatar_rev: 0 },
+        { role_id: 'default', display_name: 'Kesoku Agent', tagline: '', builtin: true, avatar_rev: 0 },
+      ] as never,
+      sessions: {
+        sess_old: {
+          session_id: 'sess_old',
+          title: '旧 Galgame 会话',
+          role: 'asuka',
+          mode_id: 'galgame',
+          chatbot_id: 'app',
+          updated_at: Date.now() / 1000,
+        } as never,
+      },
+      currentSessionId: 'sess_old',
+    });
+    actions.setUi({
+      screen: 'workout',
+      toolReturnScreen: 'tools',
+      drawerOpen: true,
+      launchpad: false,
+      pendingMode: { sessionId: 'sess_old', modeId: 'galgame', at: Date.now() },
+      composerQuote: { text: 'stale quote', speaker: 'NPC', n: 1, sessionId: 'sess_old' },
+      composerPick: {
+        sessionId: 'sess_old',
+        questionMessageId: 'q_1',
+        items: [{ key: 'k1', value: 'A', label: 'A' }],
+      },
+    });
+  }
+
+  it('finish & ask assistant clears prior session, prefills composer in Launchpad new session, sends into newly created chat session, and does not re-insert on screen switch', async () => {
+    await workoutActions.hydrate();
+    await kvSet('last_session', 'sess_old');
+    seedPriorGalgameSession();
+
+    workoutActions.startBlankSession('Push Day');
+    const created = workoutActions.createTemplateAndAdd('卧推', 'barbell')!;
+    workoutActions.setWeightExact(created.exercise.id, 60);
+    workoutActions.completeFocusedSet(created.exercise.id);
+
+    const rpcSpy = vi.spyOn(kesoku, 'rpc').mockImplementation(async (type, payload) => {
+      if (type === 'session.create') {
+        const p = (payload ?? {}) as Record<string, unknown>;
+        return {
+          session: {
+            session_id: 'sess_new',
+            title: '新训练点评',
+            role: String(p.role ?? 'asuka'),
+            mode_id: String(p.mode ?? 'chat'),
+            chatbot_id: 'app',
+            updated_at: Date.now() / 1000,
+          },
+          last_messages: [],
+          head_seq: 0,
+          state_files: {},
+          mode_prefs: {},
+          llm_override: null,
+        } as never;
+      }
+      if (type === 'message.send') {
+        return { message_id: 'msg_1' } as never;
+      }
+      return { ok: true } as never;
+    });
+
+    render(<Shell />);
+
+    fireEvent.click(screen.getByTestId('workout-finish-btn'));
+    fireEvent.click(await screen.findByTestId('workout-send-ai-btn'));
+
+    const finishedSess = Object.values(useWorkoutStore.getState().logs)[0]!.sessions[0]!;
+    const expectedSummary = generateShareSummary(finishedSess, 'zh-CN');
+
+    const input = (await screen.findByLabelText('消息输入框')) as HTMLTextAreaElement;
+    expect(input.value).toBe(expectedSummary);
+
+    const st = useStore.getState();
+    expect(st.currentSessionId).toBeNull();
+    expect(st.ui.screen).toBe('chat');
+    expect(st.ui.launchpad).toBe(true);
+    expect(st.ui.toolReturnScreen).toBe('chat');
+    expect(st.ui.drawerOpen).toBe(false);
+    expect(st.ui.draftRole).toBe('asuka');
+    expect(st.ui.pendingMode).toBeNull();
+    expect(st.ui.composerQuote).toBeNull();
+    expect(st.ui.composerPick).toBeNull();
+    expect(st.ui.composerInsert).toBeNull();
+
+    await waitFor(async () => {
+      expect(await kvGet<string | null>('last_session', 'missing')).toBeNull();
+    });
+
+    // Submitting creates a brand-new chat session instead of posting into sess_old.
+    fireEvent.click(screen.getByLabelText('发送'));
+    await waitFor(() => {
+      expect(rpcSpy).toHaveBeenCalledWith(
+        'message.send',
+        expect.objectContaining({ session_id: 'sess_new', text: expectedSummary }),
+        expect.objectContaining({ session_id: 'sess_new' }),
+      );
+    });
+    expect(rpcSpy).toHaveBeenCalledWith(
+      'session.create',
+      expect.objectContaining({ mode: 'chat', role: 'asuka' }),
+    );
+    expect(useStore.getState().currentSessionId).toBe('sess_new');
+    await waitFor(async () => {
+      expect(await kvGet<string | null>('last_session', null)).toBe('sess_new');
+    });
+
+    // Navigating away and back to chat must NOT re-insert the already-consumed summary.
+    fireEvent.click(screen.getByTestId('topbar-workout-btn'));
+    expect(useStore.getState().ui.screen).toBe('workout');
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    const inputAfterReturn = (await screen.findByLabelText('消息输入框')) as HTMLTextAreaElement;
+    expect(inputAfterReturn.value).toBe('');
+  });
+
+  it('history "发给助手点评" enters a new chat session even when offline and preserves summary text', async () => {
+    await workoutActions.hydrate();
+    await kvSet('last_session', 'sess_old');
+    seedPriorGalgameSession();
+    useStore.setState({
+      conn: { status: 'reconnecting', engineOnline: false, latencyMs: null, deviceId: null },
+    });
+
+    workoutActions.startBlankSession('Leg Day');
+    const created = workoutActions.createTemplateAndAdd('深蹲', 'barbell')!;
+    workoutActions.setWeightExact(created.exercise.id, 100);
+    workoutActions.adjustReps(created.exercise.id, -5);
+    workoutActions.completeFocusedSet(created.exercise.id);
+    const archived = workoutActions.finishActiveSession('Leg Day', '感觉稳')!;
+    workoutActions.openHistorySession(archived.id, true);
+
+    render(<Shell />);
+    fireEvent.click(await screen.findByTestId('history-ask-ai-btn'));
+
+    const expectedSummary = generateShareSummary(archived, 'zh-CN');
+    const input = (await screen.findByLabelText('消息输入框')) as HTMLTextAreaElement;
+    expect(input.value).toBe(expectedSummary);
+
+    const st = useStore.getState();
+    expect(st.currentSessionId).toBeNull();
+    expect(st.ui.screen).toBe('chat');
+    expect(st.ui.launchpad).toBe(true);
+    expect(st.ui.pendingMode).toBeNull();
+    expect(st.ui.composerQuote).toBeNull();
+    expect(st.ui.composerPick).toBeNull();
+    expect(st.ui.composerInsert).toBeNull();
+    await waitFor(async () => {
+      expect(await kvGet<string | null>('last_session', 'missing')).toBeNull();
+    });
   });
 });

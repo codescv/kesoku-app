@@ -192,13 +192,26 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
 
   const sendSummaryToChat = (sess: WorkoutSession) => {
     const text = generateShareSummary(sess, locale);
-    const prevN = useStore.getState().ui.composerInsert?.n ?? 0;
+    const s = useStore.getState();
+    const prevN = s.ui.composerInsert?.n ?? 0;
+    const draftRole =
+      s.ui.roleFilter ??
+      (s.currentSessionId ? s.sessions[s.currentSessionId]?.role : null) ??
+      s.ui.draftRole ??
+      null;
+    useStore.setState({ currentSessionId: null });
     actions.setUi({
-      composerInsert: { text, n: prevN + 1 },
+      launchpad: true,
       screen: 'chat',
       toolReturnScreen: 'chat',
       drawerOpen: false,
+      draftRole,
+      pendingMode: null,
+      composerQuote: null,
+      composerPick: null,
+      composerInsert: { text, n: prevN + 1 },
     });
+    void kvSet('last_session', null).catch(() => {});
     void kvSet('last_screen', 'chat').catch(() => {});
   };
 

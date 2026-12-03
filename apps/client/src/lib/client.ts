@@ -411,6 +411,7 @@ export const kesoku = {
       }));
     }
     useStore.setState({ currentSessionId: sid });
+    void kvSet('last_session', sid).catch(() => {});
     actions.setUi({
       launchpad: !opts.mode,
       screen: 'chat',

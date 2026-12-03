@@ -58,12 +58,15 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   sessionIdRef.current = sessionId;
   const sendingRef = useRef(false);
   const lastPickFocusRef = useRef<number>(0);
+  const lastInsertRef = useRef<{ text: string; n: number } | null>(null);
   const mountedRef = useRef(true);
   const meta = modeMeta(modeId, locale);
 
   useEffect(() => {
-    if (!insert) return;
+    if (!insert || lastInsertRef.current === insert) return;
+    lastInsertRef.current = insert;
     setText((cur) => (cur ? `${cur} ${insert.text}` : insert.text));
+    actions.setUi({ composerInsert: null });
     taRef.current?.focus();
   }, [insert]);
 
