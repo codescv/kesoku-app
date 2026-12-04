@@ -231,6 +231,9 @@ export const en = {
   'topbar.pinnedNotes': 'Pinned Notes',
   'topbar.pinnedBadge': 'Pinned',
   'topbar.exitMode': 'Exit Current Mode',
+  'topbar.confirmExitModeAria': 'Confirm exit current mode',
+  'topbar.confirmExitModeBody': 'Exit {mode} mode? This session will return to General Chat.',
+  'topbar.confirmExitMode': 'Confirm Exit',
   'topbar.openDrawerAria': 'Open sessions drawer',
   'topbar.activeWorkoutAria': 'Return to active workout',
 

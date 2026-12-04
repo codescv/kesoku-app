@@ -233,6 +233,9 @@ export const zhCN = {
   'topbar.pinnedNotes': '置顶便签',
   'topbar.pinnedBadge': '已置顶',
   'topbar.exitMode': '退出当前模式',
+  'topbar.confirmExitModeAria': '确认退出当前模式',
+  'topbar.confirmExitModeBody': '确定退出「{mode}」模式？会话将回到日常聊天。',
+  'topbar.confirmExitMode': '确认退出',
   'topbar.openDrawerAria': '打开会话抽屉',
   'topbar.activeWorkoutAria': '返回进行中的训练',
 

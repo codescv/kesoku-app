@@ -968,7 +968,11 @@ describe('GalgameStage · CSS contract', () => {
     expect(gg).toMatch(/\.gg-cg\.is-landscape,\s*\.gg-cg\.is-square \{[\s\S]*object-fit:\s*contain;/);
     expect(gg).toContain('.gg-cg-ambient.is-visible { display: block; }');
     expect(gg).toContain('.gg-stage.is-ui-hidden .gg-cg-wrap { --gg-cg-top: 0px; --gg-cg-bottom: 0px; }');
+    expect(gg).toContain('.gg-stage.is-ui-hidden .gg-cg-wrap { touch-action: none; }');
+    expect(gg).toContain('.gg-cg-viewport {');
+    expect(gg).toContain('.gg-cg-reset {');
     expect(gg).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.gg-cg\.is-landscape\.is-top/);
+    expect(gg).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.gg-cg-viewport\.is-animating/);
   });
 
   it('19b. tokens.css applies the dark token block to .k-scope-dark', () => {
@@ -1141,5 +1145,237 @@ describe('GalgameStage · CG orientation framing', () => {
     expect(img2.classList.contains('is-landscape')).toBe(true);
     expect(img2.getAttribute('data-orient')).toBe('landscape');
     expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(true);
+  });
+});
+
+describe('GalgameStage · pure-CG zoom & pan gestures', () => {
+  const parseTranslate = (transform: string) => {
+    const m = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px/.exec(transform);
+    return { tx: Number(m?.[1] ?? 0), ty: Number(m?.[2] ?? 0) };
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('23a. pinch zooms in Pure-CG, pans with one finger, blocks accidental exit while zoomed, resets via pill or Escape', async () => {
+    stage();
+    await act(async () => {});
+    tapCg();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    const wrap = cgWrap();
+    expect(wrap.hasAttribute('data-drawer-no-swipe')).toBe(true);
+    vi.spyOn(wrap, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 800,
+      width: 400,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON() {},
+    } as DOMRect);
+
+    const viewport = screen.getByTestId('gg-cg-viewport');
+    expect(viewport.getAttribute('data-scale')).toBe('1.00');
+
+    // Two-finger pinch 100px -> 250px (2.5x zoom)
+    fireEvent.touchStart(wrap, {
+      touches: [
+        { clientX: 150, clientY: 400 },
+        { clientX: 250, clientY: 400 },
+      ],
+    });
+    fireEvent.touchMove(wrap, {
+      touches: [
+        { clientX: 75, clientY: 400 },
+        { clientX: 325, clientY: 400 },
+      ],
+    });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 325, clientY: 400 }] });
+
+    expect(viewport.getAttribute('data-scale')).toBe('2.50');
+    expect(viewport.classList.contains('is-zoomed')).toBe(true);
+    expect(screen.getByTestId('gg-cg-reset').textContent).toBe('250% · 重置');
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    // Single-finger drag pans while zoomed without leaving Pure-CG
+    const beforePan = parseTranslate(viewport.style.transform);
+    fireEvent.touchStart(wrap, { touches: [{ clientX: 200, clientY: 400 }] });
+    fireEvent.touchMove(wrap, { touches: [{ clientX: 260, clientY: 430 }] });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 260, clientY: 430 }] });
+    const afterPan = parseTranslate(viewport.style.transform);
+    expect(afterPan.tx - beforePan.tx).toBeCloseTo(60, 1);
+    expect(afterPan.ty - beforePan.ty).toBeCloseTo(30, 1);
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    // Clicking CG while zoomed does NOT exit Pure-CG
+    fireEvent.click(wrap);
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    // First Escape resets zoom to 1x; second Escape exits Pure-CG
+    key('Escape');
+    expect(viewport.getAttribute('data-scale')).toBe('1.00');
+    expect(screen.queryByTestId('gg-cg-reset')).toBeNull();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    // Zoom again and reset via the reset pill
+    fireEvent.wheel(wrap, { deltaY: -120, clientX: 200, clientY: 400 });
+    expect(Number(viewport.getAttribute('data-scale'))).toBeGreaterThan(1.1);
+    fireEvent.click(screen.getByTestId('gg-cg-reset'));
+    expect(viewport.getAttribute('data-scale')).toBe('1.00');
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    key('Escape');
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+  });
+
+  it('23b. pinching directly on the CG while UI is visible enters Pure-CG, zooms, and prevents default browser zoom', async () => {
+    stage();
+    await act(async () => {});
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+    const wrap = cgWrap();
+    const viewport = screen.getByTestId('gg-cg-viewport');
+
+    fireEvent.touchStart(wrap, {
+      touches: [
+        { clientX: 150, clientY: 300 },
+        { clientX: 250, clientY: 300 },
+      ],
+    });
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    const moveEv = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperty(moveEv, 'touches', {
+      value: [
+        { clientX: 100, clientY: 300 },
+        { clientX: 300, clientY: 300 },
+      ],
+    });
+    act(() => {
+      wrap.dispatchEvent(moveEv);
+    });
+    expect(moveEv.defaultPrevented).toBe(true);
+
+    fireEvent.touchMove(wrap, {
+      touches: [
+        { clientX: 100, clientY: 300 },
+        { clientX: 300, clientY: 300 },
+      ],
+    });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 300, clientY: 300 }] });
+    expect(viewport.getAttribute('data-scale')).toBe('2.00');
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+  });
+
+  it('23c. touch double-tap toggles 1x <-> 2.5x in Pure-CG, single touch tap exits after delay, and eye button / CG swap resets zoom', async () => {
+    vi.useFakeTimers();
+    const first = assistant('z1', [{ type: 'file', placeholder_id: 'cg-z1', mime: 'image/webp' } as Segment]);
+    const second = assistant('z2', [{ type: 'file', placeholder_id: 'cg-z2', mime: 'image/webp' } as Segment]);
+    const { rerender } = stage({ items: [first] });
+    await act(async () => {});
+    tapCg();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    const wrap = cgWrap();
+    const viewport = screen.getByTestId('gg-cg-viewport');
+
+    // Touch double-tap zooms to 2.5x without exiting Pure-CG
+    fireEvent.touchStart(wrap, { touches: [{ clientX: 200, clientY: 350 }] });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 200, clientY: 350 }] });
+    act(() => vi.advanceTimersByTime(100));
+    fireEvent.touchStart(wrap, { touches: [{ clientX: 202, clientY: 352 }] });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 202, clientY: 352 }] });
+    act(() => vi.advanceTimersByTime(400));
+
+    expect(viewport.getAttribute('data-scale')).toBe('2.50');
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    // Touch double-tap again resets to 1x
+    fireEvent.touchStart(wrap, { touches: [{ clientX: 200, clientY: 350 }] });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 200, clientY: 350 }] });
+    act(() => vi.advanceTimersByTime(80));
+    fireEvent.touchStart(wrap, { touches: [{ clientX: 200, clientY: 350 }] });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 200, clientY: 350 }] });
+    expect(viewport.getAttribute('data-scale')).toBe('1.00');
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+
+    // Single touch tap at 1x exits Pure-CG after double-tap delay
+    act(() => vi.advanceTimersByTime(350));
+    fireEvent.touchStart(wrap, { touches: [{ clientX: 200, clientY: 350 }] });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 200, clientY: 350 }] });
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+    act(() => vi.advanceTimersByTime(300));
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+
+    // Re-enter Pure-CG, zoom with trackpad pinch wheel (ctrlKey), then verify CG swap resets scale
+    act(() => vi.advanceTimersByTime(500));
+    tapCg();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+    fireEvent.wheel(wrap, { deltaY: -80, ctrlKey: true, clientX: 200, clientY: 400 });
+    expect(Number(viewport.getAttribute('data-scale'))).toBeGreaterThan(1.2);
+    rerender({ items: [first, second] });
+    await act(async () => {});
+    expect(screen.getByTestId('gg-cg-viewport').getAttribute('data-scale')).toBe('1.00');
+
+    // Eye button resets zoom when restoring UI
+    fireEvent.wheel(wrap, { deltaY: -120, clientX: 200, clientY: 400 });
+    expect(Number(screen.getByTestId('gg-cg-viewport').getAttribute('data-scale'))).toBeGreaterThan(1.1);
+    fireEvent.click(screen.getByRole('button', { name: '显示界面' }));
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+    expect(screen.getByTestId('gg-cg-viewport').getAttribute('data-scale')).toBe('1.00');
+  });
+
+  it('23d. landscape CG on portrait screen clamps vertical pan tightly while allowing full horizontal pan', async () => {
+    stage({ items: [assistant('land-zoom', [{ type: 'file', placeholder_id: 'cg-land-z', mime: 'image/webp' } as Segment])] });
+    await act(async () => {});
+    const img = screen.getByTestId('gg-cg') as HTMLImageElement;
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 1600 });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 900 });
+    Object.defineProperty(img, 'complete', { configurable: true, value: true });
+    fireEvent.load(img);
+    expect(img.classList.contains('is-landscape')).toBe(true);
+
+    tapCg();
+    const wrap = cgWrap();
+    vi.spyOn(wrap, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 390,
+      bottom: 844,
+      width: 390,
+      height: 844,
+      x: 0,
+      y: 0,
+      toJSON() {},
+    } as DOMRect);
+
+    // Pinch to 2.5x at center (195, 422)
+    fireEvent.touchStart(wrap, {
+      touches: [
+        { clientX: 145, clientY: 422 },
+        { clientX: 245, clientY: 422 },
+      ],
+    });
+    fireEvent.touchMove(wrap, {
+      touches: [
+        { clientX: 70, clientY: 422 },
+        { clientX: 320, clientY: 422 },
+      ],
+    });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 320, clientY: 422 }] });
+
+    // Drag far diagonally (+400, +400): paintedW*2.5 = 975 -> maxX = 316.5; paintedH*2.5 = 548.4 < 844 -> maxY = 24
+    fireEvent.touchStart(wrap, { touches: [{ clientX: 100, clientY: 100 }] });
+    fireEvent.touchMove(wrap, { touches: [{ clientX: 500, clientY: 500 }] });
+    fireEvent.touchEnd(wrap, { touches: [], changedTouches: [{ clientX: 500, clientY: 500 }] });
+
+    const { tx, ty } = parseTranslate(screen.getByTestId('gg-cg-viewport').style.transform);
+    expect(tx).toBeGreaterThan(250);
+    expect(tx).toBeLessThanOrEqual(317);
+    expect(ty).toBeLessThanOrEqual(25);
   });
 });

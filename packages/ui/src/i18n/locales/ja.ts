@@ -233,6 +233,9 @@ export const ja = {
   'topbar.pinnedNotes': 'ピン留めメモ',
   'topbar.pinnedBadge': 'ピン留め済み',
   'topbar.exitMode': '現在のモードを終了',
+  'topbar.confirmExitModeAria': '現在のモード終了の確認',
+  'topbar.confirmExitModeBody': '「{mode}」モードを終了しますか？会話は通常チャットに戻ります。',
+  'topbar.confirmExitMode': '終了を確認',
   'topbar.openDrawerAria': '会話一覧を開く',
   'topbar.activeWorkoutAria': '進行中のトレーニングに戻る',
 

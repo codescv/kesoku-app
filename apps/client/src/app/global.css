@@ -423,6 +423,12 @@ h1, h2, h3, strong, b { font-weight: 800; }
 .k-rm-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
 .k-rm-mode-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 800; font-size: 15px; }
 .k-rm-mode-name .k-icon, .k-rm-mode-name svg { flex-shrink: 0; }
+.k-rm-mode-confirm {
+  display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border-radius: 14px;
+  border: 1.5px solid var(--danger-border); background: var(--danger-soft);
+}
+.k-rm-mode-confirm-body { margin: 0; font-size: 13.5px; font-weight: 700; line-height: 1.45; color: var(--ink); }
+.k-rm-mode-confirm-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .k-model-grid { display: flex; flex-direction: column; gap: 4px; }
 .k-model-grid-head, .k-model-grid-row { display: grid; grid-template-columns: minmax(110px, 1.4fr) repeat(4, minmax(44px, 1fr)); gap: 4px; align-items: center; }
 .k-model-grid-head span { font-size: 12px; font-weight: 800; color: var(--ink-2); text-align: center; }

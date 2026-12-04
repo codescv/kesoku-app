@@ -29,6 +29,7 @@ import { overlays, useOverlays } from '../../session/overlays';
 import { StageChoices, choiceEntries, selectedIndices, useActivePick, type QuestionSeg } from './StageChoices';
 import { useBodyBudget, useDockScroll, useScrollEdges } from './dockHooks';
 import { buildStoryPages, computePageBudget } from './paginate';
+import { useCgZoom, type CgZoomState } from './useCgZoom';
 
 export interface GalgameStageProps {
   items: ChatItem[];
@@ -236,7 +237,7 @@ function prefersReducedMotion(): boolean {
 }
 
 /** Crossfading Ken Burns CG layers (wide/square CGs stay framed uncropped over an ambient backdrop). */
-function CgLayers({ url }: { url: string | null | undefined }) {
+function CgLayers({ url, zoom, animating }: { url: string | null | undefined; zoom: CgZoomState; animating: boolean }) {
   const [layers, setLayers] = useState<string[]>([]);
   const [orients, setOrients] = useState<Record<string, CgOrientation>>({});
   const imgRefs = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -285,6 +286,9 @@ function CgLayers({ url }: { url: string | null | undefined }) {
     return o === 'landscape' || o === 'square';
   });
 
+  const isZoomed = zoom.scale > 1.02;
+  const hasTransform = isZoomed || zoom.tx !== 0 || zoom.ty !== 0;
+
   return (
     <>
       <img
@@ -294,38 +298,45 @@ function CgLayers({ url }: { url: string | null | undefined }) {
         draggable={false}
         data-testid="gg-cg-ambient"
       />
-      {layers.map((u, i) => {
-        const isTop = i === layers.length - 1;
-        const isLeaving = !isTop && layers.length > 1;
-        const o = orientOf(u);
-        const cls = [
-          'gg-cg',
-          isTop ? 'is-top' : '',
-          isLeaving && topFramed ? 'is-leaving' : '',
-          o === 'landscape' ? 'is-landscape' : o === 'square' ? 'is-square' : '',
-        ]
-          .filter(Boolean)
-          .join(' ');
-        return (
-          <img
-            key={u}
-            ref={(el) => {
-              if (el) imgRefs.current.set(u, el);
-              else imgRefs.current.delete(u);
-            }}
-            src={u}
-            alt=""
-            draggable={false}
-            className={cls}
-            data-testid="gg-cg"
-            data-orient={o ?? undefined}
-            onLoad={(e) => recordImgOrientation(u, e.currentTarget)}
-            onAnimationEnd={(e) => {
-              if (e.animationName === 'gg-xfade' && layers.length > 1) setLayers((ls) => ls.slice(-1));
-            }}
-          />
-        );
-      })}
+      <div
+        className={'gg-cg-viewport' + (animating ? ' is-animating' : '') + (isZoomed ? ' is-zoomed' : '')}
+        data-testid="gg-cg-viewport"
+        data-scale={zoom.scale.toFixed(2)}
+        style={hasTransform ? { transform: `translate3d(${zoom.tx}px, ${zoom.ty}px, 0) scale(${zoom.scale})` } : undefined}
+      >
+        {layers.map((u, i) => {
+          const isTop = i === layers.length - 1;
+          const isLeaving = !isTop && layers.length > 1;
+          const o = orientOf(u);
+          const cls = [
+            'gg-cg',
+            isTop ? 'is-top' : '',
+            isLeaving && topFramed ? 'is-leaving' : '',
+            o === 'landscape' ? 'is-landscape' : o === 'square' ? 'is-square' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          return (
+            <img
+              key={u}
+              ref={(el) => {
+                if (el) imgRefs.current.set(u, el);
+                else imgRefs.current.delete(u);
+              }}
+              src={u}
+              alt=""
+              draggable={false}
+              className={cls}
+              data-testid="gg-cg"
+              data-orient={o ?? undefined}
+              onLoad={(e) => recordImgOrientation(u, e.currentTarget)}
+              onAnimationEnd={(e) => {
+                if (e.animationName === 'gg-xfade' && layers.length > 1) setLayers((ls) => ls.slice(-1));
+              }}
+            />
+          );
+        })}
+      </div>
     </>
   );
 }
@@ -594,7 +605,7 @@ function Recap({ turn, prompt, onBack }: { turn: TurnInfo; prompt: string; onBac
 }
 
 /** Elements whose pointer events never count as a tap / swipe on the bare CG. */
-const CHROME_SELECTOR = '.gg-top, .gg-bottom';
+const CHROME_SELECTOR = '.gg-top, .gg-bottom, .gg-cg-reset';
 /** Overlays above the stage that own Escape (sheets, the mobile drawer, modals, the lightbox, fullscreen cards). */
 const ESCAPE_OWNER_SELECTOR = '.k-sheet-root, .k-drawer-root.is-open, .k-drawer-root.is-closing, .k-sedit-root, .k-modal-backdrop, .k-imgview, .k-fullscreen';
 /** Open transient layers that a tap on the CG dismisses instead of hiding the chrome (spec §5.6, N4). */
@@ -804,9 +815,43 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
     }
   }, [focusNonce]);
 
+  const cgWrapRef = useRef<HTMLDivElement | null>(null);
+  const enterPureCg = useCallback(() => setUiHidden(true), []);
+  const exitPureCg = useCallback(() => setUiHidden(false), []);
+  const cgZoom = useCgZoom({
+    containerRef: cgWrapRef,
+    enabled: !!cgUrl,
+    active: uiHidden,
+    resetKey: cgUrl ?? null,
+    onEnterFullscreen: enterPureCg,
+    onSingleTapExit: exitPureCg,
+  });
+
   // Escape & ArrowLeft/ArrowRight paging.
-  const latest = useRef({ uiHidden, expanded, effectiveView, qOnly, backToStory, streaming, isWaiting, pageCount: pages.length });
-  latest.current = { uiHidden, expanded, effectiveView, qOnly, backToStory, streaming, isWaiting, pageCount: pages.length };
+  const latest = useRef({
+    uiHidden,
+    isZoomed: cgZoom.isZoomed,
+    resetZoom: cgZoom.resetZoom,
+    expanded,
+    effectiveView,
+    qOnly,
+    backToStory,
+    streaming,
+    isWaiting,
+    pageCount: pages.length,
+  });
+  latest.current = {
+    uiHidden,
+    isZoomed: cgZoom.isZoomed,
+    resetZoom: cgZoom.resetZoom,
+    expanded,
+    effectiveView,
+    qOnly,
+    backToStory,
+    streaming,
+    isWaiting,
+    pageCount: pages.length,
+  };
   useEffect(() => {
     const ownedElsewhere = () =>
       !!document.querySelector(ESCAPE_OWNER_SELECTOR) || !!useOverlays.getState().image || !!stageRef.current?.querySelector('.k-hud-policy-pop');
@@ -829,7 +874,9 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
         snap = null;
         if (owned) return;
         const s = latest.current;
-        if (s.uiHidden) {
+        if (s.uiHidden && s.isZoomed) {
+          s.resetZoom(true);
+        } else if (s.uiHidden) {
           setUiHidden(false);
         } else if (s.expanded) {
           setExpandSource('none');
@@ -935,6 +982,8 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
     if (typeof e.clientX === 'number' && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) suppressTap.current = true;
   };
   const onCgClick = () => {
+    if (cgZoom.shouldSuppressClick()) return;
+    if (uiHidden && cgZoom.zoom.scale > 1.02) return;
     if (dismissOnly.current) {
       dismissOnly.current = false;
       if (lexOpen > 0 || stageRef.current?.querySelector('.gg-lex')) setLexCloseTick((n) => n + 1);
@@ -1029,10 +1078,31 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
         press.current = null;
       }}
     >
-      <div className="gg-cg-wrap" aria-hidden onClick={onCgClick}>
-        <CgLayers url={cgUrl} />
+      <div
+        ref={cgWrapRef}
+        className="gg-cg-wrap"
+        aria-hidden
+        data-drawer-no-swipe={uiHidden || cgZoom.isZoomed ? '' : undefined}
+        onClick={onCgClick}
+        {...cgZoom.handlers}
+      >
+        <CgLayers url={cgUrl} zoom={cgZoom.zoom} animating={cgZoom.animating} />
         <div className="gg-vignette" />
       </div>
+
+      {uiHidden && cgZoom.isZoomed && (
+        <button
+          type="button"
+          className="gg-cg-reset"
+          data-testid="gg-cg-reset"
+          onClick={(e) => {
+            e.stopPropagation();
+            cgZoom.resetZoom(true);
+          }}
+        >
+          {t('shell.zoomReset', { pct: Math.round(cgZoom.zoom.scale * 100) })}
+        </button>
+      )}
 
       <div className="gg-top">
         <button type="button" className="gg-hud-btn gg-back" onClick={onExit} aria-label={t('galgame.backToBubblesAria')}>

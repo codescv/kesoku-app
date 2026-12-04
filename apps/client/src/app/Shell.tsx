@@ -247,12 +247,33 @@ export function ImageLightbox({
       e.preventDefault();
       clearSingleTapTimer();
       const cur = zoomRef.current;
-      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      const factor = e.ctrlKey
+        ? Math.min(1.5, Math.max(0.65, Math.exp(-e.deltaY * 0.01)))
+        : e.deltaY < 0
+          ? 1.18
+          : 1 / 1.18;
       const nextScale = clampScale(cur.scale * factor);
       zoomAtPoint(nextScale, e.clientX, e.clientY, false);
     };
+    const onTouchMoveNative = (e: TouchEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.('button')) return;
+      if (e.touches.length >= 2 || zoomRef.current.scale > 1.02) {
+        e.preventDefault();
+      }
+    };
+    const onGesture = (e: Event) => {
+      e.preventDefault();
+    };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    el.addEventListener('touchmove', onTouchMoveNative, { passive: false });
+    el.addEventListener('gesturestart', onGesture, { passive: false });
+    el.addEventListener('gesturechange', onGesture, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchmove', onTouchMoveNative);
+      el.removeEventListener('gesturestart', onGesture);
+      el.removeEventListener('gesturechange', onGesture);
+    };
   }, [clearSingleTapTimer, zoomAtPoint]);
 
   const seedPinch = (t0: { clientX: number; clientY: number }, t1: { clientX: number; clientY: number }) => {

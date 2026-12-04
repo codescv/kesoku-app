@@ -109,12 +109,41 @@ describe('TopBar (Items 1, 8, 10)', () => {
     expect(screen.getByText('切换角色')).toBeTruthy();
     expect(sheet.querySelector('.k-rm-roles')).toBeTruthy();
     expect(screen.getByTestId('topbar-session-notes-btn').textContent).toContain('置顶便签');
-    // Non-chat mode inside a session: compact 退出当前模式 row with the mode icon.
+    // Non-chat mode inside a session: compact 退出当前模式 row requires inline confirmation to prevent accidental taps.
     const modeSection = screen.getByTestId('topbar-mode-section');
     expect(modeSection.querySelector('[data-mode-icon="jp_classroom"]')).toBeTruthy();
     fireEvent.click(screen.getByTestId('topbar-stop-mode'));
+    expect(stop).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    const confirmBox = screen.getByTestId('topbar-stop-mode-confirm');
+    expect(confirmBox.getAttribute('role')).toBe('alertdialog');
+    expect(confirmBox.textContent).toContain('日语小课堂');
+    // Cancelling returns to the default button without exiting the mode.
+    fireEvent.click(screen.getByTestId('topbar-stop-mode-cancel'));
+    expect(screen.queryByTestId('topbar-stop-mode-confirm')).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    // Confirming exits the mode and closes the sheet.
+    fireEvent.click(screen.getByTestId('topbar-stop-mode'));
+    fireEvent.click(screen.getByTestId('topbar-stop-mode-confirm-btn'));
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(stop).toHaveBeenCalledTimes(1);
     expect(stop).toHaveBeenCalledWith('s1');
+    stop.mockRestore();
+  });
+
+  it('role sheet resets exit-mode confirmation when closed without confirming', () => {
+    const stop = vi.spyOn(kesoku, 'stopMode').mockResolvedValue();
+    render(<RoleModeCapsule sessionId="s1" modeId="galgame" />);
+    fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
+    fireEvent.click(screen.getByTestId('topbar-stop-mode'));
+    expect(screen.getByTestId('topbar-stop-mode-confirm')).toBeTruthy();
+    // Dismiss sheet via Escape, then reopen: confirmation state must be cleared.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
+    expect(screen.queryByTestId('topbar-stop-mode-confirm')).toBeNull();
+    expect(screen.getByTestId('topbar-stop-mode')).toBeTruthy();
     stop.mockRestore();
   });
 

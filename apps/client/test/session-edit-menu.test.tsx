@@ -517,6 +517,30 @@ describe('ImageLightbox pinch-to-zoom, double-tap, pan & close (v0.1.20)', () =>
     fireEvent.click(screen.getByTestId('imgview-close-btn'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('prevents native mobile viewport zoom on two-finger touchmove and Safari gesturestart', () => {
+    const onClose = vi.fn();
+    render(<ImageLightbox image={{ url: 'https://example.com/photo.jpg' }} onClose={onClose} />);
+    const dialog = screen.getByRole('dialog', { name: '图片预览' });
+
+    const moveEv = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperty(moveEv, 'touches', {
+      value: [
+        { clientX: 100, clientY: 300 },
+        { clientX: 250, clientY: 300 },
+      ],
+    });
+    act(() => {
+      dialog.dispatchEvent(moveEv);
+    });
+    expect(moveEv.defaultPrevented).toBe(true);
+
+    const gestureEv = new Event('gesturestart', { bubbles: true, cancelable: true });
+    act(() => {
+      dialog.dispatchEvent(gestureEv);
+    });
+    expect(gestureEv.defaultPrevented).toBe(true);
+  });
 });
 
 describe('kesoku.renameSession / deleteSession rollback (v0.1.13)', () => {

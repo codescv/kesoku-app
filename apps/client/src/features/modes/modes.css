@@ -39,6 +39,11 @@
   --gg-cg-top: 48px;
   --gg-cg-bottom: min(52cqh, 308px);
 }
+.gg-cg-viewport {
+  position: absolute; inset: 0; transform-origin: center center; will-change: transform;
+}
+.gg-cg-viewport.is-animating { transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.gg-cg-viewport.is-zoomed .gg-cg { animation-play-state: paused; }
 .gg-cg {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%;
   animation: gg-kenburns 26s ease-in-out infinite alternate;
@@ -368,6 +373,14 @@
 
 /* Pure-CG mode: only the eye (and zoom) buttons remain. */
 .gg-stage.is-ui-hidden .gg-cg-wrap { --gg-cg-top: 0px; --gg-cg-bottom: 0px; }
+.gg-stage.is-ui-hidden .gg-cg-wrap { touch-action: none; }
+.gg-cg-reset {
+  position: absolute; z-index: 3; bottom: 16px; left: 50%; transform: translateX(-50%);
+  height: 36px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--gg-line); background: var(--gg-glass-strong); color: #fff;
+  -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15);
+  font: 800 13.5px/1 var(--font-sans); cursor: pointer;
+}
 .gg-stage.is-ui-hidden .gg-bottom,
 .gg-stage.is-ui-hidden .gg-back,
 .gg-stage.is-ui-hidden .gg-top-meta,
@@ -439,7 +452,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .gg-cg, .gg-cg.is-top, .gg-cg.is-leaving, .gg-cg.is-landscape.is-top, .gg-cg.is-square.is-top, .gg-cg.is-landscape.is-leaving, .gg-cg.is-square.is-leaving, .gg-caret, .gg-cg-status, .gg-cta, .gg-pager-btn.is-pulse > svg { animation: none; }
-  .gg-box, .gg-more, .gg-bottom, .gg-vignette, .gg-cg.is-landscape, .gg-cg.is-square { transition: none; }
+  .gg-box, .gg-more, .gg-bottom, .gg-vignette, .gg-cg.is-landscape, .gg-cg.is-square, .gg-cg-viewport.is-animating { transition: none; }
 }
 
 /* ============================ Wiki Peek Sheet ============================ */
