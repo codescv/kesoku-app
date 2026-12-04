@@ -6,7 +6,7 @@
 
 export type StreamBlock =
   | { kind: 'text'; text: string }
-  | { kind: 'bilingual'; closed: boolean; ja?: string; zh?: string; speaker?: string }
+  | { kind: 'bilingual'; closed: boolean; ja?: string; ruby?: string; zh?: string; speaker?: string }
   | { kind: 'card'; closed: boolean; cardKind?: string; title?: string }
   | { kind: 'ui'; closed: boolean }
   | { kind: 'code'; closed: boolean; lang: string; text: string }
@@ -108,7 +108,7 @@ export function parseStreaming(src: string): StreamBlock[] {
       if (SPECIAL.has(lang)) {
         if (lang === 'bilingual') {
           const y = readYamlScalars(text);
-          blocks.push({ kind: 'bilingual', closed, ja: y.ja ?? y.ja_plain, zh: y.zh, speaker: y.speaker });
+          blocks.push({ kind: 'bilingual', closed, ja: y.ja ?? y.ja_plain, ...(y.ruby ? { ruby: y.ruby } : {}), zh: y.zh, speaker: y.speaker });
         } else if (lang === 'card') {
           const y = readYamlScalars(text);
           blocks.push({ kind: 'card', closed, cardKind: y.kind, title: y.title });

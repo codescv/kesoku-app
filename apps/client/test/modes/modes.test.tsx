@@ -207,13 +207,14 @@ describe('GalgameStage', () => {
     expect(body.textContent).not.toContain('ja:');
   });
 
-  it('falls back to a gradient without CG; the log button exits; zh line toggles; policy badge changes policy', () => {
+  it('falls back to a gradient without CG; the log button exits; zh line stays visible; policy badge changes policy', () => {
     const { props } = stage({ items: [assistant('x', [{ type: 'bilingual', ja_plain: 'こんにちは', zh: '你好' } as Segment])] });
     expect(screen.getByTestId('gg-fallback')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '返回气泡流' }));
     expect(props.onExit).toHaveBeenCalled();
     fireEvent.click(screen.getByText('你好'));
-    expect(screen.getByText('译文')).toBeTruthy();
+    expect(screen.queryByText('译文')).toBeNull();
+    expect(screen.getByText('你好')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '记忆：确认' }));
     fireEvent.click(screen.getByRole('radio', { name: '忽略' }));
     expect(props.onPolicyChange).toHaveBeenCalledWith('isolated');

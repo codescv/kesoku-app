@@ -115,7 +115,15 @@ export function fromRubySpec(plain: string, spec: RubySpecInput): RubyPart[] {
   if (spec == null) return parseRubyNotation(plain);
   if (typeof spec === 'string') {
     const parsed = parseRubyNotation(spec);
-    return parsed.some((p) => p.rt) ? parsed : parseRubyNotation(plain);
+    if (parsed.some((p) => !!p.rt)) {
+      if (!plain || partsToPlain(parsed) === plain) return parsed;
+      const aligned = alignRuby(
+        plain,
+        parsed.filter((p): p is RubyPart & { rt: string } => !!p.rt).map((p) => ({ base: p.base, rt: p.rt })),
+      );
+      return aligned.some((p) => !!p.rt) ? aligned : parsed;
+    }
+    return parseRubyNotation(plain);
   }
   if (Array.isArray(spec)) {
     const pairs = spec.map((p) => (Array.isArray(p) ? { base: p[0], rt: p[1] } : { base: String(p.base ?? ''), rt: p.rt ? String(p.rt) : undefined }));
@@ -132,20 +140,25 @@ export interface BilingualRubySource {
   ruby_parts?: Array<{ base: string; rt?: string }>;
 }
 
-/** Preference: engine `ruby_parts` → explicit `ruby` spec → `漢字(かな)` in `ja` → notation in `ja_plain`. */
+/** Preference: annotated engine `ruby_parts` → explicit `ruby` spec → `漢字(かな)` in `ja` → unannotated `ruby_parts`/notation in `ja_plain`. */
 export function resolveRubyParts(seg: BilingualRubySource): RubyPart[] {
-  if (Array.isArray(seg.ruby_parts) && seg.ruby_parts.length) {
-    return seg.ruby_parts
-      .filter((p) => p && typeof p.base === 'string')
-      .map((p) => (p.rt ? { base: p.base, rt: String(p.rt) } : { base: p.base }));
-  }
+  const normalized =
+    Array.isArray(seg.ruby_parts) && seg.ruby_parts.length
+      ? seg.ruby_parts
+          .filter((p) => p && typeof p.base === 'string')
+          .map((p) => (p.rt ? { base: p.base, rt: String(p.rt) } : { base: p.base }))
+      : [];
+  if (normalized.some((p) => !!p.rt)) return normalized;
   const plain = seg.ja_plain ?? stripRubyNotation(seg.ja ?? '');
-  if (seg.ruby != null) return fromRubySpec(plain, seg.ruby);
+  if (seg.ruby != null) {
+    const fromSpec = fromRubySpec(plain, seg.ruby);
+    if (fromSpec.some((p) => !!p.rt)) return fromSpec;
+  }
   if (seg.ja) {
     const parts = parseRubyNotation(seg.ja);
     if (parts.some((p) => p.rt)) return parts;
   }
-  return parseRubyNotation(plain);
+  return normalized.length ? normalized : parseRubyNotation(plain);
 }
 
 export function partsToPlain(parts: RubyPart[]): string {

@@ -58,6 +58,37 @@ describe('explicit ruby specs', () => {
     expect(resolveRubyParts({ ja_plain: '今日', ja: '今日(きょう)' })).toEqual([{ base: '今日', rt: 'きょう' }]);
     expect(resolveRubyParts({ ja: '今日(きょう)は' })).toEqual([{ base: '今日', rt: 'きょう' }, { base: 'は' }]);
   });
+  it('falls back from unannotated ruby_parts to HTML <ruby> in seg.ruby (even with partial ja mismatch)', () => {
+    expect(
+      resolveRubyParts({
+        ja_plain: 'ちょっと、山の上は寒い',
+        ruby_parts: [{ base: 'ちょっと、山の上は寒い' }],
+        ruby: 'ちょっと、<ruby>山<rt>やま</rt></ruby>の<ruby>上<rt>うえ</rt></ruby>は<ruby>寒<rt>さむ</rt></ruby>い',
+      }),
+    ).toEqual([
+      { base: 'ちょっと、' },
+      { base: '山', rt: 'やま' },
+      { base: 'の' },
+      { base: '上', rt: 'うえ' },
+      { base: 'は' },
+      { base: '寒', rt: 'さむ' },
+      { base: 'い' },
+    ]);
+    expect(
+      resolveRubyParts({
+        ja_plain: '暖かい……シャオジャン、足、冷たい？',
+        ruby_parts: [{ base: '暖かい……シャオジャン、足、冷たい？' }],
+        ruby: '<ruby>暖<rt>あたた</rt></ruby>かい……<ruby>小張<rt>シャオジャン</rt></ruby>、<ruby>足<rt>あし</rt></ruby>、<ruby>冷<rt>つめ</rt></ruby>たい？',
+      }),
+    ).toEqual([
+      { base: '暖', rt: 'あたた' },
+      { base: 'かい……シャオジャン、' },
+      { base: '足', rt: 'あし' },
+      { base: '、' },
+      { base: '冷', rt: 'つめ' },
+      { base: 'たい？' },
+    ]);
+  });
 });
 
 describe('<RubyText>', () => {

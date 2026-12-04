@@ -142,12 +142,50 @@ describe('GalgameStage · no chrome glyphs', () => {
     fireEvent.click(cta()!);
     const glyphs = /[\p{Extended_Pictographic}←▾▴▸✦]/u;
     expect(stageEl().textContent).not.toMatch(glyphs);
-    // Collapsed translation toggle uses an icon, not a glyph.
-    fireEvent.click(screen.getByText('可以再陪我一会儿吗？', { selector: '.gg-zh' }));
-    const zh = document.querySelector('.gg-zh.is-collapsed')!;
-    expect(zh.textContent?.trim()).toBe('译文');
-    expect(zh.querySelector('[data-ui-icon="chevron-right"]')).toBeTruthy();
+    // Chinese translation is always shown and never collapses on click; clicking it bubbles to flip pages.
+    const zh = screen.getByText('可以再陪我一会儿吗？', { selector: '.gg-zh' });
+    fireEvent.click(zh);
+    expect(document.querySelector('.gg-zh.is-collapsed')).toBeNull();
+    expect(screen.getByText('可以再陪我一会儿吗？', { selector: '.gg-zh' })).toBeTruthy();
     expect(stageEl().textContent).not.toMatch(glyphs);
+  });
+
+  it('2b. clicking .gg-zh turns pages and HTML <ruby> in seg.ruby renders furigana in both Speech and Recap', () => {
+    stage({
+      items: [
+        assistant('a-ruby', [
+          narration('傍晚的风从山坡吹过。'),
+          narration('远处传来柔和的晚钟声。'),
+          {
+            type: 'bilingual',
+            ja: 'ちょっと、山の上は寒い',
+            ja_plain: 'ちょっと、山の上は寒い',
+            ruby: 'ちょっと、<ruby>山<rt>やま</rt></ruby>の<ruby>上<rt>うえ</rt></ruby>は<ruby>寒<rt>さむ</rt></ruby>い',
+            ruby_parts: [{ base: 'ちょっと、山の上は寒い' }],
+            zh: '喂，山上有点冷呢。',
+          },
+          question(['继续', '回去']),
+        ]),
+      ],
+    });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 3');
+    // Speech page has real <ruby>/<rt> from seg.ruby even when ruby_parts lacked rt, and clicking .gg-zh bubbles to turn pages.
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 3');
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3 / 3');
+    const speechRts = [...document.querySelectorAll('.gg-page.is-active .gg-speech rt')].map((n) => n.textContent);
+    expect(speechRts).toEqual(['やま', 'うえ', 'さむ']);
+    const zh = document.querySelector<HTMLElement>('.gg-page.is-active .gg-zh')!;
+    const body = screen.getByTestId('gg-box-body');
+    vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 300, width: 300, top: 0, bottom: 160, height: 160, x: 0, y: 0, toJSON: () => {} });
+    fireEvent.click(zh, { clientX: 60 });
+    expect(document.querySelector('.gg-zh.is-collapsed')).toBeNull();
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 3');
+    // Choice Recap also preserves furigana.
+    fireEvent.click(cta()!);
+    const recapRts = [...document.querySelectorAll('.gg-recap-ja rt')].map((n) => n.textContent);
+    expect(recapRts).toEqual(['やま', 'うえ', 'さむ']);
   });
 });
 

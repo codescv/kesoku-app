@@ -62,6 +62,7 @@ export function StreamingPreview({ preview, name, toolTitle }: { preview: Stream
             );
           case 'bilingual': {
             const zhContent = b.zh ? renderLinesWithBreaks(b.zh) : '';
+            const jaSource = b.ruby || b.ja || '';
             return (
               <div key={i} className="k-bi is-skeleton">
                 {b.speaker && (
@@ -69,9 +70,9 @@ export function StreamingPreview({ preview, name, toolTitle }: { preview: Stream
                     <span className="k-bi-speaker">{b.speaker}</span>
                   </div>
                 )}
-                {b.ja ? (
+                {jaSource ? (
                   <div className="k-bi-ja">
-                    <RubyText parts={parseRubyNotation(b.ja)} />
+                    <RubyText parts={parseRubyNotation(jaSource)} />
                   </div>
                 ) : (
                   <CardSkeleton title={tr('stream.generatingJa')} />

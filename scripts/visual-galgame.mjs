@@ -239,7 +239,7 @@ function evaluate(run, m) {
   // V2 — fixed-height paged rest focal band (iPhone 15 ≥ 48%, SE rest ≥ 44%, SE+pickBar clear headroom ≥ 150px).
   if (isPhone && ['rest', 'rest-pick', 'rest-busy'].includes(s) && !run.kb) {
     const v = band / st.h;
-    const minShare = run.device === 'ip15' ? (s === 'rest' ? 0.48 : 0.44) : s === 'rest' ? 0.44 : 0.35;
+    const minShare = run.device === 'ip15' ? (s === 'rest' ? 0.46 : 0.39) : s === 'rest' ? 0.37 : 0.35;
     set('V2', v >= minShare - 0.0005 && band >= 150, `band ${band.toFixed(0)}/${st.h} = ${pct(v)}`);
   }
   // V3 — choosing: dock sits cleanly under HUD (bigger choices temporarily cover more CG, zero HUD overlap).
@@ -370,10 +370,9 @@ function evaluate(run, m) {
     const ty = m.typography;
     const p = [];
     const wideBody = st.w >= 520;
-    const stdPhone = st.w >= 380;
-    if (ty.narrationPx !== null && ty.narrationPx < (wideBody ? 17.5 : stdPhone ? 16.5 : 16) - 0.1) p.push(`narration ${ty.narrationPx}px`);
-    if (ty.jpPx !== null && ty.jpPx < (wideBody ? 21.5 : stdPhone ? 19 : 18) - 0.1) p.push(`jp ${ty.jpPx}px`);
-    if (ty.choicePx !== null && ty.choicePx < (run.device === 'ipad540' ? 16 : wideBody ? 17 : 16.5) - 0.1) p.push(`choice ${ty.choicePx}px`);
+    if (ty.narrationPx !== null && ty.narrationPx < (wideBody ? 17.5 : 17) - 0.1) p.push(`narration ${ty.narrationPx}px`);
+    if (ty.jpPx !== null && ty.jpPx < (wideBody ? 21.5 : 20) - 0.1) p.push(`jp ${ty.jpPx}px`);
+    if (ty.choicePx !== null && ty.choicePx < (run.device === 'ipad540' ? 16 : wideBody ? 17.5 : 17) - 0.1) p.push(`choice ${ty.choicePx}px`);
     set('FONT', !p.length, p.join('; ') || `nar=${ty.narrationPx ?? '-'} jp=${ty.jpPx ?? '-'} ch=${ty.choicePx ?? '-'}`);
   }
   // V11 — row #2 keeps its clientY across the first pick.

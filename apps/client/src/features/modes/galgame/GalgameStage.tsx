@@ -13,7 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import type { BilingualSegment, FileSegment, LexToken, MemoryPolicy, Segment } from '@kesoku/protocol';
 import { PolicyBadge, SceneChips } from '@kesoku/hud';
-import { RubyText, Sheet, UiIcon, VoicePill, parseRubyNotation, resolveRubyParts, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
+import { RubyText, Sheet, UiIcon, VoicePill, parseRubyNotation, resolveRubyParts, stripRubyNotation, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
 import type { ChatItem, StreamPreview } from '../../../lib/types';
 import { explainLexical, useLexicalPrefetch } from '../../../lib/lexical';
 import { useStore } from '../../../lib/store';
@@ -267,8 +267,6 @@ function Speech({
   speaker,
   showSpeaker,
   showVoice,
-  zhOpen,
-  onToggleZh,
   onOpenLex,
   onLexOpenChange,
   lexCloseTick = 0,
@@ -278,8 +276,6 @@ function Speech({
   speaker: string;
   showSpeaker: boolean;
   showVoice: boolean;
-  zhOpen: boolean;
-  onToggleZh: () => void;
   onOpenLex?: () => void;
   /** Reports when this line's LexCard opens / closes (the stage enters reading mode while one is open). */
   onLexOpenChange?: (open: boolean) => void;
@@ -391,25 +387,7 @@ function Speech({
       <div className="gg-line">
         <RubyText parts={units} onPartClick={onPart} activeIndex={active} />
       </div>
-      {zhContent && (
-        <button
-          type="button"
-          className={'gg-zh' + (zhOpen ? '' : ' is-collapsed')}
-          aria-expanded={zhOpen}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleZh();
-          }}
-        >
-          {zhOpen ? (
-            zhContent
-          ) : (
-            <>
-              <UiIcon name="chevron-right" size={13} className="gg-zh-chev" /> {t('galgame.zhToggle')}
-            </>
-          )}
-        </button>
-      )}
+      {zhContent && <div className="gg-zh">{zhContent}</div>}
       {lex && (
         <div ref={lexRef} className="gg-lex" onClick={(e) => e.stopPropagation()}>
           <LexCard token={lex} onClose={() => (setActiveAt(null), setLex(null))} />
@@ -428,7 +406,7 @@ function stripQuotes(s: string): string {
 function StreamingBody({ text, speaker }: { text: string; speaker: string }) {
   const blocks = useMemo(() => parseStreaming(text).filter((b) => (b.kind === 'text' ? !!b.text.trim() : b.kind === 'bilingual')), [text]);
   const last = blocks[blocks.length - 1];
-  const lastText = !last ? '' : last.kind === 'text' ? last.text.trim() : last.kind === 'bilingual' ? stripQuotes(last.ja ?? '') : '';
+  const lastText = !last ? '' : last.kind === 'text' ? last.text.trim() : last.kind === 'bilingual' ? stripRubyNotation(stripQuotes(last.ja ?? last.ruby ?? '')) : '';
   const typed = useTypewriter(lastText);
   return (
     <>
@@ -446,7 +424,7 @@ function StreamingBody({ text, speaker }: { text: string; speaker: string }) {
             </div>
           );
         if (b.kind !== 'bilingual') return null;
-        const ja = stripQuotes(b.ja ?? '');
+        const jaSource = stripQuotes((b.ruby && b.ruby.trim()) || b.ja || '');
         const zhContent = b.closed && b.zh ? renderLinesWithBreaks(b.zh) : '';
         return (
           <div key={i} className="gg-speech">
@@ -456,7 +434,7 @@ function StreamingBody({ text, speaker }: { text: string; speaker: string }) {
               </div>
             )}
             <div className={'gg-line' + (isLast ? ' is-typing' : '')} lang="ja">
-              {isLast ? typed : <RubyText parts={parseRubyNotation(ja)} />}
+              {isLast ? typed : <RubyText parts={parseRubyNotation(jaSource)} />}
               {isLast && <span className="gg-caret" aria-hidden />}
             </div>
             {zhContent && <div className="gg-zh is-static">{zhContent}</div>}
@@ -495,13 +473,10 @@ function Recap({ turn, prompt, onBack }: { turn: TurnInfo; prompt: string; onBac
   }
   let body: ReactNode = null;
   if (line) {
-    const ja = resolveRubyParts(line)
-      .map((p) => p.base)
-      .join('');
     body = (
       <>
         <div className="gg-recap-ja" lang="ja">
-          {ja}
+          <RubyText parts={resolveRubyParts(line)} />
         </div>
         {line.zh && <div className="gg-recap-zh">{renderLinesWithBreaks(line.zh)}</div>}
       </>
@@ -595,7 +570,6 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   const [lexCloseTick, setLexCloseTick] = useState(0);
   const [srText, setSrText] = useState('');
   const [focusNonce, setFocusNonce] = useState(0);
-  const [zhClosed, setZhClosed] = useState<Record<number, boolean>>({});
   const dismissOnly = useRef(false);
   const press = useRef<{ x: number; y: number } | null>(null);
   const suppressTap = useRef(false);
@@ -658,8 +632,6 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   const safePage = pages.length ? Math.min(page, pages.length - 1) : 0;
   const activePage = pages[safePage];
   const showPager = !qOnly && !streaming && !isWaiting && !expanded && pages.length > 1;
-
-  useEffect(() => setZhClosed({}), [turn?.item.key]);
 
   // Question changed or closed: back to the story face. Focus moves only if it was inside the face.
   const prevQid = useRef(qid);
@@ -1101,8 +1073,6 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
                           speaker={p.speaker}
                           showSpeaker={fullScene && p.showSpeaker}
                           showVoice={p.showVoice}
-                          zhOpen={!zhClosed[p.segIndex]}
-                          onToggleZh={() => setZhClosed((z) => ({ ...z, [p.segIndex]: !z[p.segIndex] }))}
                           onLexOpenChange={onLexOpenChange}
                           lexCloseTick={lexCloseTick}
                         />
