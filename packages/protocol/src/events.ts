@@ -100,6 +100,17 @@ export const ClientToEngine = {
     fusion: z.boolean().optional(),
     transform_prompt: z.string().max(2000).optional(),
   }),
+  'party.update': z
+    .object({
+      session_id: sid,
+      action: z.enum(['deploy', 'bench', 'swap']),
+      member: z.string().min(1).max(120),
+      replace_member: z.string().min(1).max(120).optional(),
+      to_role: z.enum(['reserve', 'support']).optional(),
+    })
+    .refine((v) => v.action !== 'swap' || Boolean(v.replace_member && v.replace_member !== v.member), {
+      message: 'swap requires distinct replace_member',
+    }),
   'model.set': z.object({ session_id: sid, llm_override: LlmOverrideSchema.nullable() }),
   'role.set': z.object({ session_id: sid, role: z.string().min(1).max(32) }),
   'memory.list': z.object({ role: z.string() }),
@@ -347,6 +358,16 @@ export const EngineToClient = {
   'mode.defaults.set.result': z.object({ mode_id: z.string(), prefs: z.record(z.unknown()) }).passthrough(),
   'character.list.result': z.object({ characters: z.array(RegisteredCharacterSchema) }).passthrough(),
   'roster.update.result': z.object({ session_id: z.string(), key: z.string(), member: z.record(z.unknown()) }).passthrough(),
+  'party.update.result': z
+    .object({
+      ok: z.literal(true),
+      session_id: z.string(),
+      members: z.record(z.unknown()),
+      active_party: z.array(z.string()).optional(),
+      reserve_party: z.array(z.string()).optional(),
+      support_party: z.array(z.string()).optional(),
+    })
+    .passthrough(),
   'model.set.result': z.object({ ok: z.literal(true), llm_override: LlmOverrideSchema.nullable() }).passthrough(),
   'role.set.result': z.object({ ok: z.literal(true), role: z.string() }).passthrough(),
   'memory.list.result': z.object({ role: z.string(), files: z.array(MemoryFileSchema), pinned_count: z.number().int().optional() }).passthrough(),

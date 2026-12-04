@@ -414,6 +414,43 @@
 .km-combo-row { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 13px; }
 .km-combo-row b { min-width: 0; overflow-wrap: anywhere; }
 
+.km-party-head-actions { display: inline-flex; align-items: center; gap: 6px; }
+.km-party-slots { font-variant-numeric: tabular-nums; font-weight: 800; }
+.km-party-manage-btn { display: inline-flex; align-items: center; gap: 4px; }
+.km-fighter-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap;
+  padding-top: 2px;
+}
+.km-party-sheet-portal > .k-sheet-root { z-index: 70; }
+.km-swap-body { display: flex; flex-direction: column; gap: 10px; }
+.km-inline-warn { background: color-mix(in srgb, var(--warn, #d97706) 14%, transparent); border: 1px solid color-mix(in srgb, var(--warn, #d97706) 42%, transparent); color: var(--ink); }
+.km-swap-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 9px 12px; border-radius: 12px;
+  background: var(--accent-soft); border: 1.5px solid var(--accent); color: var(--ink);
+  font-size: 13px; font-weight: 800; line-height: 1.4;
+}
+.km-swap-banner-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.km-swap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.km-swap-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 9px 11px; border-radius: 12px; background: var(--subcard); border: 1.5px solid var(--line);
+}
+.km-swap-row.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+.km-swap-row.is-target { border-color: color-mix(in srgb, var(--primary) 55%, var(--line)); }
+.km-swap-row-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 140px; }
+.km-swap-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 15px; }
+.km-swap-row-hp { font: 700 12.5px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.km-swap-row-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+
+@media (pointer: coarse) {
+  .km-party-manage-btn,
+  .km-fighter-actions .km-btn-sm,
+  .km-swap-body .km-btn-sm {
+    min-height: 32px;
+  }
+}
+
 .km-dex-pinned { display: flex; flex-direction: column; gap: 8px; }
 .km-dex-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 18px; }
 .km-dex-hist-btn { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 6px 10px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--subcard); color: var(--ink); font: inherit; cursor: pointer; text-align: left; }

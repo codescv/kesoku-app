@@ -24,6 +24,7 @@ export function makeCardContext(sessionId: string, messageId: string, modeId: st
     setModeDefaults: (mid, prefs) => kesoku.setModeDefaults(mid, prefs),
     listCharacters: () => kesoku.listCharacters(),
     updateRoster: (patch) => kesoku.updateRoster(sessionId, patch),
+    updateParty: (patch) => kesoku.updateParty(sessionId, patch),
     speak: (text, lang) => {
       // Only ever invoked from a user tap (▶ 朗读).
       if (useStore.getState().settings.ttsEngine === 'server') {

@@ -33,14 +33,14 @@ import { createFrameBatcher } from '../features/stream/previewBuffer';
 import { KesokuSocket, RpcError, type SocketStatus } from './ws';
 import { actions, getState, useStore } from './store';
 import type { ChatItem } from './types';
-import type { MediaRef, ResolveMediaOptions, RosterUpdatePatch } from '../features/cards/types';
+import type { MediaRef, PartyUpdatePatch, ResolveMediaOptions, RosterUpdatePatch } from '../features/cards/types';
 import { translatorStartPrefs } from './translatorPrefs';
 import { formatPickedMessage } from './pick';
 import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.48';
+export const APP_VERSION = '0.1.49';
 
 type Payload = Record<string, unknown>;
 
@@ -658,6 +658,21 @@ export const kesoku = {
     const res = await kesoku.rpc<EngineToClientPayload<'roster.update.result'>>('roster.update', payload, { session_id: sessionId });
     if (res?.member && typeof res.member === 'object') {
       actions.setRosterMember(sessionId, res.key || patch.key, res.member);
+    }
+    return res;
+  },
+
+  async updateParty(sessionId: string, patch: PartyUpdatePatch): Promise<EngineToClientPayload<'party.update.result'>> {
+    const payload: Payload = {
+      session_id: sessionId,
+      action: patch.action,
+      member: patch.member,
+    };
+    if (patch.replace_member !== undefined) payload.replace_member = patch.replace_member;
+    if (patch.to_role !== undefined) payload.to_role = patch.to_role;
+    const res = await kesoku.rpc<EngineToClientPayload<'party.update.result'>>('party.update', payload, { session_id: sessionId });
+    if (res?.members && typeof res.members === 'object') {
+      actions.setPartyMembers(sessionId, res.members);
     }
     return res;
   },

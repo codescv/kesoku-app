@@ -257,6 +257,37 @@ describe('client API', () => {
     );
     const roster = useStore.getState().stateFiles[S]['game/roster.json'] as { members: Record<string, unknown> };
     expect(roster.members['角色甲']).toEqual(updatedMember);
+
+    useStore.setState({
+      stateFiles: {
+        [S]: {
+          'game/party.json': {
+            combo: 1,
+            members: { 主角: { role: 'player' }, 乙: { role: 'active' }, 丙: { role: 'reserve' } },
+          },
+        },
+      },
+    });
+    const nextMembers = { 主角: { role: 'player' }, 乙: { role: 'reserve' }, 丙: { role: 'active' } };
+    rpc.mockResolvedValueOnce(
+      makeEnvelope('party.update.result', {
+        ok: true,
+        session_id: S,
+        members: nextMembers,
+        active_party: ['主角', '丙'],
+        reserve_party: ['乙'],
+        support_party: [],
+      }),
+    );
+    await kesoku.updateParty(S, { action: 'swap', member: '丙', replace_member: '乙', to_role: 'reserve' });
+    expect(rpc).toHaveBeenLastCalledWith(
+      'party.update',
+      { session_id: S, action: 'swap', member: '丙', replace_member: '乙', to_role: 'reserve' },
+      { session_id: S },
+    );
+    const partyAfter = useStore.getState().stateFiles[S]['game/party.json'] as { combo: number; members: Record<string, unknown> };
+    expect(partyAfter.combo).toBe(1);
+    expect(partyAfter.members).toEqual(nextMembers);
   });
 
   it('refreshAll fetches mode.defaults.get and ignores failures on older engines', async () => {

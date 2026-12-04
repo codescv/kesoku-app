@@ -1082,4 +1082,182 @@ describe('ModePanel', () => {
       useStore.setState({ characters: [] });
     }
   });
+
+  it('party panel supports inline deploy/bench/support and header swap sheet across phases', async () => {
+    const updateParty = vi.fn(async () => ({ ok: true, session_id: 's1', members: {} }));
+    const toast = vi.fn();
+    const ctx = makeCtx({ updateParty, toast });
+    const games = (phase: string) => ({ instances: [{ game: 'trpg', active: true, slots: { phase: { value: phase } } }] });
+
+    const campParty = {
+      members: {
+        主角: { hp: 24, max_hp: 24, role: 'player' },
+        乙: { hp: 18, max_hp: 18, role: 'active' },
+        丙: { hp: 20, max_hp: 20, role: 'reserve' },
+        丁: { hp: 15, max_hp: 15, role: 'support' },
+      },
+    };
+    const { rerender } = render(
+      <ModePanel
+        panel="party"
+        stateFiles={{ 'game/games.json': games('camp'), 'game/party.json': campParty, 'game/base.json': { name: '老茶馆' } }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+
+    // Header shows 2/4 slot badge and swap button.
+    expect(screen.getByLabelText('参战名额 2/4').textContent).toBe('2/4');
+    expect(screen.getByRole('button', { name: '换人' })).toBeTruthy();
+
+    // Player is locked (no replace/bench button on card).
+    expect(screen.queryByRole('button', { name: '替换 主角' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '下场 主角' })).toBeNull();
+
+    // Inline 1-tap deploy from reserve (<4 slots).
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '上场 丙' }));
+    });
+    expect(updateParty).toHaveBeenCalledWith({ action: 'deploy', member: '丙' });
+    expect(toast).toHaveBeenCalledWith('丙 已上场');
+
+    // Inline 1-tap deploy and bench on support teammate.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '上场 丁' }));
+    });
+    expect(updateParty).toHaveBeenCalledWith({ action: 'deploy', member: '丁' });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '下场 丁' }));
+    });
+    expect(updateParty).toHaveBeenCalledWith({ action: 'bench', member: '丁', to_role: 'reserve' });
+    expect(toast).toHaveBeenCalledWith('丁 已下场');
+
+    // Inline bench on active teammate.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '下场 乙' }));
+    });
+    expect(updateParty).toHaveBeenCalledWith({ action: 'bench', member: '乙', to_role: 'reserve' });
+
+    // Expedition phase hides reserve list in main panel and hides nothing in header swap sheet.
+    rerender(
+      <ModePanel
+        panel="party"
+        stateFiles={{ 'game/games.json': games('expedition'), 'game/party.json': campParty }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(screen.queryByRole('list', { name: '场下队友（待命）' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '换人' }));
+    const sheet = screen.getByTestId('party-swap-sheet');
+    expect(within(sheet).getByText('丙')).toBeTruthy();
+    expect(within(sheet).getByText('丁')).toBeTruthy();
+    expect(within(sheet).getByText('主角不可下场')).toBeTruthy();
+
+    // Combat phase suppresses inline card buttons on main panel, while header swap sheet stays accessible with combat notice.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    rerender(
+      <ModePanel
+        panel="party"
+        stateFiles={{
+          'game/games.json': games('combat'),
+          'game/party.json': { ...campParty, enemies: { 敌一: { hp: 30, max_hp: 30 } } },
+        }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '下场 乙' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '换人' }));
+    expect(within(screen.getByTestId('party-swap-sheet')).getByText('当前处于战斗中，建议仅在战前/休整或剧情允许时换人')).toBeTruthy();
+  });
+
+  it('party panel handles 4/4 full swaps, pendingJoin/pendingLeave, Escape isolation, busy lock, and errors', async () => {
+    let resolvePending!: (v: unknown) => void;
+    const updateParty = vi.fn(
+      () =>
+        new Promise((r) => {
+          resolvePending = r;
+        }),
+    );
+    const toast = vi.fn();
+    const ctx = makeCtx({ updateParty, toast });
+    const games = (phase: string) => ({ instances: [{ game: 'trpg', active: true, slots: { phase: { value: phase } } }] });
+
+    const fullParty = {
+      members: {
+        主角: { hp: 24, max_hp: 24, role: 'player' },
+        乙: { hp: 18, max_hp: 18, role: 'active' },
+        丙: { hp: 19, max_hp: 19, role: 'active' },
+        丁: { hp: 21, max_hp: 21, role: 'active' },
+        戊: { hp: 20, max_hp: 20, role: 'reserve' },
+      },
+    };
+    const { rerender } = render(
+      <ModePanel panel="party" stateFiles={{ 'game/games.json': games('camp'), 'game/party.json': fullParty }} modePrefs={{}} ctx={ctx} />,
+    );
+    expect(screen.getByLabelText('参战名额 4/4').textContent).toBe('4/4');
+
+    // 1. Clicking inline 上场 on reserve while 4/4 full opens swap-out picker for 戊.
+    fireEvent.click(screen.getByRole('button', { name: '上场 戊' }));
+    const sheet = screen.getByTestId('party-swap-sheet');
+    expect(within(sheet).getByTestId('party-swap-banner').textContent).toContain('戊');
+    expect(within(sheet).getByRole('button', { name: '换下 乙' })).toBeTruthy();
+
+    // Double-clicking while in-flight only dispatches one RPC (busy lock).
+    fireEvent.click(within(sheet).getByRole('button', { name: '换下 乙' }));
+    fireEvent.click(within(sheet).getByRole('button', { name: '换下 丙' }));
+    expect(updateParty).toHaveBeenCalledTimes(1);
+    expect(updateParty).toHaveBeenCalledWith({ action: 'swap', member: '戊', replace_member: '乙', to_role: 'reserve' });
+
+    await act(async () => {
+      resolvePending({ ok: true, session_id: 's1', members: {} });
+    });
+    expect(toast).toHaveBeenCalledWith('戊 已替换 乙 上场');
+
+    // 2. Escape isolation: parent window listener must NOT fire when sheet handles Escape.
+    const parentEsc = vi.fn();
+    window.addEventListener('keydown', parentEsc);
+    try {
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(parentEsc).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('party-swap-sheet')).toBeNull();
+    } finally {
+      window.removeEventListener('keydown', parentEsc);
+    }
+
+    // 3. Inline 替换 on active opens pendingLeave banner and swaps chosen reserve in; RPC error displays alert.
+    updateParty.mockRejectedValueOnce(new Error('模拟换人失败'));
+    fireEvent.click(screen.getByRole('button', { name: '替换 丙' }));
+    const sheet2 = screen.getByTestId('party-swap-sheet');
+    expect(within(sheet2).getByTestId('party-swap-banner').textContent).toContain('丙');
+    expect(within(sheet2).getByRole('button', { name: '直接下场' })).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(within(sheet2).getByRole('button', { name: '换上 戊' }));
+    });
+    expect(updateParty).toHaveBeenLastCalledWith({ action: 'swap', member: '戊', replace_member: '丙', to_role: 'reserve' });
+    expect(within(sheet2).getByRole('alert').textContent).toContain('模拟换人失败');
+
+    // Rerendering after role flips clears stale pendingLeave cleanly.
+    rerender(
+      <ModePanel
+        panel="party"
+        stateFiles={{
+          'game/games.json': games('camp'),
+          'game/party.json': {
+            members: {
+              ...fullParty.members,
+              丙: { hp: 19, max_hp: 19, role: 'reserve' },
+              戊: { hp: 20, max_hp: 20, role: 'active' },
+            },
+          },
+        }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(within(screen.getByTestId('party-swap-sheet')).queryByTestId('party-swap-banner')).toBeNull();
+  });
 });

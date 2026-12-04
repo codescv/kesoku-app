@@ -382,6 +382,45 @@ describe('roster editor & mode defaults frames', () => {
       })?.ok,
     ).toBe(true);
   });
+
+  it('validates party.update requests and results', () => {
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'deploy', member: '替补甲' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'bench', member: '队友甲', to_role: 'support' })?.ok).toBe(true);
+    expect(
+      validatePayload(ClientToEngine, 'party.update', {
+        session_id: 's1',
+        action: 'swap',
+        member: '替补甲',
+        replace_member: '队友甲',
+        to_role: 'reserve',
+      })?.ok,
+    ).toBe(true);
+
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'swap', member: '替补甲' })?.ok).toBe(false);
+    expect(
+      validatePayload(ClientToEngine, 'party.update', {
+        session_id: 's1',
+        action: 'swap',
+        member: '队友甲',
+        replace_member: '队友甲',
+      })?.ok,
+    ).toBe(false);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'deploy', member: '' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'deploy', member: 'm'.repeat(121) })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'other', member: '队友甲' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'bench', member: '队友甲', to_role: 'active' })?.ok).toBe(false);
+
+    expect(
+      validatePayload(EngineToClient, 'party.update.result', {
+        ok: true,
+        session_id: 's1',
+        members: { 主角: { role: 'player' }, 替补甲: { role: 'active' } },
+        active_party: ['主角', '替补甲'],
+        reserve_party: ['队友甲'],
+        support_party: [],
+      })?.ok,
+    ).toBe(true);
+  });
 });
 
 describe('lexical.explain prefetch & sense-group frames', () => {

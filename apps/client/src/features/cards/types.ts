@@ -9,6 +9,13 @@ export interface RosterUpdatePatch {
   transform_prompt?: string;
 }
 
+export interface PartyUpdatePatch {
+  action: 'deploy' | 'bench' | 'swap';
+  member: string;
+  replace_member?: string;
+  to_role?: 'reserve' | 'support';
+}
+
 /** Reference to a media item inside a segment / card (resolved lazily, never prefetched for audio). */
 export interface MediaRef {
   placeholder_id?: string;
@@ -65,6 +72,8 @@ export interface CardContext {
   listCharacters?: () => Promise<RegisteredCharacter[]>;
   /** Update a character entry in the current session's roster (`roster.update`). */
   updateRoster?: (patch: RosterUpdatePatch) => Promise<unknown>;
+  /** Deploy, bench, or swap teammates in the current session's party (`party.update`). */
+  updateParty?: (patch: PartyUpdatePatch) => Promise<unknown>;
   /** Native / browser TTS — only call from a user tap. */
   speak: (text: string, lang: string) => void;
   copy: (text: string) => void;

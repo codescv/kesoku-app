@@ -1,9 +1,9 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { RegisteredCharacter } from '@kesoku/protocol';
-import { HpBar, ProgressBar, Sheet, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
+import { HpBar, ProgressBar, Sheet, UiIcon, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
 import { VERSION_LABELS, comboGauge, partyCombos, resolveGameVersion, trpgPhase, type HudPanel } from '@kesoku/hud';
-import type { CardContext, RosterUpdatePatch } from '../../cards/types';
+import type { CardContext, PartyUpdatePatch, RosterUpdatePatch } from '../../cards/types';
 import { MatchupRows, TypeBadge, matchupOf } from '../../cards/pokemon';
 import { PokemonDex } from '../../cards/kinds/PokemonDex';
 import { arr, isObj, num, obj, pick, str, strList, toMediaRef, useImageUrl, type Dict } from '../../cards/util';
@@ -1099,7 +1099,7 @@ const EQUIP_TAG_STYLE: Record<EquipTag['kind'], readonly [string, MessageKey]> =
   combo: ['kc-badge-mode', 'trpg.equipTag.combo'],
 };
 
-function Fighter({ name, rec, enemy }: { name: string; rec: Dict; enemy?: boolean }) {
+function Fighter({ name, rec, enemy, actions }: { name: string; rec: Dict; enemy?: boolean; actions?: ReactNode }) {
   const t = useT();
   const locale = useLocale();
   const listSep = locale === 'en' ? ', ' : '、';
@@ -1252,20 +1252,402 @@ function Fighter({ name, rec, enemy }: { name: string; rec: Dict; enemy?: boolea
           ))}
         </div>
       )}
+      {actions && <div className="km-fighter-actions">{actions}</div>}
     </li>
   );
 }
 
+const MAX_COMBATANTS = 4;
 const FIELD_ROLE_ORDER: Record<string, number> = { player: 0, active: 1, support: 2 };
 
-function PartyPanel({ stateFiles }: { stateFiles: Record<string, unknown> }) {
+function memberDisplayName(key: string, rec?: Dict): string {
+  return (rec ? pick(rec, 'display_name', 'name') : '') || key;
+}
+
+function SwapMemberRow({
+  memberKey,
+  rec,
+  className,
+  actions,
+}: {
+  memberKey: string;
+  rec: Dict;
+  className?: string;
+  actions: ReactNode;
+}) {
   const t = useT();
+  const disp = memberDisplayName(memberKey, rec);
+  const role = pick(rec, 'role').toLowerCase();
+  const roleKey = role ? ROLE_KEYS[role] : undefined;
+  const cls = pick(rec, 'class', 'job');
+  const level = num(rec.level);
+  const hp = num(rec.hp);
+  const max = num(rec.max_hp ?? rec.hp_max) ?? hp;
+  return (
+    <li className={['km-swap-row', className].filter(Boolean).join(' ')}>
+      <div className="km-swap-row-info">
+        <div className="km-swap-row-head">
+          <b>{disp}</b>
+          {roleKey && <span className="kc-badge kc-badge-tag">{t(roleKey)}</span>}
+          {cls && <span className="kc-badge kc-badge-tag">{cls}</span>}
+          {level !== null && <span className="kc-badge kc-badge-primary">Lv {level}</span>}
+        </div>
+        {hp !== null && (
+          <div className="km-swap-row-hp">
+            HP {hp}
+            {max !== null ? `/${max}` : ''}
+          </div>
+        )}
+      </div>
+      <div className="km-swap-row-actions">{actions}</div>
+    </li>
+  );
+}
+
+interface PartySwapSheetProps {
+  open: boolean;
+  onClose: () => void;
+  combatMembers: Array<[string, Dict]>;
+  supportMembers: Array<[string, Dict]>;
+  reserveMembers: Array<[string, Dict]>;
+  combatCount: number;
+  maxCombatants: number;
+  reserveLabel: string;
+  inCombat: boolean;
+  pendingJoin: string | null;
+  pendingLeave: string | null;
+  setPendingJoin: (k: string | null) => void;
+  setPendingLeave: (k: string | null) => void;
+  busy: boolean;
+  error: string | null;
+  displayNameOf: (k: string) => string;
+  onAction: (patch: PartyUpdatePatch) => Promise<boolean>;
+}
+
+function PartySwapSheet({
+  open,
+  onClose,
+  combatMembers,
+  supportMembers,
+  reserveMembers,
+  combatCount,
+  maxCombatants,
+  reserveLabel,
+  inCombat,
+  pendingJoin,
+  pendingLeave,
+  setPendingJoin,
+  setPendingLeave,
+  busy,
+  error,
+  displayNameOf,
+  onAction,
+}: PartySwapSheetProps) {
+  const t = useT();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
+
+  const slotsFull = combatCount >= maxCombatants;
+  const hasJoinCandidates = reserveMembers.length > 0 || supportMembers.length > 0;
+  const hasSwappableActive = combatMembers.some(([, m]) => str(m.role).toLowerCase() === 'active');
+  const activeHeading = t('panel.partyActiveHeading', { count: combatCount, max: maxCombatants });
+
+  const sheetNode = (
+    <div className="km-party-sheet-portal">
+      <Sheet open={open} onClose={onClose} className="km-party-sheet" title={t('panel.partySheetTitle')}>
+        {open && (
+          <div className="km-swap-body" data-testid="party-swap-sheet">
+            {inCombat && <div className="km-inline-msg km-inline-warn">{t('panel.partyCombatNotice')}</div>}
+            {error && (
+              <div className="km-inline-msg is-err" role="alert">
+                {error}
+              </div>
+            )}
+            {pendingJoin && (
+              <div className="km-swap-banner" data-testid="party-swap-banner">
+                <span>{t('panel.partyPickLeaveHint', { name: displayNameOf(pendingJoin) })}</span>
+                <div className="km-swap-banner-actions">
+                  <button type="button" className="km-btn km-btn-sm km-btn-ghost" disabled={busy} onClick={() => setPendingJoin(null)}>
+                    {t('panel.partyCancelPick')}
+                  </button>
+                </div>
+              </div>
+            )}
+            {!pendingJoin && pendingLeave && (
+              <div className="km-swap-banner" data-testid="party-swap-banner">
+                <span>{t('panel.partyPickJoinHint', { name: displayNameOf(pendingLeave) })}</span>
+                <div className="km-swap-banner-actions">
+                  <button
+                    type="button"
+                    className="km-btn km-btn-sm km-btn-ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      void onAction({ action: 'bench', member: pendingLeave, to_role: 'reserve' }).then((ok) => {
+                        if (ok) setPendingLeave(null);
+                      })
+                    }
+                  >
+                    <UiIcon name="arrow-down" size={12} /> {t('panel.partyBenchDirect')}
+                  </button>
+                  <button type="button" className="km-btn km-btn-sm km-btn-ghost" disabled={busy} onClick={() => setPendingLeave(null)}>
+                    {t('panel.partyCancelPick')}
+                  </button>
+                </div>
+              </div>
+            )}
+            {!pendingJoin && !pendingLeave && slotsFull && hasSwappableActive && (
+              <div className="km-inline-msg">{t('panel.partySlotsFullHint', { count: combatCount, max: maxCombatants })}</div>
+            )}
+
+            <div className="km-sub">{activeHeading}</div>
+            <ul className="km-swap-list" aria-label={activeHeading}>
+              {combatMembers.map(([k, m]) => {
+                const role = str(m.role).toLowerCase();
+                const disp = memberDisplayName(k, m);
+                const isSelectedLeave = pendingLeave === k;
+                const isTarget = Boolean(pendingJoin && role === 'active');
+                return (
+                  <SwapMemberRow
+                    key={k}
+                    memberKey={k}
+                    rec={m}
+                    className={(isSelectedLeave ? 'is-selected ' : '') + (isTarget ? 'is-target' : '')}
+                    actions={
+                      role === 'player' ? (
+                        <span className="kc-badge kc-badge-tag">{t('panel.partyLockedPlayer')}</span>
+                      ) : role === 'active' ? (
+                        pendingJoin ? (
+                          <button
+                            type="button"
+                            className="km-btn km-btn-sm km-btn-primary"
+                            disabled={busy}
+                            aria-label={`${t('panel.partySwapOutBtn')} ${disp}`}
+                            onClick={() =>
+                              void onAction({ action: 'swap', member: pendingJoin, replace_member: k, to_role: 'reserve' }).then((ok) => {
+                                if (ok) setPendingJoin(null);
+                              })
+                            }
+                          >
+                            <UiIcon name="swap" size={12} /> {t('panel.partySwapOutBtn')}
+                          </button>
+                        ) : (
+                          <>
+                            {hasJoinCandidates && (
+                              <button
+                                type="button"
+                                className={'km-btn km-btn-sm ' + (isSelectedLeave ? 'km-btn-primary' : 'km-btn-ghost')}
+                                disabled={busy}
+                                aria-label={`${t('panel.partyReplaceBtn')} ${disp}`}
+                                onClick={() => {
+                                  setPendingJoin(null);
+                                  setPendingLeave(isSelectedLeave ? null : k);
+                                }}
+                              >
+                                <UiIcon name="swap" size={12} /> {t('panel.partyReplaceBtn')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="km-btn km-btn-sm km-btn-ghost"
+                              disabled={busy}
+                              aria-label={`${t('panel.partyBenchBtn')} ${disp}`}
+                              onClick={() =>
+                                void onAction({ action: 'bench', member: k, to_role: 'reserve' }).then((ok) => {
+                                  if (ok && pendingLeave === k) setPendingLeave(null);
+                                })
+                              }
+                            >
+                              <UiIcon name="arrow-down" size={12} /> {t('panel.partyBenchBtn')}
+                            </button>
+                          </>
+                        )
+                      ) : null
+                    }
+                  />
+                );
+              })}
+            </ul>
+
+            {supportMembers.length > 0 && (
+              <>
+                <div className="km-sub">{t('panel.partySupportHeading')}</div>
+                <ul className="km-swap-list" aria-label={t('panel.partySupportHeading')}>
+                  {supportMembers.map(([k, m]) => {
+                    const disp = memberDisplayName(k, m);
+                    const isSelectedJoin = pendingJoin === k;
+                    const isTarget = Boolean(pendingLeave);
+                    return (
+                      <SwapMemberRow
+                        key={k}
+                        memberKey={k}
+                        rec={m}
+                        className={(isSelectedJoin ? 'is-selected ' : '') + (isTarget ? 'is-target' : '')}
+                        actions={
+                          pendingLeave ? (
+                            <button
+                              type="button"
+                              className="km-btn km-btn-sm km-btn-primary"
+                              disabled={busy}
+                              aria-label={`${t('panel.partySwapInBtn')} ${disp}`}
+                              onClick={() =>
+                                void onAction({ action: 'swap', member: k, replace_member: pendingLeave, to_role: 'reserve' }).then((ok) => {
+                                  if (ok) setPendingLeave(null);
+                                })
+                              }
+                            >
+                              <UiIcon name="swap" size={12} /> {t('panel.partySwapInBtn')}
+                            </button>
+                          ) : (
+                            <>
+                              {!slotsFull ? (
+                                <button
+                                  type="button"
+                                  className="km-btn km-btn-sm km-btn-primary"
+                                  disabled={busy}
+                                  aria-label={`${t('panel.partyDeployBtn')} ${disp}`}
+                                  onClick={() => void onAction({ action: 'deploy', member: k })}
+                                >
+                                  <UiIcon name="arrow-up" size={12} /> {t('panel.partyDeployBtn')}
+                                </button>
+                              ) : (
+                                hasSwappableActive && (
+                                  <button
+                                    type="button"
+                                    className={'km-btn km-btn-sm ' + (isSelectedJoin ? 'km-btn-primary' : 'km-btn-ghost')}
+                                    disabled={busy}
+                                    aria-label={`${t('panel.partyReplaceInBtn')} ${disp}`}
+                                    onClick={() => {
+                                      setPendingLeave(null);
+                                      setPendingJoin(isSelectedJoin ? null : k);
+                                    }}
+                                  >
+                                    <UiIcon name="swap" size={12} /> {t('panel.partyReplaceInBtn')}
+                                  </button>
+                                )
+                              )}
+                              <button
+                                type="button"
+                                className="km-btn km-btn-sm km-btn-ghost"
+                                disabled={busy}
+                                aria-label={`${t('panel.partyBenchBtn')} ${disp}`}
+                                onClick={() =>
+                                  void onAction({ action: 'bench', member: k, to_role: 'reserve' }).then((ok) => {
+                                    if (ok && pendingJoin === k) setPendingJoin(null);
+                                  })
+                                }
+                              >
+                                <UiIcon name="arrow-down" size={12} /> {t('panel.partyBenchBtn')}
+                              </button>
+                            </>
+                          )
+                        }
+                      />
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+
+            <div className="km-sub">{reserveLabel}</div>
+            {!reserveMembers.length ? (
+              <Empty>{t('panel.partyNoReserve')}</Empty>
+            ) : (
+              <ul className="km-swap-list" aria-label={reserveLabel}>
+                {reserveMembers.map(([k, m]) => {
+                  const disp = memberDisplayName(k, m);
+                  const isSelectedJoin = pendingJoin === k;
+                  const isTarget = Boolean(pendingLeave);
+                  return (
+                    <SwapMemberRow
+                      key={k}
+                      memberKey={k}
+                      rec={m}
+                      className={(isSelectedJoin ? 'is-selected ' : '') + (isTarget ? 'is-target' : '')}
+                      actions={
+                        pendingLeave ? (
+                          <button
+                            type="button"
+                            className="km-btn km-btn-sm km-btn-primary"
+                            disabled={busy}
+                            aria-label={`${t('panel.partySwapInBtn')} ${disp}`}
+                            onClick={() =>
+                              void onAction({ action: 'swap', member: k, replace_member: pendingLeave, to_role: 'reserve' }).then((ok) => {
+                                if (ok) setPendingLeave(null);
+                              })
+                            }
+                          >
+                            <UiIcon name="swap" size={12} /> {t('panel.partySwapInBtn')}
+                          </button>
+                        ) : !slotsFull ? (
+                          <button
+                            type="button"
+                            className="km-btn km-btn-sm km-btn-primary"
+                            disabled={busy}
+                            aria-label={`${t('panel.partyDeployBtn')} ${disp}`}
+                            onClick={() => void onAction({ action: 'deploy', member: k })}
+                          >
+                            <UiIcon name="arrow-up" size={12} /> {t('panel.partyDeployBtn')}
+                          </button>
+                        ) : hasSwappableActive ? (
+                          <button
+                            type="button"
+                            className={'km-btn km-btn-sm ' + (isSelectedJoin ? 'km-btn-primary' : 'km-btn-ghost')}
+                            disabled={busy}
+                            aria-label={`${t('panel.partyReplaceInBtn')} ${disp}`}
+                            onClick={() => {
+                              setPendingLeave(null);
+                              setPendingJoin(isSelectedJoin ? null : k);
+                            }}
+                          >
+                            <UiIcon name="swap" size={12} /> {t('panel.partyReplaceInBtn')}
+                          </button>
+                        ) : null
+                      }
+                    />
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+      </Sheet>
+    </div>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(sheetNode, document.body) : sheetNode;
+}
+
+function PartyPanel({ stateFiles, ctx }: { stateFiles: Record<string, unknown>; ctx: CardContext }) {
+  const t = useT();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [pendingJoin, setPendingJoin] = useState<string | null>(null);
+  const [pendingLeave, setPendingLeave] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const sheetOpenRef = useRef(false);
+  sheetOpenRef.current = sheetOpen;
+
   const party = file(stateFiles, 'game/party.json');
   const ledger = file(stateFiles, 'game/ledger.json');
   const base = file(stateFiles, 'game/base.json');
   const baseName = typeof base.name === 'string' ? base.name.trim() : '';
   const reserveLabel = t('panel.reserveLabel', { base: baseName || t('panel.standby') });
-  const allMembers = Object.entries(obj(party.members)).filter(([, v]) => isObj(v)) as Array<[string, Dict]>;
+  const rawMembers = obj(party.members);
+  const allMembers = Object.entries(rawMembers).filter(([, v]) => isObj(v)) as Array<[string, Dict]>;
   const activeMembers: Array<[string, Dict]> = [];
   const reserveMembers: Array<[string, Dict]> = [];
   for (const entry of allMembers) {
@@ -1279,6 +1661,77 @@ function PartyPanel({ stateFiles }: { stateFiles: Record<string, unknown> }) {
     const rb = FIELD_ROLE_ORDER[str(b[1].role).toLowerCase()] ?? 1;
     return ra - rb;
   });
+
+  const combatMembers = activeMembers.filter(([, m]) => str(m.role).toLowerCase() !== 'support');
+  const supportMembers = activeMembers.filter(([, m]) => str(m.role).toLowerCase() === 'support');
+  const swappableActive = activeMembers.filter(([, m]) => str(m.role).toLowerCase() === 'active');
+  const combatCount = combatMembers.length;
+  const slotsFull = combatCount >= MAX_COMBATANTS;
+  const hasJoinCandidates = reserveMembers.length > 0 || supportMembers.length > 0;
+  const canManage = Boolean(ctx.updateParty) && (swappableActive.length > 0 || supportMembers.length > 0 || reserveMembers.length > 0);
+
+  const memberByKey = new Map(allMembers);
+  useEffect(() => {
+    if (pendingJoin) {
+      const rec = memberByKey.get(pendingJoin);
+      const role = rec ? str(rec.role).toLowerCase() : '';
+      if (role !== 'reserve' && role !== 'support') setPendingJoin(null);
+    }
+    if (pendingLeave) {
+      const rec = memberByKey.get(pendingLeave);
+      const role = rec ? str(rec.role).toLowerCase() : '';
+      if (role !== 'active') setPendingLeave(null);
+    }
+  });
+
+  const displayNameOf = (k: string) => memberDisplayName(k, memberByKey.get(k));
+
+  const runPartyAction = async (patch: PartyUpdatePatch): Promise<boolean> => {
+    if (!ctx.updateParty || busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await ctx.updateParty(patch);
+      if (patch.action === 'deploy') {
+        ctx.toast(t('panel.partyDeployedToast', { name: displayNameOf(patch.member) }));
+      } else if (patch.action === 'bench') {
+        ctx.toast(t('panel.partyBenchedToast', { name: displayNameOf(patch.member) }));
+      } else if (patch.action === 'swap' && patch.replace_member) {
+        ctx.toast(
+          t('panel.partySwappedToast', {
+            join: displayNameOf(patch.member),
+            leave: displayNameOf(patch.replace_member),
+          }),
+        );
+      }
+      return true;
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message.trim() : '';
+      const msg = detail || t('panel.partyUpdateFailed');
+      setError(msg);
+      if (!sheetOpenRef.current) ctx.toast(msg);
+      return false;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const openManageSheet = (opts?: { join?: string | null; leave?: string | null }) => {
+    setError(null);
+    setPendingJoin(opts?.join ?? null);
+    setPendingLeave(opts?.leave ?? null);
+    setSheetOpen(true);
+  };
+
+  const closeManageSheet = () => {
+    setSheetOpen(false);
+    setPendingJoin(null);
+    setPendingLeave(null);
+    setError(null);
+  };
+
   const enemies = Object.entries(obj(party.enemies)).filter(([, v]) => isObj(v)) as Array<[string, Dict]>;
   const phase = trpgPhase(stateFiles);
   const inCamp = phase === 'camp';
@@ -1289,13 +1742,106 @@ function PartyPanel({ stateFiles }: { stateFiles: Record<string, unknown> }) {
   const gold = num(obj(ledger.global).gold ?? party.gold);
   const combos = partyCombos(party);
   const gauge = comboGauge(party);
+
+  const inlineActions = (k: string, m: Dict): ReactNode => {
+    if (!canManage || inCombat) return null;
+    const role = str(m.role).toLowerCase();
+    const disp = memberDisplayName(k, m);
+    if (role === 'active') {
+      return (
+        <>
+          {hasJoinCandidates && (
+            <button
+              type="button"
+              className="km-btn km-btn-sm km-btn-ghost"
+              disabled={busy}
+              aria-label={`${t('panel.partyReplaceBtn')} ${disp}`}
+              onClick={() => openManageSheet({ leave: k })}
+            >
+              <UiIcon name="swap" size={12} /> {t('panel.partyReplaceBtn')}
+            </button>
+          )}
+          <button
+            type="button"
+            className="km-btn km-btn-sm km-btn-ghost"
+            disabled={busy}
+            aria-label={`${t('panel.partyBenchBtn')} ${disp}`}
+            onClick={() => void runPartyAction({ action: 'bench', member: k, to_role: 'reserve' })}
+          >
+            <UiIcon name="arrow-down" size={12} /> {t('panel.partyBenchBtn')}
+          </button>
+        </>
+      );
+    }
+    if (role === 'support') {
+      return (
+        <>
+          <button
+            type="button"
+            className="km-btn km-btn-sm km-btn-ghost"
+            disabled={busy}
+            aria-label={`${t('panel.partyDeployBtn')} ${disp}`}
+            onClick={() => {
+              if (!slotsFull) void runPartyAction({ action: 'deploy', member: k });
+              else openManageSheet({ join: swappableActive.length > 0 ? k : null });
+            }}
+          >
+            <UiIcon name="arrow-up" size={12} /> {t('panel.partyDeployBtn')}
+          </button>
+          <button
+            type="button"
+            className="km-btn km-btn-sm km-btn-ghost"
+            disabled={busy}
+            aria-label={`${t('panel.partyBenchBtn')} ${disp}`}
+            onClick={() => void runPartyAction({ action: 'bench', member: k, to_role: 'reserve' })}
+          >
+            <UiIcon name="arrow-down" size={12} /> {t('panel.partyBenchBtn')}
+          </button>
+        </>
+      );
+    }
+    if (role === 'reserve') {
+      return (
+        <button
+          type="button"
+          className="km-btn km-btn-sm km-btn-ghost"
+          disabled={busy}
+          aria-label={`${t('panel.partyDeployBtn')} ${disp}`}
+          onClick={() => {
+            if (!slotsFull) void runPartyAction({ action: 'deploy', member: k });
+            else openManageSheet({ join: swappableActive.length > 0 ? k : null });
+          }}
+        >
+          <UiIcon name="arrow-up" size={12} /> {t('panel.partyDeployBtn')}
+        </button>
+      );
+    }
+    return null;
+  };
+
+  const headerBadge = canManage ? (
+    <div className="km-party-head-actions">
+      <span className="kc-badge kc-badge-tag km-party-slots" aria-label={t('panel.partySlotsAria', { count: combatCount, max: MAX_COMBATANTS })}>
+        {combatCount}/{MAX_COMBATANTS}
+      </span>
+      <button
+        type="button"
+        className="km-roster-edit-btn km-party-manage-btn"
+        disabled={busy}
+        onClick={() => openManageSheet()}
+      >
+        <UiIcon name="swap" size={13} /> {t('panel.partySwapBtn')}
+      </button>
+    </div>
+  ) : undefined;
+
   return (
-    <Panel title={t('panel.partyTitle')} className="km-party">
+    <Panel title={t('panel.partyTitle')} badge={headerBadge} className="km-party">
       {!activeMembers.length && !showEnemies && !showReserve && <Empty>{t('panel.noParty')}</Empty>}
       {activeMembers.length > 0 && (
         <ul className="km-list" aria-label={t('panel.activeMembersAria')}>
           {activeMembers.map(([k, m]) => (
-            <Fighter key={k} name={k} rec={m} />
+            <Fighter key={k} name={k} rec={m} actions={inlineActions(k, m)} />
           ))}
         </ul>
       )}
@@ -1314,7 +1860,7 @@ function PartyPanel({ stateFiles }: { stateFiles: Record<string, unknown> }) {
           <div className="km-sub">{reserveLabel}</div>
           <ul className="km-list" aria-label={reserveLabel}>
             {reserveMembers.map(([k, m]) => (
-              <Fighter key={k} name={k} rec={m} />
+              <Fighter key={k} name={k} rec={m} actions={inlineActions(k, m)} />
             ))}
           </ul>
         </>
@@ -1356,6 +1902,27 @@ function PartyPanel({ stateFiles }: { stateFiles: Record<string, unknown> }) {
             </span>
           ))}
         </div>
+      )}
+      {canManage && (
+        <PartySwapSheet
+          open={sheetOpen}
+          onClose={closeManageSheet}
+          combatMembers={combatMembers}
+          supportMembers={supportMembers}
+          reserveMembers={reserveMembers}
+          combatCount={combatCount}
+          maxCombatants={MAX_COMBATANTS}
+          reserveLabel={reserveLabel}
+          inCombat={inCombat}
+          pendingJoin={pendingJoin}
+          pendingLeave={pendingLeave}
+          setPendingJoin={setPendingJoin}
+          setPendingLeave={setPendingLeave}
+          busy={busy}
+          error={error}
+          displayNameOf={displayNameOf}
+          onAction={runPartyAction}
+        />
       )}
     </Panel>
   );
@@ -1535,7 +2102,7 @@ function ModePanelInner({ panel, stateFiles, modePrefs, modeDefaults, ctx }: Mod
     case 'roster':
       return <RosterPanel stateFiles={sf} modePrefs={prefs} modeDefaults={modeDefaults} ctx={ctx} />;
     case 'party':
-      return <PartyPanel stateFiles={sf} />;
+      return <PartyPanel stateFiles={sf} ctx={ctx} />;
     case 'dex':
       return <DexPanel stateFiles={sf} modePrefs={prefs} ctx={ctx} />;
     case 'lesson':

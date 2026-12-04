@@ -789,6 +789,19 @@ export const actions = {
       return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
     });
   },
+  setPartyMembers(sessionId: string, members: Record<string, unknown>) {
+    set((s) => {
+      const files = { ...(s.stateFiles[sessionId] ?? {}) };
+      const rawParty = files['game/party.json'];
+      const party =
+        rawParty && typeof rawParty === 'object' && !Array.isArray(rawParty)
+          ? { ...(rawParty as Record<string, unknown>) }
+          : {};
+      party.members = { ...members };
+      files['game/party.json'] = party;
+      return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
+    });
+  },
   setLlmOverride(sid: string, o: LlmOverride | null) {
     set((s) => ({ llmOverride: { ...s.llmOverride, [sid]: o } }));
   },
