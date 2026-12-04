@@ -27,7 +27,7 @@ import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { LexCard } from '../features/segments/BilingualCard';
 import { GalgameStage, ModePanel, PeekSheet } from '../features/modes';
 import { PersonaStudio } from '../features/persona';
-import { fallbackRoleId, roleFallbackName } from '../features/persona/model';
+import { fallbackRoleId, roleFallbackName, roleShortName } from '../features/persona/model';
 import { FileBrowser } from '../features/files/FileBrowser';
 import { ToolsPanel } from '../features/tools/ToolsPanel';
 import { WorkoutPanel } from '../features/workout/WorkoutPanel';
@@ -689,7 +689,7 @@ export function Shell() {
   const roleId = session?.role ?? ui.draftRole ?? ui.roleFilter ?? fallbackRoleId(personas);
   const rolePersona = personas.find((p) => p.role_id === roleId);
   const fullRoleName = rolePersona?.display_name || roleFallbackName(roleId);
-  const roleName = fullRoleName.split(' ')[0] || fullRoleName;
+  const roleName = roleShortName(fullRoleName);
   const showLaunchpad = ui.screen === 'chat' && (ui.launchpad || !sid);
   const hasTurnActivity = Boolean((items && items.length > 0) || preview);
   const galStage = modeId === 'galgame' && ui.stageView === 'stage' && !showLaunchpad && !!sid && hasTurnActivity;

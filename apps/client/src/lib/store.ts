@@ -63,6 +63,19 @@ export interface Toast {
   tone?: 'info' | 'error';
 }
 
+export interface ComposerInsert {
+  text: string;
+  n: number;
+  /** When true, replaces Composer's current draft instead of appending (default: false). */
+  replace?: boolean;
+  /** Optional target session id; stale inserts for another session are dropped cleanly. */
+  sessionId?: string | null;
+}
+
+export type ComposerAction =
+  | { kind: 'media'; caption?: string; sessionId?: string | null; n: number }
+  | { kind: 'voice'; sessionId?: string | null; n: number };
+
 export interface ComposerQuote {
   text: string;
   speaker?: string;
@@ -134,7 +147,9 @@ export interface KesokuState {
     /** Model picked for the next new session on Launchpad before a session exists. */
     draftModel: LlmOverride | null;
     pendingMode: { sessionId: string; modeId: string; at: number } | null;
-    composerInsert: { text: string; n: number } | null;
+    composerInsert: ComposerInsert | null;
+    /** One-shot imperative action triggered for Composer (e.g. open media picker or start voice recording). */
+    composerAction: ComposerAction | null;
     /** Active text quote attached to the composer reply bar. */
     composerQuote: ComposerQuote | null;
     /** Active staged question choice(s) attached to the composer bar before sending. */
@@ -190,7 +205,7 @@ export function initialState(): KesokuState {
     avatarJobs: {},
     searchHits: [],
     settings: { ...DEFAULT_SETTINGS },
-    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerQuote: null, composerPick: null, sessionNotesId: null },
+    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerAction: null, composerQuote: null, composerPick: null, sessionNotesId: null },
     toasts: [],
   };
 }
@@ -353,10 +368,23 @@ export const actions = {
       const sessions = { ...s.sessions };
       delete sessions[id];
       const clearPick = s.ui.composerPick?.sessionId === id;
+      const clearAction = s.ui.composerAction?.sessionId === id;
+      const clearInsert = s.ui.composerInsert?.sessionId === id;
+      const uiPatch =
+        clearPick || clearAction || clearInsert
+          ? {
+              ui: {
+                ...s.ui,
+                ...(clearPick ? { composerPick: null } : {}),
+                ...(clearAction ? { composerAction: null } : {}),
+                ...(clearInsert ? { composerInsert: null } : {}),
+              },
+            }
+          : {};
       return {
         sessions,
         currentSessionId: s.currentSessionId === id ? null : s.currentSessionId,
-        ...(clearPick ? { ui: { ...s.ui, composerPick: null } } : {}),
+        ...uiPatch,
       };
     });
   },

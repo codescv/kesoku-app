@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import { UiIcon, modeMeta, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { isImageMedia, putCachedImage } from '../../lib/mediaCache';
 import { formatPickedMessage } from '../../lib/pick';
-import { actions, useStore } from '../../lib/store';
+import { actions, useStore, type ComposerAction, type ComposerInsert } from '../../lib/store';
 import { compressImage, HoldRecorder } from '../../lib/files';
 import { MediaPickerSheet, type StagedPhoto } from './MediaPickerSheet';
 import { formatQuotedMessage } from './SelectionQuote';
@@ -28,6 +28,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const [busy, setBusy] = useState(false);
   const online = useStore((s) => s.conn.status === 'online');
   const insert = useStore((s) => s.ui.composerInsert);
+  const composerAction = useStore((s) => s.ui.composerAction);
   const quote = useStore((s) => s.ui.composerQuote);
   const pick = useStore((s) => s.ui.composerPick);
   const sessionItems = useStore((s) => (sessionId ? s.items[sessionId] : undefined));
@@ -58,17 +59,48 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   sessionIdRef.current = sessionId;
   const sendingRef = useRef(false);
   const lastPickFocusRef = useRef<number>(0);
-  const lastInsertRef = useRef<{ text: string; n: number } | null>(null);
+  const lastInsertRef = useRef<ComposerInsert | null>(null);
+  const lastActionRef = useRef<ComposerAction | null>(null);
+  const prevSessionIdRef = useRef<string | null>(sessionId);
+  const startRecordingRef = useRef<() => Promise<void>>(async () => {});
+  const caretEndRef = useRef(false);
   const mountedRef = useRef(true);
   const meta = modeMeta(modeId, locale);
 
   useEffect(() => {
     if (!insert || lastInsertRef.current === insert) return;
     lastInsertRef.current = insert;
-    setText((cur) => (cur ? `${cur} ${insert.text}` : insert.text));
     actions.setUi({ composerInsert: null });
-    taRef.current?.focus();
-  }, [insert]);
+    if (readOnly) return;
+    if (insert.sessionId && insert.sessionId !== sessionId) return;
+    setText((cur) => {
+      const next = insert.replace
+        ? cur.startsWith(insert.text)
+          ? cur
+          : insert.text
+        : cur
+          ? `${cur} ${insert.text}`
+          : insert.text;
+      if (next !== cur) caretEndRef.current = true;
+      return next;
+    });
+    const ta = taRef.current;
+    if (ta) {
+      ta.focus();
+      const end = ta.value.length;
+      ta.setSelectionRange(end, end);
+    }
+  }, [insert, readOnly, sessionId]);
+
+  useLayoutEffect(() => {
+    if (!caretEndRef.current) return;
+    caretEndRef.current = false;
+    const ta = taRef.current;
+    if (ta) {
+      const end = ta.value.length;
+      ta.setSelectionRange(end, end);
+    }
+  }, [text]);
 
   useEffect(() => {
     if (!activeQuote) return;
@@ -120,6 +152,48 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
       filesRef.current.forEach((f) => URL.revokeObjectURL(f.preview));
     };
   }, []);
+
+  // Clear stale composer actions and close any open media picker when switching sessions.
+  useEffect(() => {
+    if (prevSessionIdRef.current !== sessionId) {
+      prevSessionIdRef.current = sessionId;
+      setPickerOpen(false);
+      const st = useStore.getState().ui;
+      const clearAction = Boolean(st.composerAction);
+      const clearInsert = Boolean(st.composerInsert?.sessionId && st.composerInsert.sessionId !== sessionId);
+      if (clearAction || clearInsert) {
+        actions.setUi({
+          ...(clearAction ? { composerAction: null } : {}),
+          ...(clearInsert ? { composerInsert: null } : {}),
+        });
+      }
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!composerAction || lastActionRef.current === composerAction) return;
+    // Skip if already cleared (e.g. session-switch cleanup ran first in this commit).
+    if (useStore.getState().ui.composerAction !== composerAction) {
+      lastActionRef.current = composerAction;
+      return;
+    }
+    lastActionRef.current = composerAction;
+    actions.setUi({ composerAction: null });
+    if (readOnly || !mountedRef.current) return;
+    if (composerAction.sessionId && composerAction.sessionId !== sessionId) return;
+    if (composerAction.kind === 'media') {
+      if (!busy && !recording) {
+        if (typeof composerAction.caption === 'string') {
+          setText(composerAction.caption);
+        }
+        setPickerOpen(true);
+      }
+    } else if (composerAction.kind === 'voice') {
+      if (!busy && !recording && !recRef.current && online) {
+        void startRecordingRef.current();
+      }
+    }
+  }, [composerAction, readOnly, sessionId, busy, recording, online]);
 
   useEffect(() => {
     if (!recording) return;
@@ -356,6 +430,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
       }
     }
   }
+  startRecordingRef.current = startRecording;
   function cancelRecording() {
     recRef.current?.cancel();
     recRef.current = null;
@@ -481,7 +556,10 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             rows={1}
             value={text}
             placeholder={placeholder}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              caretEndRef.current = false;
+              setText(e.target.value);
+            }}
             onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {

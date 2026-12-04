@@ -189,6 +189,12 @@ export function roleFallbackName(roleId: string | null | undefined): string {
   return roleId || t('common.aiAssistant');
 }
 
+/** Short persona name (first whitespace-delimited token, e.g. `"斋藤飞鸟 Asuka"` -> `"斋藤飞鸟"`). */
+export function roleShortName(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.split(/\s+/)[0] || trimmed;
+}
+
 /** Modes whose memory policy deviates from the defaults. */
 export function policyDeviations(
   policies: Readonly<Record<string, MemoryPolicy>>,

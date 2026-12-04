@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Attachment, LexToken, MemoryProposal } from '@kesoku/protocol';
-import { Avatar, ModeIcon, UiIcon, VoicePill, modeMeta, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
+import { Avatar, UiIcon, VoicePill, t as tGlobal, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { buildAuthoritativeMediaAliases, buildMediaAliases, getCachedImageUrl, onMediaCacheClear, onMediaCacheRevoke, peekCachedImageUrl } from '../../lib/mediaCache';
 import { actions, useStore } from '../../lib/store';
@@ -10,12 +10,13 @@ import { Markdown } from '../segments/Markdown';
 import { StreamingPreview, ThinkingPill } from '../stream/StreamingPreview';
 import { ProposalCard } from '../proposals/ProposalCard';
 import { useAvatarUrl } from '../persona/avatar';
-import { fallbackRoleId, roleAvatarRef, roleFallbackName } from '../persona/model';
+import { fallbackRoleId, roleAvatarRef, roleFallbackName, roleShortName } from '../persona/model';
 import { makeCardContext } from './cardContext';
 import { explainLexical, useLexicalPrefetch } from '../../lib/lexical';
 import { overlays } from './overlays';
 import { useIsDesktop } from '../../app/useMedia';
 import { splitUserQuote } from './SelectionQuote';
+import { ModeEmpty } from './ModeEmpty';
 
 /** Format a message timestamp (`ts` in Unix seconds or ms) as `HH:mm`, `昨天 HH:mm`, `MM-DD HH:mm`, or `YYYY-MM-DD HH:mm`. */
 export function formatMessageTime(ts: number | undefined, nowMs = Date.now()): string {
@@ -77,39 +78,6 @@ export function anchorProposals(items: ChatItem[], proposals: MemoryProposal[]):
   return { m, tail };
 }
 
-const STARTER_KEYS: Record<string, [MessageKey, MessageKey]> = {
-  chat: ['starter.chat.0', 'starter.chat.1'],
-  galgame: ['starter.galgame.0', 'starter.galgame.1'],
-  travel_companion: ['starter.travel_companion.0', 'starter.travel_companion.1'],
-  translator: ['starter.translator.0', 'starter.translator.1'],
-  jp_classroom: ['starter.jp_classroom.0', 'starter.jp_classroom.1'],
-  trpg: ['starter.trpg.0', 'starter.trpg.1'],
-  pokemon_assistant: ['starter.pokemon_assistant.0', 'starter.pokemon_assistant.1'],
-  story_theater: ['starter.story_theater.0', 'starter.story_theater.1'],
-};
-
-function ModeEmpty({ modeId, sessionId }: { modeId: string; sessionId: string }) {
-  const locale = useLocale();
-  const t = useT();
-  const m = modeMeta(modeId, locale);
-  const starters = (STARTER_KEYS[modeId] ?? STARTER_KEYS.chat).map((k) => t(k));
-  return (
-    <div className="k-mode-empty" style={{ ['--mode' as string]: m.color }}>
-      <span className="k-mode-empty-icon" aria-hidden>
-        <ModeIcon mode={m.id} size={56} />
-      </span>
-      <h2>{m.title}</h2>
-      <p>{m.subtitle}</p>
-      <div className="k-mode-empty-chips">
-        {starters.map((text) => (
-          <button key={text} type="button" className="k-choice" onClick={() => void kesoku.sendMessage(sessionId, text)}>
-            {text}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
 const EMPTY_EVENTS: never[] = [];
 
 const AUDIO_EXT_RE = /\.(m4a|webm|wav|mp3|ogg|oga|opus|aac|flac)$/i;
@@ -538,7 +506,9 @@ export function MessageList({
       }}
     >
       <div className="k-stage-inner">
-        {items.length === 0 && !preview && <ModeEmpty modeId={modeId} sessionId={sessionId} />}
+        {items.length === 0 && !preview && (
+          <ModeEmpty modeId={modeId} sessionId={sessionId} roleName={roleShortName(name)} readOnly={readOnly} />
+        )}
         {hasMore && (
           <button type="button" className="k-load-older" onClick={() => void kesoku.loadOlder(sessionId)}>
             {t('msg.loadOlder')}
