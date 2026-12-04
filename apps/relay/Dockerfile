@@ -8,7 +8,7 @@ FROM node:22-slim AS build
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
     CI=true
-RUN corepack enable
+RUN npm install -g "pnpm@^10.34.5"
 WORKDIR /repo
 
 # Manifests first for better layer caching.
