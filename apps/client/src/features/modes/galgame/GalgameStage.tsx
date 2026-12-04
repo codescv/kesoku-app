@@ -27,7 +27,8 @@ import { parseStreaming } from '../../stream/streamParser';
 import { ProposalCard } from '../../proposals/ProposalCard';
 import { overlays, useOverlays } from '../../session/overlays';
 import { StageChoices, choiceEntries, selectedIndices, useActivePick, type QuestionSeg } from './StageChoices';
-import { useDockScroll, useScrollEdges } from './dockHooks';
+import { useBodyBudget, useDockScroll, useScrollEdges } from './dockHooks';
+import { buildStoryPages, computePageBudget } from './paginate';
 
 export interface GalgameStageProps {
   items: ChatItem[];
@@ -371,7 +372,16 @@ function Speech({
 
   const zhContent = useMemo(() => (seg.zh ? renderLinesWithBreaks(seg.zh) : ''), [seg.zh]);
   return (
-    <div className="gg-speech" onClick={() => activeAt !== null && (setActiveAt(null), setLex(null))}>
+    <div
+      className="gg-speech"
+      onClick={(e) => {
+        if (activeAt !== null) {
+          e.stopPropagation();
+          setActiveAt(null);
+          setLex(null);
+        }
+      }}
+    >
       {(showSpeaker || showVoice) && (
         <div className="gg-speech-head">
           {showSpeaker ? <span className="gg-speech-name">{speaker}</span> : <span />}
@@ -538,9 +548,8 @@ function focusEl(el: HTMLElement | null | undefined): void {
 }
 
 /**
- * Immersive visual-novel stage ("single flip dock"): full-bleed CG, one 36px HUD row, and one dock whose budget
- * is a share of the lane below the HUD. On narrow, short stages the dock shows the story or the choices; on wide
- * (>=760px) or tall (>=860px) stages container queries show both inside the same dock.
+ * Immersive visual-novel stage ("single flip dock" + fixed-height paged dialogue box): full-bleed CG,
+ * one 36px HUD row, and a fixed-height paged story textbox (tap left/right to turn pages) or choices face.
  * Voice playback is strictly tap-to-play; clips are only buffered in the background.
  */
 export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicyChange, onExit, personaName }: GalgameStageProps) {
@@ -577,7 +586,9 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   );
 
   const [view, setView] = useState<DockView>('story');
-  const [expanded, setExpanded] = useState(false);
+  const [expandSource, setExpandSource] = useState<'none' | 'manual' | 'lex'>('none');
+  const expanded = expandSource !== 'none';
+  const fullScene = expandSource === 'manual';
   const [uiHidden, setUiHidden] = useState(false);
   const [memOpen, setMemOpen] = useState(false);
   const [lexOpen, setLexOpen] = useState(0);
@@ -585,10 +596,11 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   const [srText, setSrText] = useState('');
   const [focusNonce, setFocusNonce] = useState(0);
   const [zhClosed, setZhClosed] = useState<Record<number, boolean>>({});
-  const expandedByLex = useRef(false);
   const dismissOnly = useRef(false);
   const press = useRef<{ x: number; y: number } | null>(null);
   const suppressTap = useRef(false);
+  const bodyPress = useRef<{ x: number; y: number } | null>(null);
+  const bodyDragged = useRef(false);
   const focusAfter = useRef<'face' | 'cta' | null>(null);
   const faceHasFocus = useRef(false);
   const freezeRec = useRef<{ top: number; bodyH: number } | null>(null);
@@ -601,6 +613,51 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
 
   const effectiveView: DockView = qOnly ? 'choices' : hasFace ? view : 'story';
   const showBox = !!turn || streaming || isWaiting || !!question;
+
+  // ---- Story content & pagination ----
+  const segs = useMemo(() => (storyIsCurrent || !question ? (turn?.segments ?? []) : []), [storyIsCurrent, question, turn]);
+  const speeches = useMemo(() => segs.filter((s): s is BilingualSegment => s.type === 'bilingual'), [segs]);
+  const firstSpeech = speeches[0];
+  const speaker = resolveSpeaker(firstSpeech?.speaker, turn?.item, personaName);
+  const roleName = resolveSpeaker(undefined, turn?.item, personaName);
+  const voicedSpeeches = speeches.filter(hasVoice);
+  const headerVoiceSeg =
+    speeches.length === 1 && hasVoice(speeches[0])
+      ? speeches[0]
+      : voicedSpeeches.length === 1 && resolveSpeaker(voicedSpeeches[0].speaker, turn?.item, personaName) === speaker
+        ? voicedSpeeches[0]
+        : null;
+
+  const bodyDims = useBodyBudget(bodyRef, !qOnly && !expanded);
+  const maxWeight = useMemo(() => computePageBudget(bodyDims.w, bodyDims.h, bodyDims.fontSize), [bodyDims.w, bodyDims.h, bodyDims.fontSize]);
+  const pages = useMemo(
+    () =>
+      buildStoryPages(segs, {
+        turnItem: turn?.item,
+        personaName,
+        defaultSpeaker: speaker,
+        headerVoiceSeg,
+        maxWeight,
+        resolveSpeaker,
+        hasVoice,
+      }),
+    [segs, turn?.item, personaName, speaker, headerVoiceSeg, maxWeight],
+  );
+  const [page, setPage] = useState(0);
+  const prevTurnKey = useRef(turn?.item.key);
+  const prevStreaming = useRef(streaming);
+  useLayoutEffect(() => {
+    const turnChanged = prevTurnKey.current !== turn?.item.key;
+    const justSettled = prevStreaming.current && !streaming;
+    prevTurnKey.current = turn?.item.key;
+    prevStreaming.current = streaming;
+    if (turnChanged || justSettled) {
+      setPage(0);
+    }
+  }, [turn?.item.key, streaming]);
+  const safePage = pages.length ? Math.min(page, pages.length - 1) : 0;
+  const activePage = pages[safePage];
+  const showPager = !qOnly && !streaming && !isWaiting && !expanded && pages.length > 1;
 
   useEffect(() => setZhClosed({}), [turn?.item.key]);
 
@@ -627,27 +684,22 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   // A new turn starting leaves reading mode and pure-CG mode.
   useEffect(() => {
     if (!busy) return;
-    expandedByLex.current = false;
-    setExpanded(false);
+    setExpandSource('none');
     setUiHidden(false);
   }, [busy]);
 
-  // LexCard → reading mode; closing the last LexCard collapses again unless the user toggled in between.
+  // LexCard expands the box vertically; closing the last LexCard collapses unless the user toggled manually.
   const lexWasOpen = useRef(false);
   useEffect(() => {
     const open = lexOpen > 0;
     if (open === lexWasOpen.current) return;
     lexWasOpen.current = open;
     if (open) {
-      if (!expanded) {
-        expandedByLex.current = true;
-        setExpanded(true);
-      }
-    } else if (expandedByLex.current) {
-      expandedByLex.current = false;
-      setExpanded(false);
+      setExpandSource((src) => (src === 'none' ? 'lex' : src));
+    } else {
+      setExpandSource((src) => (src === 'lex' ? 'none' : src));
     }
-  }, [lexOpen, expanded]);
+  }, [lexOpen]);
   const onLexOpenChange = useCallback((open: boolean) => setLexOpen((n) => Math.max(0, n + (open ? 1 : -1))), []);
 
   // The memory sheet closes once nothing is pending.
@@ -656,8 +708,7 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   }, [memOpen, pending.length]);
 
   const toggleExpanded = useCallback(() => {
-    expandedByLex.current = false;
-    setExpanded((x) => !x);
+    setExpandSource((src) => (src === 'none' ? 'manual' : 'none'));
   }, []);
   const openChoices = useCallback(() => {
     focusAfter.current = 'face';
@@ -689,12 +740,18 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
     }
   }, [focusNonce]);
 
-  // Escape: pure-CG → restore; else reading mode → collapse; else choices face → story (not on a question-only turn).
-  const latest = useRef({ uiHidden, expanded, effectiveView, qOnly, backToStory });
-  latest.current = { uiHidden, expanded, effectiveView, qOnly, backToStory };
+  // Escape & ArrowLeft/ArrowRight paging.
+  const latest = useRef({ uiHidden, expanded, effectiveView, qOnly, backToStory, streaming, isWaiting, pageCount: pages.length });
+  latest.current = { uiHidden, expanded, effectiveView, qOnly, backToStory, streaming, isWaiting, pageCount: pages.length };
   useEffect(() => {
     const ownedElsewhere = () =>
       !!document.querySelector(ESCAPE_OWNER_SELECTOR) || !!useOverlays.getState().image || !!stageRef.current?.querySelector('.k-hud-policy-pop');
+    const isTextField = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
     // Snapshot in the capture phase: an overlay's own Escape handler may already have closed it (and flushed) by the
     // time the bubbling listener below runs.
     let snap: { ev: KeyboardEvent; owned: boolean } | null = null;
@@ -702,18 +759,27 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
       if (e.key === 'Escape') snap = { ev: e, owned: ownedElsewhere() };
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      const owned = (snap?.ev === e && snap.owned) || ownedElsewhere();
-      snap = null;
-      if (owned) return;
-      const s = latest.current;
-      if (s.uiHidden) {
-        setUiHidden(false);
-      } else if (s.expanded) {
-        expandedByLex.current = false;
-        setExpanded(false);
-      } else if (s.effectiveView === 'choices' && !s.qOnly) {
-        s.backToStory();
+      if (e.defaultPrevented) return;
+      if (e.key === 'Escape') {
+        const owned = (snap?.ev === e && snap.owned) || ownedElsewhere();
+        snap = null;
+        if (owned) return;
+        const s = latest.current;
+        if (s.uiHidden) {
+          setUiHidden(false);
+        } else if (s.expanded) {
+          setExpandSource('none');
+        } else if (s.effectiveView === 'choices' && !s.qOnly) {
+          s.backToStory();
+        }
+        return;
+      }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (ownedElsewhere() || isTextField(e.target) || isTextField(document.activeElement)) return;
+        const s = latest.current;
+        if (s.uiHidden || s.expanded || s.effectiveView !== 'story' || s.qOnly || s.streaming || s.isWaiting || s.pageCount <= 1) return;
+        if (e.key === 'ArrowLeft') setPage((p) => Math.max(0, Math.min(p, s.pageCount - 1) - 1));
+        else setPage((p) => Math.min(s.pageCount - 1, p + 1));
       }
     };
     window.addEventListener('keydown', onCapture, true);
@@ -782,12 +848,12 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   }, [clearFreeze]);
 
   // ---- Story body scroll ----
-  useDockScroll(bodyRef, { streamText, turnKey: turn?.item.key, active: !qOnly });
-  const edges = useScrollEdges(bodyRef, [turn?.item.key, streamText, expanded, effectiveView, isWaiting, qOnly]);
+  useDockScroll(bodyRef, { streamText, turnKey: turn?.item.key, pageKey: activePage?.id, active: !qOnly });
+  const edges = useScrollEdges(bodyRef, [turn?.item.key, activePage?.id, pages.length, streamText, expandSource, effectiveView, isWaiting, qOnly]);
   const metaRef = useRef<HTMLDivElement | null>(null);
   const metaEdges = useScrollEdges(metaRef, [stateFiles, cgStatus], 'x');
 
-  // ---- Pure-CG gestures ----
+  // ---- Pure-CG gestures (tap CG hides UI; swipe-up exit removed to prevent accidental triggers) ----
   const onStagePointerDown = (e: RPointerEvent) => {
     dismissOnly.current = !!stageRef.current?.querySelector(DISMISS_SELECTOR);
     suppressTap.current = false;
@@ -802,11 +868,6 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
     const p = press.current;
     press.current = null;
     if (!p || typeof e.clientY !== 'number') return;
-    if (p.y - e.clientY > 90) {
-      suppressTap.current = true;
-      onExit(); // swipe up → bubble history
-      return;
-    }
     if (typeof e.clientX === 'number' && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) suppressTap.current = true;
   };
   const onCgClick = () => {
@@ -822,24 +883,38 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
     setUiHidden((h) => !h);
   };
 
-  const onBodyClick = (e: RMouseEvent) => {
-    if (closestIn(e.target, 'button, a, ruby, rt, img, .k-voice, .gg-lex')) return;
-    toggleExpanded();
+  // ---- Story textbox left/right click paging ----
+  const onBodyPointerDown = (e: RPointerEvent) => {
+    bodyDragged.current = false;
+    bodyPress.current = { x: e.clientX ?? 0, y: e.clientY ?? 0 };
   };
-
-  // ---- Story content ----
-  const segs = storyIsCurrent || !question ? (turn?.segments ?? []) : [];
-  const speeches = segs.filter((s): s is BilingualSegment => s.type === 'bilingual');
-  const firstSpeech = speeches[0];
-  const speaker = resolveSpeaker(firstSpeech?.speaker, turn?.item, personaName);
-  const roleName = resolveSpeaker(undefined, turn?.item, personaName);
-  const voicedSpeeches = speeches.filter(hasVoice);
-  const headerVoiceSeg =
-    speeches.length === 1 && hasVoice(speeches[0])
-      ? speeches[0]
-      : voicedSpeeches.length === 1 && resolveSpeaker(voicedSpeeches[0].speaker, turn?.item, personaName) === speaker
-        ? voicedSpeeches[0]
-        : null;
+  const onBodyPointerMove = (e: RPointerEvent) => {
+    const p = bodyPress.current;
+    if (!p || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') return;
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) bodyDragged.current = true;
+  };
+  const onBodyPointerUp = (e: RPointerEvent) => {
+    const p = bodyPress.current;
+    bodyPress.current = null;
+    if (!p || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') return;
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) bodyDragged.current = true;
+  };
+  const onBodyClick = (e: RMouseEvent<HTMLDivElement>) => {
+    if (bodyDragged.current) {
+      bodyDragged.current = false;
+      return;
+    }
+    if (closestIn(e.target, 'button, a, [role="button"], .k-word, ruby, rt, img, .k-voice, .gg-lex, .k-spoiler, details, summary')) return;
+    if (lexOpen > 0 || stageRef.current?.querySelector('.gg-lex')) {
+      setLexCloseTick((n) => n + 1);
+      return;
+    }
+    if (expanded || streaming || isWaiting || pages.length <= 1) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const isLeft = r.width > 0 && e.clientX - r.left < r.width / 2;
+    if (isLeft) setPage((p) => Math.max(0, Math.min(p, pages.length - 1) - 1));
+    else setPage((p) => Math.min(pages.length - 1, p + 1));
+  };
 
   const isMulti = !!question?.seg.multi;
   const prompt = question?.seg.prompt ?? '';
@@ -944,6 +1019,7 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
             className={[
               'gg-box',
               expanded ? 'is-expanded' : '',
+              fullScene ? 'is-full-scene' : '',
               hasFace ? 'has-q' : '',
               portraits ? 'is-cpick' : '',
               qOnly ? 'is-q-only' : '',
@@ -955,7 +1031,7 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
           >
             {!qOnly && (
               <div className="gg-box-head">
-                <span className="gg-nameplate">{streaming || isWaiting ? roleName : speaker}</span>
+                <span className="gg-nameplate">{streaming || isWaiting ? roleName : fullScene ? speaker : (activePage?.speaker ?? speaker)}</span>
                 <div className="gg-head-right">
                   {!streaming && !isWaiting && headerVoiceSeg && <SpeechVoice seg={headerVoiceSeg} ctx={ctx} />}
                   {memBtn}
@@ -978,8 +1054,19 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
             {!qOnly && (
               <div
                 ref={bodyRef}
-                className={'gg-box-body' + (edges.atStart ? '' : ' has-top') + (edges.atEnd ? '' : ' has-more')}
+                className={
+                  'gg-box-body' +
+                  (!fullScene && !streaming && !isWaiting ? ' is-paged' : '') +
+                  (edges.atStart ? '' : ' has-top') +
+                  (edges.atEnd ? '' : ' has-more')
+                }
                 data-testid="gg-box-body"
+                onPointerDown={onBodyPointerDown}
+                onPointerMove={onBodyPointerMove}
+                onPointerUp={onBodyPointerUp}
+                onPointerCancel={() => {
+                  bodyPress.current = null;
+                }}
                 onClick={onBodyClick}
               >
                 {isWaiting ? (
@@ -996,36 +1083,36 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
                 ) : streaming ? (
                   <StreamingBody text={streamText} speaker={roleName} />
                 ) : (
-                  segs.map((s, i) => {
-                    const spIdx = s.type === 'bilingual' ? speeches.indexOf(s) : -1;
-                    const segSpeaker = s.type === 'bilingual' ? resolveSpeaker(s.speaker, turn?.item, personaName) : speaker;
-                    const prevSpeaker = spIdx > 0 ? resolveSpeaker(speeches[spIdx - 1].speaker, turn?.item, personaName) : speaker;
-                    return (
-                      <Fragment key={i}>
-                        {s.type === 'text' ? (
-                          <div className="gg-narration">
-                            <Markdown text={s.markdown} />
-                          </div>
-                        ) : s.type === 'bilingual' ? (
-                          <Speech
-                            seg={s}
-                            ctx={ctx}
-                            speaker={segSpeaker}
-                            showSpeaker={segSpeaker !== prevSpeaker}
-                            showVoice={hasVoice(s) && s !== headerVoiceSeg}
-                            zhOpen={!zhClosed[i]}
-                            onToggleZh={() => setZhClosed((z) => ({ ...z, [i]: !z[i] }))}
-                            onLexOpenChange={onLexOpenChange}
-                            lexCloseTick={lexCloseTick}
-                          />
-                        ) : (
-                          <div className="gg-sticker">
-                            <StickerThumb seg={s as FileSegment} ctx={ctx} />
-                          </div>
-                        )}
-                      </Fragment>
-                    );
-                  })
+                  pages.map((p, i) => (
+                    <div
+                      key={p.id}
+                      className={'gg-page' + (i === safePage ? ' is-active' : '')}
+                      data-page-index={i}
+                      aria-hidden={!fullScene && i !== safePage ? true : undefined}
+                    >
+                      {p.kind === 'narration' ? (
+                        <div className="gg-narration">
+                          <Markdown text={p.markdown} />
+                        </div>
+                      ) : p.kind === 'speech' ? (
+                        <Speech
+                          seg={p.seg}
+                          ctx={ctx}
+                          speaker={p.speaker}
+                          showSpeaker={fullScene && p.showSpeaker}
+                          showVoice={p.showVoice}
+                          zhOpen={!zhClosed[p.segIndex]}
+                          onToggleZh={() => setZhClosed((z) => ({ ...z, [p.segIndex]: !z[p.segIndex] }))}
+                          onLexOpenChange={onLexOpenChange}
+                          lexCloseTick={lexCloseTick}
+                        />
+                      ) : (
+                        <div className="gg-sticker">
+                          <StickerThumb seg={p.seg} ctx={ctx} />
+                        </div>
+                      )}
+                    </div>
+                  ))
                 )}
               </div>
             )}
@@ -1033,6 +1120,38 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
               <span className={'gg-more' + (edges.atEnd ? '' : ' is-on')} aria-hidden>
                 <UiIcon name="chevron-down" size={14} />
               </span>
+            )}
+            {showPager && (
+              <div
+                className="gg-pager"
+                data-testid="gg-pager"
+                role="group"
+                aria-label={t('galgame.pageStatus', { current: safePage + 1, total: pages.length })}
+              >
+                <button
+                  type="button"
+                  className="gg-pager-btn is-prev"
+                  disabled={safePage <= 0}
+                  aria-label={t('galgame.prevPage')}
+                  onClick={() => setPage((p) => Math.max(0, Math.min(p, pages.length - 1) - 1))}
+                >
+                  <UiIcon name="chevron-left" size={14} />
+                  <span>{t('galgame.prevPage')}</span>
+                </button>
+                <span className="gg-pager-count" data-testid="gg-page-indicator">
+                  {safePage + 1} / {pages.length}
+                </span>
+                <button
+                  type="button"
+                  className={'gg-pager-btn is-next' + (safePage < pages.length - 1 ? ' is-pulse' : '')}
+                  disabled={safePage >= pages.length - 1}
+                  aria-label={t('galgame.nextPage')}
+                  onClick={() => setPage((p) => Math.min(pages.length - 1, p + 1))}
+                >
+                  <span>{t('galgame.nextPage')}</span>
+                  <UiIcon name="chevron-right" size={14} />
+                </button>
+              </div>
             )}
             {showCta && (
               <button

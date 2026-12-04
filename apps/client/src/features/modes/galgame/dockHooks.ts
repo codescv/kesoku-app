@@ -1,27 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DependencyList, type RefObject } from 'react';
 
-/** Distance from the end (px) within which the dialogue body counts as "at the end" and keeps following. */
+/** Distance from the end (px) within which the dialogue body counts as "at the end" and keeps following while streaming. */
 export const FOLLOW_SLACK = 24;
 
 function distanceToEnd(el: HTMLElement): number {
   return el.scrollHeight - el.scrollTop - el.clientHeight;
 }
 
-
 /**
- * Scroll rules of the dock's story body (spec §5.3):
- * 1. `follow` is recomputed on every `scroll` event: true within {@link FOLLOW_SLACK}px of the end; it only turns
- *    false on a scroll *up* (a user gesture), so the scroll event of our own pin can never cancel following even
- *    when the typewriter grew the content in between.
- * 2. The first streamed text of a turn sets `follow = true`; every stream update pins to the end while following.
- * 3. Settle (turn key changes, or the stream ends): if this mount streamed that turn and is still following, pin
- *    to the end and keep following; otherwise start at the top and stop following.
- * 4. A `ResizeObserver` on the body and its children re-pins while following (ruby, stickers, voice pills and the
- *    choices bar change the layout after settle). The first user scroll away from the end turns `follow` off.
+ * Scroll rules of the dock's story body:
+ * 1. During streaming: `follow` starts true on the first text, pins to the end on every stream update and on
+ *    `ResizeObserver` layout changes, and only turns false on an explicit user scroll up.
+ * 2. When a turn settles (or switches turns / pages while not streaming): reset cleanly to `scrollTop = 0` so
+ *    each Galgame page starts at the top with unclipped first-line furigana.
  */
-export function useDockScroll(ref: RefObject<HTMLElement | null>, o: { streamText: string; turnKey?: string; active?: boolean }): void {
+export function useDockScroll(
+  ref: RefObject<HTMLElement | null>,
+  o: { streamText: string; turnKey?: string; pageKey?: string; active?: boolean },
+): void {
   const follow = useRef(false);
-  const streamed = useRef(false);
+  const streamStarted = useRef(false);
   const lastTop = useRef(0);
   const streaming = !!o.streamText;
   const active = o.active !== false;
@@ -30,10 +28,10 @@ export function useDockScroll(ref: RefObject<HTMLElement | null>, o: { streamTex
     lastTop.current = el.scrollTop;
   }, []);
 
-  // Rule 1: track the user's position.
+  // Track user scroll position while streaming so scrolling up pauses auto-follow.
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || !active) return;
     const onScroll = () => {
       const top = el.scrollTop;
       if (distanceToEnd(el) <= FOLLOW_SLACK) follow.current = true;
@@ -44,46 +42,69 @@ export function useDockScroll(ref: RefObject<HTMLElement | null>, o: { streamTex
     return () => el.removeEventListener('scroll', onScroll);
   }, [ref, active]);
 
-  // Rule 2: the first streamed text of a turn starts following; pin on every stream update while following.
+  // Pin to end on every stream delta while following.
   useLayoutEffect(() => {
-    if (!streaming) return;
-    if (!streamed.current) {
-      streamed.current = true;
+    if (!streaming || !active) {
+      streamStarted.current = false;
+      return;
+    }
+    if (!streamStarted.current) {
+      streamStarted.current = true;
       follow.current = true;
     }
     const el = ref.current;
     if (el && follow.current) pin(el);
-  }, [o.streamText, streaming, ref, pin]);
+  }, [o.streamText, streaming, active, ref, pin]);
 
-  // Rule 3: settle once the streamed children were replaced by the final segments (or a new turn arrives).
+  // On settle, turn change, or page flip (when not streaming), reset cleanly to the top of the page.
   useLayoutEffect(() => {
-    if (streaming) return;
+    if (streaming || !active) return;
+    follow.current = false;
     const el = ref.current;
-    if (streamed.current && follow.current) {
-      if (el) pin(el);
-    } else {
-      follow.current = false;
-      if (el) el.scrollTop = 0;
-      lastTop.current = 0;
-    }
-    streamed.current = false;
-  }, [o.turnKey, streaming, ref, pin]);
+    if (el) el.scrollTop = 0;
+    lastTop.current = 0;
+  }, [o.turnKey, o.pageKey, streaming, active, ref]);
 
-  // Rule 4: re-pin on layout changes while following.
+  // Re-pin on layout changes while streaming & following.
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (!el || !active || !streaming || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       if (follow.current) pin(el);
     });
     ro.observe(el);
     for (const child of Array.from(el.children)) ro.observe(child);
     return () => ro.disconnect();
-    // Children change with the turn and with every stream update; re-observe exactly then.
-  }, [ref, active, o.turnKey, o.streamText, pin]);
+  }, [ref, active, streaming, o.turnKey, o.streamText, pin]);
 }
 
-/** Whether a scroll container is at its start / end (drives the edge fades and the "more below" chevron). */
+/** Measure `.gg-box-body` dimensions & active font size for fixed-height pagination (frozen while expanded). */
+export function useBodyBudget(ref: RefObject<HTMLElement | null>, active: boolean): { w: number; h: number; fontSize: number } {
+  const [dims, setDims] = useState({ w: 0, h: 0, fontSize: 16 });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !active) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w <= 0 || h <= 0) return;
+      const fs = parseFloat(getComputedStyle(el).fontSize) || 16;
+      setDims((prev) =>
+        Math.abs(prev.w - w) < 4 && Math.abs(prev.h - h) < 4 && Math.abs(prev.fontSize - fs) < 0.5 ? prev : { w, h, fontSize: fs },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, active]);
+
+  return dims;
+}
+
+/** Whether a scroll container is at its start / end (drives the edge fades and overflow chevrons). */
 export function useScrollEdges(
   ref: RefObject<HTMLElement | null>,
   deps: DependencyList,

@@ -340,12 +340,13 @@ interface Scenario {
   /** Stage a pick on choice 0 after settle (as StageChoices would). */
   pick?: boolean;
   /** Steps after settle. */
-  after?: Array<'cta' | 'pickRow' | 'pickPortrait' | 'expand' | 'policy' | 'hideUi'>;
+  after?: Array<'cta' | 'pickRow' | 'pickPortrait' | 'expand' | 'policy' | 'hideUi' | 'toSpeechPage'>;
   waiting?: boolean;
 }
 
 const SCENARIOS: Record<string, Scenario> = {
   rest: { fixture: 'primary' },
+  'speech-page': { fixture: 'primary', after: ['toSpeechPage'] },
   'rest-pick': { fixture: 'primary', pick: true },
   'rest-busy': { fixture: 'primary', pick: true, busy: true },
   choosing: { fixture: 'primary', after: ['cta'] },
@@ -479,8 +480,96 @@ interface V11 {
   before: number | null;
   after: number | null;
 }
+interface PagingCheck {
+  pageCount: number;
+  page1Ind: string;
+  page1BodyH: number;
+  page1DockH: number;
+  page1Overflow: boolean;
+  page2Ind: string | null;
+  page2BodyH: number | null;
+  page2DockH: number | null;
+  speechInd: string | null;
+  speechBodyH: number | null;
+  speechDockH: number | null;
+  speechFits: boolean;
+  speechInkTop: number | null;
+  speechBottom: number | null;
+  bodyClipTop: number | null;
+  bodyClipBottom: number | null;
+  backTo1Ind: string | null;
+  backTo1BodyH: number | null;
+}
 let v11: V11 | null = null;
 let preDock: ReturnType<typeof rect> | null = null;
+let pagingCheck: PagingCheck | null = null;
+
+function clickBodyHalf(body: HTMLElement, side: 'left' | 'right') {
+  const r = body.getBoundingClientRect();
+  const clientX = side === 'left' ? r.left + r.width * 0.22 : r.left + r.width * 0.78;
+  const clientY = r.top + r.height * 0.5;
+  body.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX, clientY }));
+}
+
+async function measurePagingCycle() {
+  const stage = $('.gg-stage');
+  const box = $('.gg-stage .gg-box');
+  const body = $('.gg-stage .gg-box-body');
+  const ind = () => txt($('.gg-stage [data-testid="gg-page-indicator"]'), 20) || null;
+  const pages = $$('.gg-stage .gg-page');
+  if (!stage || !box || !body || pages.length < 2) return;
+  const page1Ind = ind() ?? '1 / 1';
+  const page1BodyH = r1(body.getBoundingClientRect().height);
+  const page1DockH = r1(box.getBoundingClientRect().height);
+  const page1Overflow = body.scrollHeight > body.clientHeight + 2;
+
+  clickBodyHalf(body, 'right');
+  await settleFrames(140);
+  const page2Ind = ind();
+  const page2BodyH = r1(body.getBoundingClientRect().height);
+  const page2DockH = r1(box.getBoundingClientRect().height);
+
+  for (let i = 0; i < pages.length && !$('.gg-page.is-active .gg-speech', body); i++) {
+    clickBodyHalf(body, 'right');
+    await settleFrames(120);
+  }
+  const sp = $('.gg-page.is-active .gg-speech', body);
+  const bodyClip = clipped(body, stage);
+  const spRect = sp ? rect(sp) : null;
+  const spInkTop = sp ? r1(Math.min(sp.getBoundingClientRect().top, ...$$('rt', sp).map((el) => el.getBoundingClientRect().top))) : null;
+  const speechInd = ind();
+  const speechBodyH = r1(body.getBoundingClientRect().height);
+  const speechDockH = r1(box.getBoundingClientRect().height);
+  const speechFits = !!spRect && !!bodyClip && spInkTop !== null && spInkTop >= bodyClip.top - 0.5 && spRect.bottom <= bodyClip.bottom + 1;
+
+  for (let i = 0; i < pages.length && (ind() ?? '') !== page1Ind; i++) {
+    clickBodyHalf(body, 'left');
+    await settleFrames(120);
+  }
+  const backTo1Ind = ind();
+  const backTo1BodyH = r1(body.getBoundingClientRect().height);
+
+  pagingCheck = {
+    pageCount: pages.length,
+    page1Ind,
+    page1BodyH,
+    page1DockH,
+    page1Overflow,
+    page2Ind,
+    page2BodyH,
+    page2DockH,
+    speechInd,
+    speechBodyH,
+    speechDockH,
+    speechFits,
+    speechInkTop: spInkTop,
+    speechBottom: spRect?.bottom ?? null,
+    bodyClipTop: bodyClip?.top ?? null,
+    bodyClipBottom: bodyClip?.bottom ?? null,
+    backTo1Ind,
+    backTo1BodyH,
+  };
+}
 
 /**
  * Jump finite CSS transitions/animations to their end state. Under `--virtual-time-budget` the compositor clock
@@ -522,8 +611,20 @@ async function runScenario(sc: Scenario) {
     await settleFrames();
     mark('picked');
   }
+  if (P.scenario === 'rest' && !P.kb) {
+    await measurePagingCycle();
+    mark('paging verified');
+  }
   for (const step of sc.after ?? []) {
-    if (step === 'cta') {
+    if (step === 'toSpeechPage') {
+      const body = $('.gg-stage .gg-box-body');
+      const pages = $$('.gg-stage .gg-page');
+      for (let i = 0; i < pages.length && body && !$('.gg-page.is-active .gg-speech', body); i++) {
+        clickBodyHalf(body, 'right');
+        await settleFrames(120);
+      }
+      mark('flipped to speech page');
+    } else if (step === 'cta') {
       const cta = $('.gg-stage .gg-cta');
       if (displayed(cta)) {
         cta.click();
@@ -730,8 +831,13 @@ function collect() {
 
   const body = $('.gg-stage .gg-box-body');
   const bodyClip = body && visible(body) ? clipped(body, stage) : null;
-  const speeches = body ? $$('.gg-speech', body) : [];
+  const speeches = body ? $$('.gg-speech', body).filter(visible) : [];
   const lastSpeech = speeches.length ? speeches[speeches.length - 1] : null;
+  const activePage = body ? $('.gg-page.is-active', body) : null;
+  const narEl = $('.gg-stage .gg-narration');
+  const lineEl = $('.gg-stage .gg-line');
+  const choiceEl = $('.gg-stage .gg-choice');
+  const pagerEl = $('.gg-stage [data-testid="gg-pager"]');
   const cta = $('.gg-stage .gg-cta');
   const face = $('.gg-stage .gg-face');
   const faceList = $('.gg-stage .gg-face .gg-choices') ?? $('.gg-stage .gg-choices');
@@ -777,6 +883,14 @@ function collect() {
         }
       : null,
     preDock,
+    pagingCheck,
+    pager: pagerEl && visible(pagerEl) ? { r: rect(pagerEl), text: txt(pagerEl, 40) } : null,
+    activePageIndex: activePage ? Number(activePage.getAttribute('data-page-index')) : null,
+    typography: {
+      narrationPx: narEl ? r1(parseFloat(getComputedStyle(narEl).fontSize) || 0) : null,
+      jpPx: lineEl ? r1(parseFloat(getComputedStyle(lineEl).fontSize) || 0) : null,
+      choicePx: choiceEl ? r1(parseFloat(getComputedStyle(choiceEl).fontSize) || 0) : null,
+    },
     head: visible($('.gg-stage .gg-box-head')) ? rect($('.gg-stage .gg-box-head')) : null,
     body: body
       ? { r: rect(body), clip: bodyClip, visible: visible(body), scrollTop: r1(body.scrollTop), scrollHeight: body.scrollHeight, clientHeight: body.clientHeight }

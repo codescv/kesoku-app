@@ -114,8 +114,10 @@ describe('GalgameStage', () => {
     const { container } = stage({ items: [turn], personaName: '斋藤飞鸟' });
     await act(async () => {});
     const body = screen.getByTestId('gg-box-body');
-    const kids = Array.from(body.children).map((el) => el.className);
-    expect(kids).toEqual(['gg-narration', 'gg-speech', 'gg-narration', 'gg-sticker']);
+    const pageKids = Array.from(body.children).map((el) => el.firstElementChild?.className);
+    expect(pageKids).toEqual(['gg-narration', 'gg-speech', 'gg-narration', 'gg-sticker']);
+    expect(body.children[0]!.classList.contains('is-active')).toBe(true);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 4');
     expect(body.textContent).toContain('夕阳把海面染成了橘色');
     expect(body.textContent).toContain('把汽水递了过来');
     expect(screen.getByText('喂，你看！')).toBeTruthy();
@@ -126,9 +128,15 @@ describe('GalgameStage', () => {
     // the sticker stays inline and small, never the CG
     expect(container.querySelector('.gg-sticker .k-media.is-sticker')).toBeTruthy();
     expect(screen.getByTestId('gg-fallback')).toBeTruthy();
+    // Next page advances through dialogue → closing narration → sticker; expand button shows full scene.
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(body.children[1]!.classList.contains('is-active')).toBe(true);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 4');
+    fireEvent.click(screen.getByRole('button', { name: '展开' }));
+    expect(screen.getByTestId('gg-box').classList.contains('is-full-scene')).toBe(true);
   });
 
-  it('multi-line turns get a voice pill per speech; tapping the box toggles expansion but buttons do not', async () => {
+  it('multi-line turns get a voice pill per speech; tapping body flips pages while buttons do not, and expand button toggles expansion', async () => {
     const turn = assistant('m10', [
       { type: 'bilingual', ja_plain: 'おはよう', zh: '早上好', voice: { object: 'v/a.ogg' } } as Segment,
       { type: 'bilingual', ja_plain: 'またね', zh: '回头见', voice: { object: 'v/b.ogg' } } as Segment,
@@ -138,10 +146,20 @@ describe('GalgameStage', () => {
     expect(container.querySelector('.gg-box-head .k-voice')).toBeNull();
     expect(container.querySelectorAll('.gg-speech-head .k-voice')).toHaveLength(2);
     const box = screen.getByTestId('gg-box');
+    const body = screen.getByTestId('gg-box-body');
+    vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 340, top: 0, bottom: 130, width: 340, height: 130, x: 0, y: 0, toJSON() {} } as DOMRect);
+    // Tapping translation button does not flip page or expand.
     fireEvent.click(screen.getByText('早上好'));
     expect(box.classList.contains('is-expanded')).toBe(false);
-    fireEvent.click(container.querySelector('.gg-narration, .gg-line') as HTMLElement);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    // Tapping right half of textbox advances to page 2 without expanding.
+    fireEvent.click(container.querySelector('.gg-line') as HTMLElement, { clientX: 280, clientY: 60 });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    expect(box.classList.contains('is-expanded')).toBe(false);
+    // Only the expand button toggles full-scene expansion.
+    fireEvent.click(screen.getByRole('button', { name: '展开' }));
     expect(box.classList.contains('is-expanded')).toBe(true);
+    expect(box.classList.contains('is-full-scene')).toBe(true);
   });
 
   it('latestCg never picks stickers and skips pending/failed placeholders (keeps the previous CG)', () => {

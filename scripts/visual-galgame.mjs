@@ -64,7 +64,7 @@ const DEVICES = {
   d1920: { label: 'Desktop 1920 (column 1280×1080)', vw: 1280, vh: 1080, st: 0, sb: 0, mw: 1920 },
 };
 const PHONES = ['se', 'ip15'];
-const ALL_PHONE_SCENARIOS = ['rest', 'rest-pick', 'rest-busy', 'choosing', 'choosing-pick', 'choosing-long', 'multi', 'portrait', 'reading', 'popover', 'waiting', 'pure-cg'];
+const ALL_PHONE_SCENARIOS = ['rest', 'speech-page', 'rest-pick', 'rest-busy', 'choosing', 'choosing-pick', 'choosing-long', 'multi', 'portrait', 'reading', 'popover', 'waiting', 'pure-cg'];
 
 function buildRuns() {
   const runs = [];
@@ -78,8 +78,8 @@ function buildRuns() {
   for (const s of ['rest', 'multi', 'reading']) add('ipad820', s, 'dark');
   for (const s of ['rest', 'multi', 'reading']) add('d1440', s, 'dark');
   for (const s of ['rest', 'reading']) add('d1920', s, 'dark');
-  // Light shell: V7 pairs + Gate 3 PNGs (rest, choosing, reading).
-  for (const d of PHONES) for (const s of ['rest', 'choosing', 'reading', 'popover', 'pure-cg', 'rest-pick', 'portrait']) add(d, s, 'light');
+  // Light shell: V7 pairs + Gate 3 PNGs (rest, speech-page, choosing, reading).
+  for (const d of PHONES) for (const s of ['rest', 'speech-page', 'choosing', 'reading', 'popover', 'pure-cg', 'rest-pick', 'portrait']) add(d, s, 'light');
   for (const d of ['ipad540', 'ipad820', 'd1440', 'd1920']) for (const s of ['rest', 'choosing', 'reading']) add(d, s, 'light');
   for (const d of ['ipad540', 'ipad820', 'd1440', 'd1920']) if (!runs.some((r) => r.device === d && r.scenario === 'choosing' && r.theme === 'dark')) add(d, 'choosing', 'dark');
   return runs
@@ -236,16 +236,17 @@ function evaluate(run, m) {
     set('V1', !p.length, p.join('; ') || `${items.length} items, band ${band === null ? '-' : band.toFixed(0)}px empty`);
   }
 
-  // V2 — rest focal band ≥ 55% (phones).
+  // V2 — fixed-height paged rest focal band (iPhone 15 ≥ 48%, SE rest ≥ 44%, SE+pickBar clear headroom ≥ 150px).
   if (isPhone && ['rest', 'rest-pick', 'rest-busy'].includes(s) && !run.kb) {
     const v = band / st.h;
-    set('V2', v >= 0.55 - 0.0005, `band ${band.toFixed(0)}/${st.h} = ${pct(v)}`);
+    const minShare = run.device === 'ip15' ? (s === 'rest' ? 0.48 : 0.44) : s === 'rest' ? 0.44 : 0.35;
+    set('V2', v >= minShare - 0.0005 && band >= 150, `band ${band.toFixed(0)}/${st.h} = ${pct(v)}`);
   }
-  // V3 — choosing: dock top ≥ 45% of stage (phones).
+  // V3 — choosing: dock sits cleanly under HUD (bigger choices temporarily cover more CG, zero HUD overlap).
   if (isPhone && ['choosing', 'choosing-pick', 'choosing-long'].includes(s)) {
     const v = (m.dockTop - st.top) / st.h;
     const view = m.box?.view;
-    set('V3', v >= 0.45 - 0.0005 && view === 'choices', `dock top at ${pct(v)} of ${st.h}px, view=${view}`);
+    set('V3', m.dockTop >= hud.bottom + 8 - TOL && v >= 0.2 - 0.0005 && view === 'choices', `dock top at ${pct(v)} of ${st.h}px, view=${view}`);
   }
   // V4 — dock bottom ≤ stage bottom − 10; Composer below the stage.
   {
@@ -297,13 +298,13 @@ function evaluate(run, m) {
     if (m.cta?.visible) p.push('bar displayed');
     set('V6', !p.length, p.join('; ') || `view=${m.box?.view}, ${(m.rows ?? []).length} rows`);
   }
-  // V6t — tall stacked budget.
+  // V6t — tall stacked budget: fixed story + 5/5 bigger choices unclipped.
   if (s === 'rest' && run.device === 'ipad540') {
     const p = [];
     const dockShare = dockR ? dockR.h / st.h : 1;
     const bandShare = band / st.h;
-    if (dockShare > 0.45 + 0.0005) p.push(`dock ${pct(dockShare)} > 45%`);
-    if (bandShare < 0.5 - 0.0005) p.push(`band ${pct(bandShare)} < 50%`);
+    if (dockShare > 0.6 + 0.0005) p.push(`dock ${pct(dockShare)} > 60%`);
+    if (bandShare < 0.36 - 0.0005) p.push(`band ${pct(bandShare)} < 36%`);
     const rows = m.rows ?? [];
     const full = rows.filter((r) => r.clip && r.clip.h >= r.r.h - 1).length;
     if (rows.length < 5 || full < 5) p.push(`${full}/5 rows fully visible`);
@@ -327,19 +328,53 @@ function evaluate(run, m) {
     else if (zh.sh > zh.ch + 1) p.push(`ZH clamped ${zh.sh}>${zh.ch}`);
     set('V9', !p.length, p.join('; ') || `JP ${ja.ch}px, ZH ${zh.ch}px`);
   }
-  // V10 — after stream → settle the last line is in view. On iPhone 15 and the tall iPad stack the whole last
-  // speech fits: its ink top (furigana included) is not sliced off by the top of the body either.
-  if ((isPhone && s === 'rest' && !run.kb) || (run.device === 'ipad540' && ['rest', 'portrait'].includes(s))) {
+  // V10 — Page 1 starts cleanly at scrollTop 0 on rest; speech page fits unclipped (furigana included) on phones.
+  if (s === 'rest' && !run.kb && (isPhone || run.device === 'ipad540')) {
+    const p = [];
+    const b = m.body;
+    if (!b || !b.visible) p.push('body missing');
+    else {
+      if (b.scrollTop > 1) p.push(`Page 1 scrollTop=${b.scrollTop} > 1`);
+      if (b.scrollHeight > b.clientHeight + 2) p.push(`Page 1 overflow ${b.scrollHeight} > ${b.clientHeight}`);
+    }
+    set('V10', !p.length, p.join('; ') || `Page 1 fits (${b?.scrollHeight}/${b?.clientHeight}px)`);
+  }
+  if (s === 'speech-page' && isPhone) {
     const p = [];
     const ls = m.lastSpeech;
     const view = m.body?.clip;
-    const wholeSpeech = run.device === 'ip15' || run.device === 'ipad540';
     if (!ls) p.push('no visible .gg-speech');
     if (!view) p.push('body not visible');
-    if (ls && view && (ls.bottom > view.bottom + 1 || ls.bottom < view.top)) p.push(`last line bottom ${ls.bottom} outside body ${view.top}–${view.bottom} (scrollTop ${m.body.scrollTop}/${m.body.scrollHeight - m.body.clientHeight})`);
+    if (ls && view && ls.bottom > view.bottom + 1) p.push(`speech bottom ${ls.bottom} > body ${view.bottom}`);
     const inkTop = m.lastSpeechInkTop ?? ls?.top;
-    if (wholeSpeech && ls && view && inkTop < view.top - 0.5) p.push(`last speech top ${inkTop} sliced by body top ${view.top} (speech ${ls.h}px vs body ${view.h}px)`);
-    set('V10', !p.length, p.join('; ') || `last speech ${wholeSpeech ? `${inkTop}–` : ''}${ls.bottom} within body ${view.top}–${view.bottom}`);
+    if (ls && view && inkTop < view.top - 0.5) p.push(`speech inkTop ${inkTop} < body ${view.top}`);
+    set('V10', !p.length, p.join('; ') || `speech ${inkTop}–${ls?.bottom} within ${view?.top}–${view?.bottom}`);
+  }
+  // PAGE — Fixed textbox height invariance across page flips + left/right click paging + speech page unclipped.
+  if (s === 'rest' && !run.kb && m.pagingCheck) {
+    const pk = m.pagingCheck;
+    const p = [];
+    if (pk.pageCount < 2) p.push(`only ${pk.pageCount} page(s)`);
+    if (pk.page1Overflow) p.push('page 1 overflow');
+    if (pk.page2Ind === pk.page1Ind) p.push(`right tap stayed at ${pk.page1Ind}`);
+    if (pk.backTo1Ind !== pk.page1Ind) p.push(`left tap back -> ${pk.backTo1Ind} != ${pk.page1Ind}`);
+    if (pk.page2BodyH !== null && Math.abs(pk.page1BodyH - pk.page2BodyH) > 1) p.push(`bodyH ${pk.page1BodyH} -> ${pk.page2BodyH}`);
+    if (pk.page2DockH !== null && Math.abs(pk.page1DockH - pk.page2DockH) > 1) p.push(`dockH ${pk.page1DockH} -> ${pk.page2DockH}`);
+    if (pk.speechBodyH !== null && Math.abs(pk.page1BodyH - pk.speechBodyH) > 1) p.push(`speech bodyH ${pk.page1BodyH} -> ${pk.speechBodyH}`);
+    if (pk.speechDockH !== null && Math.abs(pk.page1DockH - pk.speechDockH) > 1) p.push(`speech dockH ${pk.page1DockH} -> ${pk.speechDockH}`);
+    if (!pk.speechFits && run.device !== 'legacy') p.push(`speech clipped (${pk.speechInkTop}–${pk.speechBottom} vs ${pk.bodyClipTop}–${pk.bodyClipBottom})`);
+    set('PAGE', !p.length, p.join('; ') || `${pk.page1Ind}->${pk.page2Ind}->${pk.speechInd}, bodyH=${pk.page1BodyH}px, dockH=${pk.page1DockH}px`);
+  }
+  // FONT — Enlarged Galgame story & choice typography.
+  if (['rest', 'speech-page', 'choosing'].includes(s) && m.typography) {
+    const ty = m.typography;
+    const p = [];
+    const wideBody = st.w >= 520;
+    const stdPhone = st.w >= 380;
+    if (ty.narrationPx !== null && ty.narrationPx < (wideBody ? 17.5 : stdPhone ? 16.5 : 16) - 0.1) p.push(`narration ${ty.narrationPx}px`);
+    if (ty.jpPx !== null && ty.jpPx < (wideBody ? 21.5 : stdPhone ? 19 : 18) - 0.1) p.push(`jp ${ty.jpPx}px`);
+    if (ty.choicePx !== null && ty.choicePx < (run.device === 'ipad540' ? 16 : wideBody ? 17 : 16.5) - 0.1) p.push(`choice ${ty.choicePx}px`);
+    set('FONT', !p.length, p.join('; ') || `nar=${ty.narrationPx ?? '-'} jp=${ty.jpPx ?? '-'} ch=${ty.choicePx ?? '-'}`);
   }
   // V11 — row #2 keeps its clientY across the first pick.
   if ((s === 'multi' && ['se', 'ip15', 'd1440', 'ipad540'].includes(run.device)) || (s === 'portrait' && (isPhone || run.device === 'ipad540'))) {
@@ -416,7 +451,7 @@ async function pool(items, n, fn) {
   return out;
 }
 
-const COLS = ['V1', 'V2', 'V3', 'V4', 'V5', 'N1', 'V6', 'V6t', 'V7', 'V8', 'V9', 'V10', 'V11', 'V12', 'PCG', 'ERR'];
+const COLS = ['V1', 'V2', 'V3', 'V4', 'V5', 'N1', 'V6', 'V6t', 'V7', 'V8', 'V9', 'V10', 'V11', 'V12', 'PCG', 'PAGE', 'FONT', 'ERR'];
 
 async function main() {
   if (!existsSync(CHROME)) {

@@ -155,7 +155,7 @@ export function StageChoices({ seg, qid, sessionId, inline, recap }: StageChoice
                 {entry.subtitle && <span className="gg-choice-sub">{renderInline(entry.subtitle, `gcs-${entry.idx}`)}</span>}
               </span>
               <span className="gg-choice-ind" aria-hidden>
-                {on ? <UiIcon name="check" size={13} /> : null}
+                {on ? <UiIcon name="check" size={14} /> : null}
               </span>
             </button>
           </Fragment>

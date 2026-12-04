@@ -425,7 +425,7 @@ describe('GalgameStage · pure-CG mode', () => {
     expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
   });
 
-  it('12b. no long-press; a swipe-up on the bare CG exits; a dragged pointer does not toggle', () => {
+  it('12b. swipe-up on bare CG no longer exits (prevents accidental triggers); dragged pointer does not toggle', () => {
     vi.useFakeTimers();
     try {
       const { props } = stage();
@@ -436,7 +436,7 @@ describe('GalgameStage · pure-CG mode', () => {
       expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
       ptr(cgWrap(), 'pointerup', 100, 290);
       fireEvent.click(cgWrap());
-      expect(props.onExit).toHaveBeenCalledTimes(1);
+      expect(props.onExit).not.toHaveBeenCalled();
       expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
       ptr(cgWrap(), 'pointerdown', 100, 400);
       ptr(cgWrap(), 'pointermove', 140, 400);
@@ -446,7 +446,7 @@ describe('GalgameStage · pure-CG mode', () => {
       // Pointers starting inside the dock never count as CG gestures.
       ptr(box(), 'pointerdown', 100, 500);
       ptr(box(), 'pointerup', 100, 300);
-      expect(props.onExit).toHaveBeenCalledTimes(1);
+      expect(props.onExit).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -566,7 +566,7 @@ describe('GalgameStage · memory proposals', () => {
 });
 
 function cleanupStage() {
-  document.body.innerHTML = '';
+  document.body.replaceChildren();
 }
 
 describe('GalgameStage · screen-reader announcement', () => {
@@ -630,24 +630,29 @@ describe('GalgameStage · dock scroll rules', () => {
     expect(body().scrollTop).toBe(800);
   });
 
-  it('17b. settle after streaming pins to the end of the final segments when still following', () => {
+  it('17b. settle after streaming resets cleanly to Page 1 with scrollTop 0', () => {
     const items = [assistant('m1', [narration('上一轮。')])];
     const { rerender } = stage({ items, preview: preview('海风') });
     expect(body().scrollTop).toBe(800);
     metrics.scrollHeight = 1400;
     rerender({ items: [...items, { key: 'u', kind: 'user', ts: 2, text: '嗯' }, turnWithQuestion()], preview: null });
-    expect(body().scrollTop).toBe(1200);
+    expect(body().scrollTop).toBe(0);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
     metrics.scrollHeight = 1000;
   });
 
-  it('17c. a turn that was not streamed (or the user scrolled away) starts at the top', () => {
+  it('17c. a turn that was not streamed (or when switching turns) starts at Page 1 and scrollTop 0', () => {
     const { rerender } = stage({ items: [turnWithQuestion()] });
     expect(body().scrollTop).toBe(0);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
     rerender({ preview: preview('新的一段') });
     expect(body().scrollTop).toBe(800);
     userScroll(100);
     rerender({ items: [turnWithQuestion(FIVE, {}, 'm9')], preview: null });
     expect(body().scrollTop).toBe(0);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
   });
 
   it('17d. edge fades follow the scroll position: bottom fade + chevron when more is below, top fade only once scrolled', () => {
@@ -663,6 +668,72 @@ describe('GalgameStage · dock scroll rules', () => {
     expect(body().classList.contains('has-top')).toBe(true);
     userScroll(0);
     expect(body().classList.contains('has-top')).toBe(false);
+  });
+
+  it('17e. tap right half advances page, tap left half goes back; drags, buttons, and LexCard dismiss do not flip page', () => {
+    stage({ items: [turnWithQuestion()] });
+    const b = body();
+    vi.spyOn(b, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 340, top: 0, bottom: 130, width: 340, height: 130, x: 0, y: 0, toJSON() {} } as DOMRect);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    // Left tap on page 1 stays at page 1.
+    fireEvent.click(b, { clientX: 60, clientY: 60 });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    // Dragging >10px on body suppresses page turn.
+    ptr(b, 'pointerdown', 280, 60);
+    ptr(b, 'pointermove', 250, 60);
+    ptr(b, 'pointerup', 250, 60);
+    fireEvent.click(b, { clientX: 250, clientY: 60 });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    // Tap right half advances to page 2 (speech).
+    ptr(b, 'pointerdown', 260, 60);
+    ptr(b, 'pointerup', 260, 60);
+    fireEvent.click(b, { clientX: 260, clientY: 60 });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    // Opening and dismissing LexCard via body tap dismisses the card without flipping page back.
+    const word = document.querySelector<HTMLElement>('.gg-line [role="button"]')!;
+    fireEvent.click(word);
+    expect(document.querySelector('.gg-lex')).toBeTruthy();
+    fireEvent.click(b, { clientX: 60, clientY: 60 });
+    expect(document.querySelector('.gg-lex')).toBeNull();
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    // Tap left half returns to page 1.
+    fireEvent.click(b, { clientX: 60, clientY: 60 });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+  });
+
+  it('17f. ArrowLeft / ArrowRight flip pages on stage while ignoring text inputs', () => {
+    const r = stage({ items: [turnWithQuestion()] });
+    const ta = document.createElement('textarea');
+    r.container.appendChild(ta);
+    act(() => ta.focus());
+    key('ArrowRight');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    act(() => ta.blur());
+    key('ArrowRight');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    key('ArrowLeft');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+  });
+
+  it('17g. nameplate tracks the active page speaker and manual expand shows full-scene without pager', () => {
+    const multiSpeaker = assistant('ms', [
+      narration('旁白开场。'),
+      line('おはよう', '早上好', { speaker: '美绪' }),
+      line('こんにちは', '你好', { speaker: '凛' }),
+    ]);
+    const { container } = stage({ items: [multiSpeaker], personaName: '美绪' });
+    expect(container.querySelector('.gg-nameplate')?.textContent).toBe('美绪');
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3 / 3');
+    expect(container.querySelector('.gg-nameplate')?.textContent).toBe('凛');
+    // Manual expand opens full-scene and hides the pager; collapse restores paged mode on page 3.
+    fireEvent.click(screen.getByRole('button', { name: '展开' }));
+    expect(box().classList.contains('is-full-scene')).toBe(true);
+    expect(screen.queryByTestId('gg-pager')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '收起' }));
+    expect(box().classList.contains('is-full-scene')).toBe(false);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3 / 3');
   });
 });
 
@@ -824,7 +895,7 @@ describe('GalgameStage · CSS contract', () => {
   const end = css.indexOf('/* ============================ Wiki Peek Sheet');
   const gg = css.slice(start, end);
 
-  it('19. no safe-area duplication, no viewport units, no 420px floor; one nowrap HUD row; container queries', () => {
+  it('19. no safe-area duplication, no viewport units, no 420px floor; one nowrap HUD row; fixed-height paged box & container queries', () => {
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
     expect(gg).not.toMatch(/--safe-t|--safe-b/);
@@ -837,6 +908,9 @@ describe('GalgameStage · CSS contract', () => {
     expect(gg).toContain('@container gg (min-width: 760px)');
     expect(gg).toContain('@container gg (min-height: 860px) and (max-width: 759px)');
     expect(gg).toContain('@container gg (min-width: 520px)');
+    expect(gg).toContain('height: var(--gg-body-h);');
+    expect(gg).toContain('.gg-page.is-active, .gg-box.is-full-scene .gg-page { display: flex; }');
+    expect(gg).toContain('.gg-pager {');
     expect(gg).toMatch(/\.gg-cta\.has-pick \{[^}]*background: color-mix\(in srgb, var\(--m-galgame\) 78%/);
     // Per-choice blur is gone (rows carry no backdrop-filter of their own).
     expect(gg).not.toMatch(/\.gg-choice \{[^}]*backdrop-filter/);
@@ -849,7 +923,7 @@ describe('GalgameStage · CSS contract', () => {
     // Popover segments never wrap on a 36px icon-only badge.
     expect(gg).toMatch(/\.gg-stage \.k-hud-policy-pop \{[^}]*width: max-content;/);
     expect(gg).toContain('.gg-stage .k-hud-policy-pop .k-seg-item { white-space: nowrap; }');
-    // Back-only face head is dropped on wide and tall stages; tall stages keep the G2p portrait budget.
+    // Back-only face head is dropped on wide and tall stages; tall stages keep portrait & stacked budgets.
     expect(gg.match(/\.gg-face-head\.is-back-only/g)?.length).toBe(2);
     expect(gg).toMatch(/@container gg \(min-height: 860px\)[\s\S]*\.gg-box\.has-q:not\(\.is-q-only\)\.is-cpick \{ max-height: min\(72%, 520px\); \}/);
   });
