@@ -302,6 +302,29 @@ const UI_GLYPHS = {
   'chevron-right': { ink: <path d="M9.5 5.5L16 12l-6.5 6.5" /> },
   'chevron-down': { ink: <path d="M5.5 9.5L12 16l6.5-6.5" /> },
   'chevron-left': { ink: <path d="M14.5 5.5L8 12l6.5 6.5" /> },
+  'chevron-up': { ink: <path d="M5.5 14.5L12 8l6.5 6.5" /> },
+  eye: {
+    tint: <path d="M2.8 12S6.2 5.8 12 5.8 21.2 12 21.2 12 17.8 18.2 12 18.2 2.8 12 2.8 12Z" />,
+    ink: (
+      <>
+        <path d="M2.8 12S6.2 5.8 12 5.8 21.2 12 21.2 12 17.8 18.2 12 18.2 2.8 12 2.8 12Z" />
+        <circle cx="12" cy="12" r="2.8" />
+      </>
+    ),
+  },
+  'eye-off': {
+    ink: <path d="M2.8 12S6.2 5.8 12 5.8c1.6 0 3 .4 4.2 1M21.2 12s-3.4 6.2-9.2 6.2c-1.6 0-3-.4-4.2-1M10 14a2.8 2.8 0 0 1 4-4M4.5 4.5l15 15" />,
+  },
+  maximize: { ink: <path d="M14.5 4H20v5.5M20 4l-6.2 6.2M9.5 20H4v-5.5M4 20l6.2-6.2" /> },
+  log: {
+    tint: <rect x="4.5" y="4" width="15" height="16" rx="2.5" />,
+    ink: (
+      <>
+        <rect x="4.5" y="4" width="15" height="16" rx="2.5" />
+        <path d="M8 8.5h8M8 12h8M8 15.5h5" />
+      </>
+    ),
+  },
   'arrow-left': { ink: <path d="M19 12H5M11 6l-6 6 6 6" /> },
   'arrow-up': { ink: <path d="M12 19V5M6 11l6-6 6 6" /> },
   'arrow-down': { ink: <path d="M12 5v14M6 13l6 6 6-6" /> },

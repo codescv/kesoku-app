@@ -1,11 +1,22 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent } from 'react';
-import type { BilingualSegment, ChoiceItem, FileSegment, LexToken, MemoryPolicy, Segment } from '@kesoku/protocol';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as RMouseEvent,
+  type PointerEvent as RPointerEvent,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import type { BilingualSegment, FileSegment, LexToken, MemoryPolicy, Segment } from '@kesoku/protocol';
 import { PolicyBadge, SceneChips } from '@kesoku/hud';
-import { RubyText, UiIcon, VoicePill, parseRubyNotation, resolveRubyParts, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
+import { RubyText, Sheet, UiIcon, VoicePill, parseRubyNotation, resolveRubyParts, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
 import type { ChatItem, StreamPreview } from '../../../lib/types';
 import { explainLexical, useLexicalPrefetch } from '../../../lib/lexical';
-import { actions, useStore, type ComposerPickItem } from '../../../lib/store';
-import { nextPickFocusTick } from '../../../lib/pick';
+import { useStore } from '../../../lib/store';
 import type { CardContext, MediaRef } from '../../cards/types';
 import { toMediaRef, useImageUrl } from '../../cards/util';
 import { LexCard, explainLexCached, findToken, mergeTokens, toWordUnits, useSentenceLex } from '../../segments/BilingualCard';
@@ -13,6 +24,10 @@ import { Markdown, renderInline, renderLinesWithBreaks } from '../../segments/Ma
 import { CharacterPickerCard, hasCharacterPortraits } from '../../segments/CharacterPickerCard';
 import { StickerThumb, isStickerMedia, useVoiceStatus } from '../../segments/SegmentRenderer';
 import { parseStreaming } from '../../stream/streamParser';
+import { ProposalCard } from '../../proposals/ProposalCard';
+import { overlays, useOverlays } from '../../session/overlays';
+import { StageChoices, choiceEntries, selectedIndices, useActivePick, type QuestionSeg } from './StageChoices';
+import { useDockScroll, useScrollEdges } from './dockHooks';
 
 export interface GalgameStageProps {
   items: ChatItem[];
@@ -85,7 +100,6 @@ export function pendingCgStatus(items: ChatItem[], media?: MediaStatusMap): 'pen
 }
 
 type BilingualSeg = Extract<Segment, { type: 'bilingual' }>;
-type QuestionSeg = Extract<Segment, { type: 'question' }>;
 type StorySeg = Extract<Segment, { type: 'text' | 'bilingual' | 'file' }>;
 
 function isStorySeg(s: Segment | undefined | null): s is StorySeg {
@@ -140,7 +154,7 @@ export function latestLine(items: ChatItem[]): { seg: BilingualSeg; item: ChatIt
 }
 
 /** Open choices: the last question segment of the newest assistant row, unless already picked. */
-export function openQuestion(items: ChatItem[]): { seg: QuestionSeg; id: string } | null {
+export function openQuestion(items: ChatItem[]): { seg: QuestionSeg; id: string; itemKey: string } | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
     if (it.kind === 'user' && it.status !== 'failed') return null; // the player already answered
@@ -151,7 +165,7 @@ export function openQuestion(items: ChatItem[]): { seg: QuestionSeg; id: string 
       const s = segs[j];
       if (s && s.type === 'question' && ((Array.isArray(s.choices) && s.choices.length) || hasCharacterPortraits(s))) {
         const id = s.question_message_id || it.message_id || it.key;
-        return { seg: s, id };
+        return { seg: s, id, itemKey: it.key };
       }
     }
     return null;
@@ -205,6 +219,7 @@ function CgLayers({ url }: { url: string | null | undefined }) {
   if (!layers.length) return <div className="gg-cg-fallback" data-testid="gg-fallback" />;
   return (
     <>
+      <img className="gg-cg-ambient" src={layers[layers.length - 1]} alt="" draggable={false} />
       {layers.map((u, i) => (
         <img
           key={u}
@@ -254,6 +269,8 @@ function Speech({
   zhOpen,
   onToggleZh,
   onOpenLex,
+  onLexOpenChange,
+  lexCloseTick = 0,
 }: {
   seg: BilingualSegment;
   ctx: CardContext;
@@ -263,6 +280,10 @@ function Speech({
   zhOpen: boolean;
   onToggleZh: () => void;
   onOpenLex?: () => void;
+  /** Reports when this line's LexCard opens / closes (the stage enters reading mode while one is open). */
+  onLexOpenChange?: (open: boolean) => void;
+  /** Bumped by the stage to close an open LexCard (a tap on the bare CG dismisses it). */
+  lexCloseTick?: number;
 }) {
   const t = useT();
   const parts = useMemo(() => resolveRubyParts(seg), [seg]);
@@ -280,6 +301,34 @@ function Speech({
   const [loading, setLoading] = useState(false);
   const reqSeq = useRef(0);
   const lexRef = useRef<HTMLDivElement | null>(null);
+
+  const lexIsOpen = !!lex;
+  const lexCb = useRef(onLexOpenChange);
+  lexCb.current = onLexOpenChange;
+  const lexReported = useRef(false);
+  useEffect(() => {
+    if (lexIsOpen === lexReported.current) return;
+    lexReported.current = lexIsOpen;
+    lexCb.current?.(lexIsOpen);
+  }, [lexIsOpen]);
+  useEffect(
+    () => () => {
+      if (lexReported.current) {
+        lexReported.current = false;
+        lexCb.current?.(false);
+      }
+    },
+    [],
+  );
+  const closeTickSeen = useRef(lexCloseTick);
+  useEffect(() => {
+    if (lexCloseTick === closeTickSeen.current) return;
+    closeTickSeen.current = lexCloseTick;
+    reqSeq.current++;
+    setActiveAt(null);
+    setLex(null);
+    setLoading(false);
+  }, [lexCloseTick]);
 
   useEffect(() => {
     if (lex && lexRef.current && typeof lexRef.current.scrollIntoView === 'function') {
@@ -342,7 +391,13 @@ function Speech({
             onToggleZh();
           }}
         >
-          {zhOpen ? zhContent : t('galgame.zhToggle')}
+          {zhOpen ? (
+            zhContent
+          ) : (
+            <>
+              <UiIcon name="chevron-right" size={13} className="gg-zh-chev" /> {t('galgame.zhToggle')}
+            </>
+          )}
         </button>
       )}
       {lex && (
@@ -402,38 +457,378 @@ function StreamingBody({ text, speaker }: { text: string; speaker: string }) {
   );
 }
 
+type DockView = 'story' | 'choices';
+type TurnInfo = ReturnType<typeof latestTurn>;
+
+/** Last narration paragraph of a markdown block (blank-line separated). */
+function lastParagraph(md: string): string {
+  const paras = md
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return paras[paras.length - 1] ?? '';
+}
+
 /**
- * Immersive visual-novel stage (Screen 04): full-bleed CG, top glass micro-pills, frosted dialogue box
- * with the whole scene (narration + dialogue + stickers, in order), floating choice pills.
+ * Question recap shown above the choice rows (spec §5.4). Source is the current turn only: its last bilingual
+ * line, else the question prompt, else the last narration paragraph.
+ */
+function Recap({ turn, prompt, onBack }: { turn: TurnInfo; prompt: string; onBack: () => void }) {
+  const segs = turn?.segments ?? [];
+  let line: BilingualSegment | null = null;
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const s = segs[i];
+    if (s && s.type === 'bilingual') {
+      line = s;
+      break;
+    }
+  }
+  let body: ReactNode = null;
+  if (line) {
+    const ja = resolveRubyParts(line)
+      .map((p) => p.base)
+      .join('');
+    body = (
+      <>
+        <div className="gg-recap-ja" lang="ja">
+          {ja}
+        </div>
+        {line.zh && <div className="gg-recap-zh">{renderLinesWithBreaks(line.zh)}</div>}
+      </>
+    );
+  } else if (prompt.trim()) {
+    body = <div className="gg-recap-prompt">{renderInline(prompt, 'grp')}</div>;
+  } else {
+    let para = '';
+    for (let i = segs.length - 1; i >= 0 && !para; i--) {
+      const s = segs[i];
+      if (s && s.type === 'text') para = lastParagraph(s.markdown);
+    }
+    if (para) body = <div className="gg-recap-narration">{renderInline(para, 'grn')}</div>;
+  }
+  if (!body) return null;
+  // A div, not a button: it is a pointer shortcut back to the story (the back button is the keyboard path), and it
+  // keeps role queries for choice labels unambiguous.
+  return (
+    <div className="gg-recap" data-testid="gg-recap" onClick={onBack}>
+      {body}
+    </div>
+  );
+}
+
+/** Elements whose pointer events never count as a tap / swipe on the bare CG. */
+const CHROME_SELECTOR = '.gg-top, .gg-bottom';
+/** Overlays above the stage that own Escape (sheets, the mobile drawer, modals, the lightbox, fullscreen cards). */
+const ESCAPE_OWNER_SELECTOR = '.k-sheet-root, .k-drawer-root.is-open, .k-drawer-root.is-closing, .k-sedit-root, .k-modal-backdrop, .k-imgview, .k-fullscreen';
+/** Open transient layers that a tap on the CG dismisses instead of hiding the chrome (spec §5.6, N4). */
+const DISMISS_SELECTOR = '.k-hud-policy-pop, .gg-lex';
+
+function closestIn(target: EventTarget | null, selector: string): boolean {
+  const el = target as Element | null;
+  return !!el && typeof el.closest === 'function' && !!el.closest(selector);
+}
+
+function focusEl(el: HTMLElement | null | undefined): void {
+  if (!el) return;
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    el.focus();
+  }
+}
+
+/**
+ * Immersive visual-novel stage ("single flip dock"): full-bleed CG, one 36px HUD row, and one dock whose budget
+ * is a share of the lane below the HUD. On narrow, short stages the dock shows the story or the choices; on wide
+ * (>=760px) or tall (>=860px) stages container queries show both inside the same dock.
  * Voice playback is strictly tap-to-play; clips are only buffered in the background.
  */
 export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicyChange, onExit, personaName }: GalgameStageProps) {
   const t = useT();
   const media = useStore((s) => s.media);
-  const stagedPick = useStore((s) => s.ui.composerPick);
+  const proposalsAll = useStore((s) => s.proposals);
   const cgRef = useMemo(() => latestCg(items, media), [items, media]);
   const cgUrl = useImageUrl(ctx.resolveMedia, cgRef);
   const cgStatus = useMemo(() => pendingCgStatus(items, media), [items, media]);
   const turn = useMemo(() => latestTurn(items), [items]);
   const question = useMemo(() => openQuestion(items), [items]);
-  const activePick =
-    question && stagedPick && stagedPick.sessionId === ctx.sessionId && stagedPick.questionMessageId === question.id ? stagedPick : null;
+  const qid = question?.id;
+  const activePick = useActivePick(ctx.sessionId, qid);
   const streamText = preview && !preview.interrupted && preview.text.trim() ? preview.text : '';
   const streaming = !!streamText;
   const isWaiting = !!preview && !preview.interrupted && !streamText;
-  useLexicalPrefetch(ctx.sessionId, items, Boolean(preview && !preview.interrupted));
+  const busy = !!preview && !preview.interrupted;
+  useLexicalPrefetch(ctx.sessionId, items, busy);
 
-  const [zhClosed, setZhClosed] = useState<Record<number, boolean>>({});
+  // Which story belongs to the open question: a question-only turn never shows an older, stale story.
+  const storyIsCurrent = !!turn && (!question || turn.item.key === question.itemKey);
+  const qOnly = !!question && !storyIsCurrent && !busy;
+  const portraits = !!question && hasCharacterPortraits(question.seg);
+  const entries = useMemo(() => (question && !portraits ? choiceEntries(question.seg) : []), [question, portraits]);
+  const inlineOne = !!question && !portraits && entries.length === 1 && !qOnly;
+  const hasFace = !!question && !inlineOne;
+  const showCta = hasFace && !qOnly && !busy;
+  const stagedCount = portraits ? (activePick?.items.length ?? 0) : selectedIndices(entries, activePick).length;
+  const pickKey = activePick ? activePick.items.map((it) => `${it.key ?? ''}:${it.value}`).join('|') : '';
+  const choiceCount = portraits ? question!.seg.choice_items?.length || question!.seg.choices.length : entries.length;
+  const pending = useMemo(
+    () => Object.values(proposalsAll).filter((p) => p.session_id === ctx.sessionId && (p.status ?? 'pending') === 'pending'),
+    [proposalsAll, ctx.sessionId],
+  );
+
+  const [view, setView] = useState<DockView>('story');
   const [expanded, setExpanded] = useState(false);
   const [uiHidden, setUiHidden] = useState(false);
-  const press = useRef<{ t: ReturnType<typeof setTimeout> | null; y: number | null }>({ t: null, y: null });
+  const [memOpen, setMemOpen] = useState(false);
+  const [lexOpen, setLexOpen] = useState(0);
+  const [lexCloseTick, setLexCloseTick] = useState(0);
+  const [srText, setSrText] = useState('');
+  const [focusNonce, setFocusNonce] = useState(0);
+  const [zhClosed, setZhClosed] = useState<Record<number, boolean>>({});
+  const expandedByLex = useRef(false);
+  const dismissOnly = useRef(false);
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const suppressTap = useRef(false);
+  const focusAfter = useRef<'face' | 'cta' | null>(null);
+  const faceHasFocus = useRef(false);
+  const freezeRec = useRef<{ top: number; bodyH: number } | null>(null);
+  const frozenAt = useRef<{ w: number; h: number } | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const faceRef = useRef<HTMLDivElement | null>(null);
+  const ctaRef = useRef<HTMLButtonElement | null>(null);
+
+  const effectiveView: DockView = qOnly ? 'choices' : hasFace ? view : 'story';
+  const showBox = !!turn || streaming || isWaiting || !!question;
 
   useEffect(() => setZhClosed({}), [turn?.item.key]);
-  useEffect(() => () => {
-    if (press.current.t) clearTimeout(press.current.t);
+
+  // Question changed or closed: back to the story face. Focus moves only if it was inside the face.
+  const prevQid = useRef(qid);
+  useEffect(() => {
+    if (prevQid.current === qid) return;
+    prevQid.current = qid;
+    const hadFocus = faceHasFocus.current || (!!faceRef.current && faceRef.current.contains(document.activeElement));
+    faceHasFocus.current = false;
+    setView('story');
+    if (hadFocus) {
+      focusAfter.current = 'cta';
+      setFocusNonce((n) => n + 1);
+    }
+  }, [qid]);
+
+  // Screen-reader announcement, once per question id (never on unrelated re-renders).
+  useEffect(() => {
+    setSrText(qid ? t('galgame.choicesCountAria', { count: choiceCount }) : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qid]);
+
+  // A new turn starting leaves reading mode and pure-CG mode.
+  useEffect(() => {
+    if (!busy) return;
+    expandedByLex.current = false;
+    setExpanded(false);
+    setUiHidden(false);
+  }, [busy]);
+
+  // LexCard → reading mode; closing the last LexCard collapses again unless the user toggled in between.
+  const lexWasOpen = useRef(false);
+  useEffect(() => {
+    const open = lexOpen > 0;
+    if (open === lexWasOpen.current) return;
+    lexWasOpen.current = open;
+    if (open) {
+      if (!expanded) {
+        expandedByLex.current = true;
+        setExpanded(true);
+      }
+    } else if (expandedByLex.current) {
+      expandedByLex.current = false;
+      setExpanded(false);
+    }
+  }, [lexOpen, expanded]);
+  const onLexOpenChange = useCallback((open: boolean) => setLexOpen((n) => Math.max(0, n + (open ? 1 : -1))), []);
+
+  // The memory sheet closes once nothing is pending.
+  useEffect(() => {
+    if (memOpen && pending.length === 0) setMemOpen(false);
+  }, [memOpen, pending.length]);
+
+  const toggleExpanded = useCallback(() => {
+    expandedByLex.current = false;
+    setExpanded((x) => !x);
+  }, []);
+  const openChoices = useCallback(() => {
+    focusAfter.current = 'face';
+    setView('choices');
+    setFocusNonce((n) => n + 1);
+  }, []);
+  const backToStory = useCallback(() => {
+    focusAfter.current = 'cta';
+    faceHasFocus.current = false;
+    setView('story');
+    setFocusNonce((n) => n + 1);
   }, []);
 
-  const segs = turn?.segments ?? [];
+  // Focus moves after the view switch has committed.
+  useLayoutEffect(() => {
+    const want = focusAfter.current;
+    if (!want) return;
+    focusAfter.current = null;
+    if (want === 'face') {
+      const face = faceRef.current;
+      if (!face) return;
+      focusEl(
+        face.querySelector<HTMLElement>('.gg-choice.is-on, .k-cpick-card.is-selected .k-cpick-hit') ??
+          face.querySelector<HTMLElement>('.gg-choice, .k-cpick-hit') ??
+          face.querySelector<HTMLElement>('.gg-face-back'),
+      );
+    } else {
+      focusEl(ctaRef.current);
+    }
+  }, [focusNonce]);
+
+  // Escape: pure-CG → restore; else reading mode → collapse; else choices face → story (not on a question-only turn).
+  const latest = useRef({ uiHidden, expanded, effectiveView, qOnly, backToStory });
+  latest.current = { uiHidden, expanded, effectiveView, qOnly, backToStory };
+  useEffect(() => {
+    const ownedElsewhere = () =>
+      !!document.querySelector(ESCAPE_OWNER_SELECTOR) || !!useOverlays.getState().image || !!stageRef.current?.querySelector('.k-hud-policy-pop');
+    // Snapshot in the capture phase: an overlay's own Escape handler may already have closed it (and flushed) by the
+    // time the bubbling listener below runs.
+    let snap: { ev: KeyboardEvent; owned: boolean } | null = null;
+    const onCapture = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') snap = { ev: e, owned: ownedElsewhere() };
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const owned = (snap?.ev === e && snap.owned) || ownedElsewhere();
+      snap = null;
+      if (owned) return;
+      const s = latest.current;
+      if (s.uiHidden) {
+        setUiHidden(false);
+      } else if (s.expanded) {
+        expandedByLex.current = false;
+        setExpanded(false);
+      } else if (s.effectiveView === 'choices' && !s.qOnly) {
+        s.backToStory();
+      }
+    };
+    window.addEventListener('keydown', onCapture, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onCapture, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  // ---- Pick-shift freeze (spec §5.4, S1 + N3) ----
+  const clearFreeze = useCallback(() => {
+    const box = boxRef.current;
+    const body = bodyRef.current;
+    if (box) {
+      box.style.maxHeight = '';
+      box.style.transition = '';
+    }
+    if (body) body.style.flex = '';
+    frozenAt.current = null;
+  }, []);
+  const onFaceClickCapture = () => {
+    const box = boxRef.current;
+    if (!box) return;
+    freezeRec.current = { top: box.getBoundingClientRect().top, bodyH: bodyRef.current?.offsetHeight ?? 0 };
+    // Only the commit of this click may use the record.
+    const drop = () => {
+      freezeRec.current = null;
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(drop);
+    else setTimeout(drop, 0);
+  };
+  useLayoutEffect(() => {
+    const rec = freezeRec.current;
+    freezeRec.current = null;
+    if (!pickKey) {
+      clearFreeze();
+      return;
+    }
+    const box = boxRef.current;
+    if (!rec || !box) return;
+    const d = rec.top - box.getBoundingClientRect().top;
+    if (d > 0.5) {
+      // No max-height transition while frozen: rows must not slide (the dock animates only on real view changes).
+      box.style.transition = 'none';
+      box.style.maxHeight = `${Math.max(0, box.offsetHeight - d)}px`;
+      if (bodyRef.current && rec.bodyH > 0) bodyRef.current.style.flex = `0 0 ${rec.bodyH}px`;
+      const st = stageRef.current?.getBoundingClientRect();
+      frozenAt.current = st ? { w: st.width, h: st.height } : null;
+    } else if (d < -0.5) {
+      clearFreeze();
+    }
+  }, [pickKey, clearFreeze]);
+  useLayoutEffect(() => clearFreeze(), [effectiveView, qid, expanded, clearFreeze]);
+  useEffect(() => {
+    const st = stageRef.current;
+    if (!st || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      const f = frozenAt.current;
+      if (!f) return;
+      const r = st.getBoundingClientRect();
+      if (Math.abs(r.width - f.w) > 0.5 || Math.abs(r.height - f.h) > 0.5) clearFreeze();
+    });
+    ro.observe(st);
+    return () => ro.disconnect();
+  }, [clearFreeze]);
+
+  // ---- Story body scroll ----
+  useDockScroll(bodyRef, { streamText, turnKey: turn?.item.key, active: !qOnly });
+  const edges = useScrollEdges(bodyRef, [turn?.item.key, streamText, expanded, effectiveView, isWaiting, qOnly]);
+  const metaRef = useRef<HTMLDivElement | null>(null);
+  const metaEdges = useScrollEdges(metaRef, [stateFiles, cgStatus], 'x');
+
+  // ---- Pure-CG gestures ----
+  const onStagePointerDown = (e: RPointerEvent) => {
+    dismissOnly.current = !!stageRef.current?.querySelector(DISMISS_SELECTOR);
+    suppressTap.current = false;
+    press.current = closestIn(e.target, CHROME_SELECTOR) ? null : { x: e.clientX ?? 0, y: e.clientY ?? 0 };
+  };
+  const onStagePointerMove = (e: RPointerEvent) => {
+    const p = press.current;
+    if (!p || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') return;
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) suppressTap.current = true;
+  };
+  const onStagePointerUp = (e: RPointerEvent) => {
+    const p = press.current;
+    press.current = null;
+    if (!p || typeof e.clientY !== 'number') return;
+    if (p.y - e.clientY > 90) {
+      suppressTap.current = true;
+      onExit(); // swipe up → bubble history
+      return;
+    }
+    if (typeof e.clientX === 'number' && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) suppressTap.current = true;
+  };
+  const onCgClick = () => {
+    if (dismissOnly.current) {
+      dismissOnly.current = false;
+      if (lexOpen > 0 || stageRef.current?.querySelector('.gg-lex')) setLexCloseTick((n) => n + 1);
+      return;
+    }
+    if (suppressTap.current) {
+      suppressTap.current = false;
+      return;
+    }
+    setUiHidden((h) => !h);
+  };
+
+  const onBodyClick = (e: RMouseEvent) => {
+    if (closestIn(e.target, 'button, a, ruby, rt, img, .k-voice, .gg-lex')) return;
+    toggleExpanded();
+  };
+
+  // ---- Story content ----
+  const segs = storyIsCurrent || !question ? (turn?.segments ?? []) : [];
   const speeches = segs.filter((s): s is BilingualSegment => s.type === 'bilingual');
   const firstSpeech = speeches[0];
   const speaker = resolveSpeaker(firstSpeech?.speaker, turn?.item, personaName);
@@ -446,227 +841,284 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
         ? voicedSpeeches[0]
         : null;
 
-  const startPress = (e: RPointerEvent) => {
-    const el = e.target as HTMLElement | null;
-    if (el && typeof el.closest === 'function' && el.closest('button, .gg-box, .gg-choices, .gg-cpick')) return;
-    press.current.y = e.clientY;
-    if (press.current.t) clearTimeout(press.current.t);
-    press.current.t = setTimeout(() => setUiHidden(true), 600);
-  };
-  const endPress = (e: RPointerEvent) => {
-    if (press.current.t) clearTimeout(press.current.t);
-    press.current.t = null;
-    const y = typeof e.clientY === 'number' ? e.clientY : null;
-    if (press.current.y !== null && y !== null && press.current.y - y > 90) onExit(); // swipe up → bubble history
-    press.current.y = null;
-  };
-  const onBoxClick = (e: RMouseEvent) => {
-    const el = e.target as HTMLElement | null;
-    if (el && typeof el.closest === 'function' && el.closest('button, a, ruby, rt, img, .k-voice')) return;
-    setExpanded((x) => !x);
-  };
+  const isMulti = !!question?.seg.multi;
+  const prompt = question?.seg.prompt ?? '';
+  const statusText = (() => {
+    if (!question) return '';
+    if (isMulti) {
+      const cap = question.seg.max && question.seg.max > 0 ? `/${question.seg.max}` : '';
+      return t('seg.selectedCount', { count: stagedCount, cap });
+    }
+    return stagedCount > 0 ? t('seg.selectedCount', { count: 1, cap: '/1' }) : t('seg.singleSelect');
+  })();
+
+  const memBtn =
+    pending.length > 0 ? (
+      <button
+        type="button"
+        className="gg-mem-btn"
+        aria-label={t('galgame.memoryPending', { count: pending.length })}
+        aria-haspopup="dialog"
+        onClick={(e) => {
+          e.stopPropagation();
+          setMemOpen(true);
+        }}
+      >
+        <UiIcon name="brain" size={16} />
+        <span className="gg-mem-lbl" aria-hidden>
+          {t('galgame.memoryPending', { count: pending.length })}
+        </span>
+        <span className="gg-mem-count" aria-hidden>
+          {pending.length}
+        </span>
+      </button>
+    ) : null;
+
+  const faceHeadPlain = !portraits && !isMulti && !prompt;
+  const showFaceBack = !qOnly;
+  const showFaceHead = showFaceBack || (qOnly && !!memBtn) || !portraits;
 
   return (
     <div
-      className={'gg-stage' + (uiHidden ? ' is-ui-hidden' : '')}
+      ref={stageRef}
+      className={'gg-stage k-scope-dark' + (uiHidden ? ' is-ui-hidden' : '')}
       data-testid="galgame-stage"
-      onPointerDown={startPress}
-      onPointerUp={endPress}
-      onPointerCancel={endPress}
-      onClick={() => uiHidden && setUiHidden(false)}
+      onPointerDown={onStagePointerDown}
+      onPointerMove={onStagePointerMove}
+      onPointerUp={onStagePointerUp}
+      onPointerCancel={() => {
+        press.current = null;
+      }}
     >
-      <div className="gg-cg-wrap" aria-hidden>
+      <div className="gg-cg-wrap" aria-hidden onClick={onCgClick}>
         <CgLayers url={cgUrl} />
         <div className="gg-vignette" />
       </div>
 
       <div className="gg-top">
-        <button type="button" className="gg-glass gg-back" onClick={onExit} aria-label={t('galgame.backToBubblesAria')}>
-          {t('galgame.backLabel', { name: roleName })}
-        </button>
-        {cgStatus && (
-          <span className={'gg-glass gg-cg-status is-' + cgStatus} role="status" data-testid="gg-cg-status">
-            {cgStatus === 'pending' ? t('galgame.cgPending') : t('galgame.cgFailed')}
+        <button type="button" className="gg-hud-btn gg-back" onClick={onExit} aria-label={t('galgame.backToBubblesAria')}>
+          <UiIcon name="log" size={17} />
+          <span className="gg-hud-lbl" aria-hidden>
+            {t('galgame.logLabel')}
           </span>
-        )}
-        <SceneChips scene={stateFiles['game/scene.json']} glass />
-        <PolicyBadge modeId="galgame" policy={policy} onPolicyChange={onPolicyChange} glass />
+        </button>
+        <div ref={metaRef} className={'gg-top-meta' + (metaEdges.atEnd ? '' : ' has-more')} data-drawer-no-swipe="">
+          {cgStatus && (
+            <span
+              className={'gg-cg-status is-' + cgStatus}
+              role="status"
+              data-testid="gg-cg-status"
+              aria-label={cgStatus === 'pending' ? t('galgame.cgPending') : t('galgame.cgFailed')}
+              title={cgStatus === 'pending' ? t('galgame.cgPending') : t('galgame.cgFailed')}
+            >
+              <UiIcon name={cgStatus === 'pending' ? 'palette' : 'image'} size={16} />
+              <span className="gg-hud-lbl">{cgStatus === 'pending' ? t('galgame.cgPending') : t('galgame.cgFailed')}</span>
+            </span>
+          )}
+          <SceneChips scene={stateFiles['game/scene.json']} glass />
+        </div>
+        <div className="gg-top-actions">
+          <PolicyBadge modeId="galgame" policy={policy} onPolicyChange={onPolicyChange} glass />
+          {uiHidden && cgUrl && (
+            <button type="button" className="gg-hud-btn gg-zoom" aria-label={t('galgame.zoomCg')} title={t('galgame.zoomCg')} onClick={() => overlays.image(cgUrl)}>
+              <UiIcon name="maximize" size={17} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="gg-hud-btn gg-ui-toggle"
+            aria-pressed={uiHidden}
+            aria-label={uiHidden ? t('galgame.showUi') : t('galgame.hideUi')}
+            title={uiHidden ? t('galgame.showUi') : t('galgame.hideUi')}
+            onClick={() => setUiHidden((h) => !h)}
+          >
+            <UiIcon name={uiHidden ? 'eye' : 'eye-off'} size={17} />
+          </button>
+        </div>
       </div>
 
       <div className="gg-bottom">
-        {question && hasCharacterPortraits(question.seg) && (
-          <div className="gg-cpick" data-testid="gg-cpick">
-            <CharacterPickerCard seg={question.seg} qid={question.id} ctx={ctx} variant="stage" />
-          </div>
-        )}
-        {question && !hasCharacterPortraits(question.seg) && (() => {
-          const choiceItems = question.seg.choice_items ?? [];
-          const itemByValue = new Map<string, ChoiceItem>();
-          for (const it of choiceItems) {
-            if (it?.value && !itemByValue.has(it.value)) itemByValue.set(it.value, it);
-          }
-          const entries = question.seg.choices.map((value, idx) => {
-            const pos = choiceItems[idx];
-            const item = pos?.value === value ? pos : itemByValue.get(value);
-            return {
-              idx,
-              value,
-              label: item?.name || value,
-              group: (item?.group ?? '').trim(),
-            };
-          });
-          const sel: number[] = [];
-          if (activePick) {
-            const used = new Set<number>();
-            for (const it of activePick.items) {
-              let idx = -1;
-              if (it.key !== undefined) {
-                const parsed = Number(it.key);
-                if (Number.isInteger(parsed) && parsed >= 0 && parsed < entries.length && entries[parsed]!.value === it.value && !used.has(parsed)) {
-                  idx = parsed;
-                }
-              }
-              if (idx < 0) {
-                idx = entries.findIndex((entry, i) => entry.value === it.value && !used.has(i));
-              }
-              if (idx >= 0) {
-                used.add(idx);
-                sel.push(idx);
-              }
-            }
-          }
-          const isMulti = !!question.seg.multi;
-          const max = question.seg.max ?? (isMulti ? entries.length : 1);
-          const stageIndices = (nextIndices: number[], e: RMouseEvent<HTMLButtonElement>) => {
-            if (nextIndices.length === 0) {
-              actions.setUi({ composerPick: null });
-              return;
-            }
-            const sorted = [...nextIndices].sort((a, b) => a - b);
-            const nextItems: ComposerPickItem[] = sorted.map((i) => ({
-              value: entries[i]!.value,
-              label: entries[i]!.label,
-              key: String(i),
-            }));
-            const focusTick = nextPickFocusTick(e) ?? activePick?.focusTick;
-            actions.setUi({
-              composerPick: {
-                sessionId: ctx.sessionId,
-                questionMessageId: question.id,
-                items: nextItems,
-                multi: isMulti,
-                ...(isMulti ? (question.seg.max && question.seg.max > 0 ? { max: question.seg.max } : {}) : { max: 1 }),
-                ...(question.seg.prompt ? { prompt: question.seg.prompt } : {}),
-                ...(focusTick !== undefined ? { focusTick } : {}),
-              },
-            });
-          };
-          return (
-            <div className="gg-choices" role="group" aria-label={question.seg.prompt || t('galgame.choicesAria')}>
-              {entries.map((entry) => {
-                const on = sel.includes(entry.idx);
-                return (
+        {showBox && (
+          <div
+            ref={boxRef}
+            className={[
+              'gg-box',
+              expanded ? 'is-expanded' : '',
+              hasFace ? 'has-q' : '',
+              portraits ? 'is-cpick' : '',
+              qOnly ? 'is-q-only' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            data-view={effectiveView}
+            data-testid="gg-box"
+          >
+            {!qOnly && (
+              <div className="gg-box-head">
+                <span className="gg-nameplate">{streaming || isWaiting ? roleName : speaker}</span>
+                <div className="gg-head-right">
+                  {!streaming && !isWaiting && headerVoiceSeg && <SpeechVoice seg={headerVoiceSeg} ctx={ctx} />}
+                  {memBtn}
                   <button
-                    key={entry.idx}
                     type="button"
-                    className={'gg-choice' + (on ? ' is-on' : '')}
-                    aria-pressed={on}
+                    className="gg-expand-btn"
+                    aria-expanded={expanded}
+                    aria-label={expanded ? t('galgame.collapse') : t('galgame.expand')}
+                    title={expanded ? t('galgame.collapse') : t('galgame.expand')}
                     onClick={(e) => {
-                      if (!isMulti) {
-                        stageIndices(on ? [] : [entry.idx], e);
-                        return;
-                      }
-                      let next: number[];
-                      if (on) {
-                        next = sel.filter((x) => x !== entry.idx);
-                      } else if (entry.group) {
-                        const withoutGroup = sel.filter((x) => entries[x]?.group !== entry.group);
-                        next = withoutGroup.length < max ? [...withoutGroup, entry.idx] : sel;
-                      } else {
-                        next = sel.length < max ? [...sel, entry.idx] : sel;
-                      }
-                      if (next === sel) return;
-                      stageIndices(next, e);
+                      e.stopPropagation();
+                      toggleExpanded();
                     }}
                   >
-                    <span aria-hidden>✦</span> <span className="gg-choice-text">{renderInline(entry.label, `gc-${entry.idx}`)}</span>
-                    <span className="gg-choice-ind" aria-hidden>
-                      {on ? <UiIcon name="check" size={13} /> : null}
-                    </span>
+                    <UiIcon name={expanded ? 'chevron-down' : 'chevron-up'} size={16} />
                   </button>
-                );
-              })}
-            </div>
-          );
-        })()}
-
-        {(turn || streaming || isWaiting) && (
-          <div className={'gg-box' + (expanded ? ' is-expanded' : '')} onClick={onBoxClick} data-testid="gg-box">
-            <div className="gg-box-head">
-              <span className="gg-nameplate">{streaming || isWaiting ? roleName : speaker}</span>
-              <div className="gg-head-right">
-                {!streaming && !isWaiting && headerVoiceSeg && <SpeechVoice seg={headerVoiceSeg} ctx={ctx} />}
-                <button
-                  type="button"
-                  className="gg-expand-btn"
-                  aria-expanded={expanded}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setExpanded((x) => !x);
-                  }}
-                >
-                  {expanded ? t('galgame.collapse') : t('galgame.expand')}
-                </button>
-              </div>
-            </div>
-            <div className="gg-box-body" data-testid="gg-box-body">
-              {isWaiting ? (
-                <div className="gg-typing" role="status" data-testid="gg-typing">
-                  <span className="k-typing-dots" aria-hidden>
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                  <span className="k-typing-label">
-                    <b>{roleName}</b> {t('stream.typing')}
-                  </span>
                 </div>
-              ) : streaming ? (
-                <StreamingBody text={streamText} speaker={roleName} />
-              ) : (
-                segs.map((s, i) => {
-                  const spIdx = s.type === 'bilingual' ? speeches.indexOf(s) : -1;
-                  const segSpeaker = s.type === 'bilingual' ? resolveSpeaker(s.speaker, turn?.item, personaName) : speaker;
-                  const prevSpeaker = spIdx > 0 ? resolveSpeaker(speeches[spIdx - 1].speaker, turn?.item, personaName) : speaker;
-                  return (
-                    <Fragment key={i}>
-                      {s.type === 'text' ? (
-                        <div className="gg-narration">
-                          <Markdown text={s.markdown} />
-                        </div>
-                      ) : s.type === 'bilingual' ? (
-                        <Speech
-                          seg={s}
-                          ctx={ctx}
-                          speaker={segSpeaker}
-                          showSpeaker={segSpeaker !== prevSpeaker}
-                          showVoice={hasVoice(s) && s !== headerVoiceSeg}
-                          zhOpen={!zhClosed[i]}
-                          onToggleZh={() => setZhClosed((z) => ({ ...z, [i]: !z[i] }))}
-                        />
-                      ) : (
-                        <div className="gg-sticker">
-                          <StickerThumb seg={s as FileSegment} ctx={ctx} />
-                        </div>
-                      )}
-                    </Fragment>
-                  );
-                })
-              )}
-            </div>
+              </div>
+            )}
+            {!qOnly && (
+              <div
+                ref={bodyRef}
+                className={'gg-box-body' + (edges.atStart ? '' : ' has-top') + (edges.atEnd ? '' : ' has-more')}
+                data-testid="gg-box-body"
+                onClick={onBodyClick}
+              >
+                {isWaiting ? (
+                  <div className="gg-typing" role="status" data-testid="gg-typing">
+                    <span className="k-typing-dots" aria-hidden>
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                    <span className="k-typing-label">
+                      <b>{roleName}</b> {t('stream.typing')}
+                    </span>
+                  </div>
+                ) : streaming ? (
+                  <StreamingBody text={streamText} speaker={roleName} />
+                ) : (
+                  segs.map((s, i) => {
+                    const spIdx = s.type === 'bilingual' ? speeches.indexOf(s) : -1;
+                    const segSpeaker = s.type === 'bilingual' ? resolveSpeaker(s.speaker, turn?.item, personaName) : speaker;
+                    const prevSpeaker = spIdx > 0 ? resolveSpeaker(speeches[spIdx - 1].speaker, turn?.item, personaName) : speaker;
+                    return (
+                      <Fragment key={i}>
+                        {s.type === 'text' ? (
+                          <div className="gg-narration">
+                            <Markdown text={s.markdown} />
+                          </div>
+                        ) : s.type === 'bilingual' ? (
+                          <Speech
+                            seg={s}
+                            ctx={ctx}
+                            speaker={segSpeaker}
+                            showSpeaker={segSpeaker !== prevSpeaker}
+                            showVoice={hasVoice(s) && s !== headerVoiceSeg}
+                            zhOpen={!zhClosed[i]}
+                            onToggleZh={() => setZhClosed((z) => ({ ...z, [i]: !z[i] }))}
+                            onLexOpenChange={onLexOpenChange}
+                            lexCloseTick={lexCloseTick}
+                          />
+                        ) : (
+                          <div className="gg-sticker">
+                            <StickerThumb seg={s as FileSegment} ctx={ctx} />
+                          </div>
+                        )}
+                      </Fragment>
+                    );
+                  })
+                )}
+              </div>
+            )}
+            {!qOnly && (
+              <span className={'gg-more' + (edges.atEnd ? '' : ' is-on')} aria-hidden>
+                <UiIcon name="chevron-down" size={14} />
+              </span>
+            )}
+            {showCta && (
+              <button
+                ref={ctaRef}
+                type="button"
+                className={'gg-cta' + (stagedCount > 0 ? ' has-pick' : '')}
+                aria-expanded={effectiveView === 'choices'}
+                aria-controls="gg-face"
+                onClick={openChoices}
+              >
+                <UiIcon name="spark" size={16} />
+                <span className="gg-cta-label">
+                  {stagedCount > 0 ? t('galgame.choicesCtaPicked', { count: stagedCount }) : t('galgame.choicesCta')}
+                </span>
+                {stagedCount === 0 && (
+                  <span className="gg-cta-count" aria-hidden>
+                    {choiceCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {inlineOne && question && <StageChoices seg={question.seg} qid={question.id} sessionId={ctx.sessionId} inline />}
+            {hasFace && question && (
+              <div
+                ref={faceRef}
+                id="gg-face"
+                className="gg-face"
+                role="region"
+                aria-label={prompt || t('galgame.choicesAria')}
+                onClickCapture={onFaceClickCapture}
+                onFocusCapture={() => {
+                  faceHasFocus.current = true;
+                }}
+                onBlurCapture={(e) => {
+                  const next = e.relatedTarget as Node | null;
+                  if (!next || !e.currentTarget.contains(next)) faceHasFocus.current = false;
+                }}
+              >
+                {showFaceHead && (
+                  <div className={'gg-face-head' + (faceHeadPlain ? ' is-plain' : '') + (portraits && !(qOnly && memBtn) ? ' is-back-only' : '')}>
+                    {showFaceBack && (
+                      <button type="button" className="gg-face-back" aria-label={t('galgame.backToStoryAria')} onClick={backToStory}>
+                        <UiIcon name="chevron-left" size={16} />
+                        <span className="gg-face-back-lbl" aria-hidden>
+                          {t('galgame.backToStory')}
+                        </span>
+                      </button>
+                    )}
+                    {!portraits && <span className="gg-face-title">{prompt ? renderInline(prompt, 'gft') : t('galgame.choicesAria')}</span>}
+                    {!portraits && <span className={'gg-face-status' + (stagedCount > 0 ? ' is-active' : '')}>{statusText}</span>}
+                    {qOnly && memBtn}
+                  </div>
+                )}
+                {portraits ? (
+                  <div className="gg-cpick" data-testid="gg-cpick">
+                    <CharacterPickerCard seg={question.seg} qid={question.id} ctx={ctx} variant="stage" />
+                  </div>
+                ) : (
+                  <StageChoices
+                    seg={question.seg}
+                    qid={question.id}
+                    sessionId={ctx.sessionId}
+                    recap={effectiveView === 'choices' && !qOnly ? <Recap turn={turn} prompt={prompt} onBack={backToStory} /> : undefined}
+                  />
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
+
+      <span className="gg-sr" role="status" aria-live="polite" data-testid="gg-sr">
+        {srText}
+      </span>
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <Sheet open={memOpen && pending.length > 0} onClose={() => setMemOpen(false)} title={t('proposal.ariaLabel')} className="gg-mem-sheet">
+            <div className="gg-mem-list">
+              {pending.map((p) => (
+                <ProposalCard key={p.proposal_id} proposal={p} />
+              ))}
+            </div>
+          </Sheet>,
+          document.body,
+        )}
     </div>
   );
 }

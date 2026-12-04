@@ -101,6 +101,7 @@ describe('<UiIcon>', () => {
       'brain', 'persona', 'folder', 'folder-open', 'file-text', 'file-code', 'file-image', 'file-audio', 'file-pdf', 'file', 'upload', 'download', 'edit', 'trash', 'folder-plus', 'file-plus', 'save', 'note', 'copy', 'apps', 'dumbbell',
       'qr', 'globe', 'smartphone', 'laptop', 'link', 'shield',
       'policy-full', 'policy-confirm', 'policy-isolated',
+      'chevron-up', 'eye', 'eye-off', 'maximize', 'log',
     ];
     for (const name of required) expect(UI_ICON_NAMES).toContain(name);
     for (const name of UI_ICON_NAMES) {

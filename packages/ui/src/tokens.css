@@ -32,7 +32,8 @@
   color-scheme: light;
 }
 
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+.k-scope-dark {
   --bg: #15171c;
   --card: #1e2128;
   --subcard: #262a34;

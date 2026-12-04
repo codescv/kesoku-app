@@ -55,6 +55,7 @@ export function PolicyBadge({ modeId, policy, onPolicyChange, glass, className }
         className="k-hud-policy-badge"
         aria-expanded={open}
         aria-haspopup="true"
+        aria-label={t('policy.badgePrefix', { label: meta.label })}
         title={meta.explain}
         onClick={() => setOpen((o) => !o)}
       >

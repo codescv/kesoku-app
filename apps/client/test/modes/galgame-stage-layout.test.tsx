@@ -1,0 +1,861 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { MemoryProposal, Segment } from '@kesoku/protocol';
+import { setUiLanguage } from '@kesoku/ui';
+import { GalgameStage, openQuestion } from '../../src/features/modes';
+import type { ChatItem, StreamPreview } from '../../src/lib/types';
+import { actions, useStore } from '../../src/lib/store';
+import { useOverlays } from '../../src/features/session/overlays';
+import { Composer } from '../../src/features/session/Composer';
+import { makeCtx } from '../cards/ctx';
+
+// ---------------------------------------------------------------------------------------------
+// Fixtures (generic names only)
+
+function assistant(key: string, segments: Segment[], extra: Partial<ChatItem> = {}): ChatItem {
+  return { key, kind: 'assistant', message_id: key, ts: 1, segments, sender: { display_name: '美绪' }, ...extra };
+}
+
+const narration = (markdown: string) => ({ type: 'text', markdown }) as Segment;
+const line = (ja_plain: string, zh?: string, extra: Record<string, unknown> = {}) => ({ type: 'bilingual', ja_plain, ...(zh ? { zh } : {}), ...extra }) as Segment;
+const question = (choices: string[], extra: Record<string, unknown> = {}) => ({ type: 'question', prompt: '', choices, multi: false, ...extra }) as Segment;
+
+const FIVE = ['一起去看海', '先去便利店买点喝的', '在书店里翻翻她喜欢的那本小说，顺便问问她最近在读什么', '回家', '再聊一会儿'];
+
+const SCENE = { 'game/scene.json': { location: '海边小镇的旧书店', clock: '17:42', marks: [{ id: 'k1', text: '雨伞', until_type: 'turns', turns: 2 }] } };
+
+function turnWithQuestion(choices = FIVE, qExtra: Record<string, unknown> = {}, key = 'm2'): ChatItem {
+  return assistant(key, [
+    { type: 'file', placeholder_id: 'cg-1', mime: 'image/webp' } as Segment,
+    narration('黄昏的风吹过站台。\n\n她把伞递给你，笑了一下。'),
+    line('もう少しだけ、一緒にいてもいい？', '可以再陪我一会儿吗？'),
+    question(choices, { question_message_id: `q-${key}`, ...qExtra }),
+  ]);
+}
+
+type StageProps = Parameters<typeof GalgameStage>[0];
+
+function stage(over: Partial<StageProps> = {}) {
+  const ctx = makeCtx({ modeId: 'galgame' });
+  const props: StageProps = {
+    items: [turnWithQuestion()],
+    preview: null,
+    stateFiles: SCENE,
+    ctx,
+    policy: 'confirm_only',
+    onPolicyChange: vi.fn(),
+    onExit: vi.fn(),
+    ...over,
+  };
+  const r = render(<GalgameStage {...props} />);
+  const rerender = (next: Partial<StageProps>) => {
+    Object.assign(props, next);
+    r.rerender(<GalgameStage {...props} />);
+  };
+  return { ...r, props, ctx, rerender };
+}
+
+const box = () => screen.getByTestId('gg-box');
+const cta = () => document.querySelector<HTMLButtonElement>('.gg-cta');
+const stageEl = () => screen.getByTestId('galgame-stage');
+const cgWrap = () => document.querySelector<HTMLElement>('.gg-cg-wrap')!;
+const preview = (text: string): StreamPreview => ({ turn_id: 't', round_id: 0, text, thought: '', startedAt: 0 });
+
+function key(k: string, init: KeyboardEventInit = {}) {
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
+  });
+}
+
+/** jsdom lacks PointerEvent: dispatch MouseEvent-backed pointer events carrying coordinates. */
+function ptr(el: Element, type: string, clientX: number, clientY: number) {
+  fireEvent(el, new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 }));
+}
+
+function tapCg() {
+  fireEvent.pointerDown(cgWrap());
+  fireEvent.mouseDown(cgWrap());
+  fireEvent.pointerUp(cgWrap());
+  fireEvent.click(cgWrap());
+}
+
+beforeEach(() => {
+  actions.setUi({ composerPick: null });
+  useStore.setState({ proposals: {}, media: {} });
+  useOverlays.setState({ image: null });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe('GalgameStage · HUD (one row)', () => {
+  it('1. renders log / policy / pure-CG controls with accessible names in a single HUD row', () => {
+    const { props } = stage();
+    const top = document.querySelector('.gg-top')!;
+    expect(top).toBeTruthy();
+    const back = within(top as HTMLElement).getByRole('button', { name: '返回气泡流' });
+    expect(back.classList.contains('gg-hud-btn')).toBe(true);
+    expect(back.querySelector('[data-ui-icon="log"]')).toBeTruthy();
+    expect(within(top as HTMLElement).getByRole('button', { name: '记忆：确认' })).toBeTruthy();
+    const toggle = within(top as HTMLElement).getByRole('button', { name: '隐藏界面' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    // Middle strip: CG status + scene chips, swipe-safe; actions on the right.
+    const meta = top.querySelector('.gg-top-meta')!;
+    expect(meta.hasAttribute('data-drawer-no-swipe')).toBe(true);
+    expect(meta.textContent).toContain('海边小镇的旧书店 · 17:42');
+    expect(top.querySelector('.gg-top-actions .k-hud-policy.is-glass')).toBeTruthy();
+    // The old "← name · Dating" text is gone; the stage is always a dark scope.
+    expect(top.textContent).not.toContain('约会');
+    expect(stageEl().classList.contains('k-scope-dark')).toBe(true);
+    fireEvent.click(back);
+    expect(props.onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('1b. CG status chip is icon + label with aria-label/title (icon-only via CSS below 520px)', () => {
+    useStore.setState({ media: { 'cg-1': { status: 'pending' } } as never });
+    stage();
+    const st = screen.getByTestId('gg-cg-status');
+    expect(st.getAttribute('role')).toBe('status');
+    expect(st.getAttribute('aria-label')).toBe('插画生成中…');
+    expect(st.getAttribute('title')).toBe('插画生成中…');
+    expect(st.querySelector('[data-ui-icon="palette"]')).toBeTruthy();
+    expect(st.querySelector('.gg-hud-lbl')?.textContent).toBe('插画生成中…');
+  });
+
+  it('1c. policy icon state classes drive the tint (auto / confirm / ignore)', () => {
+    const { rerender } = stage();
+    expect(document.querySelector('.k-hud-policy')!.className).toContain('is-confirm_only');
+    rerender({ policy: 'full' });
+    expect(document.querySelector('.k-hud-policy')!.className).toContain('is-full');
+    expect(screen.getByRole('button', { name: '记忆：自动' })).toBeTruthy();
+    rerender({ policy: 'isolated' });
+    expect(document.querySelector('.k-hud-policy')!.className).toContain('is-isolated');
+  });
+});
+
+describe('GalgameStage · no chrome glyphs', () => {
+  it('2. stage text has no emoji / arrow / triangle / sparkle glyphs', async () => {
+    useStore.setState({ media: { 'cg-1': { status: 'failed' } } as never });
+    stage({ items: [turnWithQuestion(FIVE, { multi: true, max: 2 })] });
+    await act(async () => {});
+    fireEvent.click(cta()!);
+    const glyphs = /[\p{Extended_Pictographic}←▾▴▸✦]/u;
+    expect(stageEl().textContent).not.toMatch(glyphs);
+    // Collapsed translation toggle uses an icon, not a glyph.
+    fireEvent.click(screen.getByText('可以再陪我一会儿吗？', { selector: '.gg-zh' }));
+    const zh = document.querySelector('.gg-zh.is-collapsed')!;
+    expect(zh.textContent?.trim()).toBe('译文');
+    expect(zh.querySelector('[data-ui-icon="chevron-right"]')).toBeTruthy();
+    expect(stageEl().textContent).not.toMatch(glyphs);
+  });
+});
+
+describe('GalgameStage · flip dock', () => {
+  it('3. five choices: story face with a bar; tap → choices face; back → story', () => {
+    stage();
+    expect(box().getAttribute('data-view')).toBe('story');
+    expect(box().classList.contains('has-q')).toBe(true);
+    const bar = cta()!;
+    expect(bar.getAttribute('aria-expanded')).toBe('false');
+    expect(bar.getAttribute('aria-controls')).toBe('gg-face');
+    expect(bar.textContent).toContain('选择回应');
+    expect(bar.querySelector('.gg-cta-count')?.textContent).toBe('5');
+    expect(bar.classList.contains('has-pick')).toBe(false);
+    expect(bar.querySelector('[data-ui-icon="spark"]')).toBeTruthy();
+    // Both faces stay mounted (CSS decides visibility).
+    expect(document.getElementById('gg-face')).toBeTruthy();
+    expect(document.querySelectorAll('.gg-face .gg-choice')).toHaveLength(5);
+    fireEvent.click(bar);
+    expect(box().getAttribute('data-view')).toBe('choices');
+    expect(bar.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
+    expect(box().getAttribute('data-view')).toBe('story');
+  });
+
+  it('4a. recap = the current turn’s last bilingual line (JP + ZH), never an older turn; tap → story', () => {
+    const older = assistant('m0', [line('昔のセリフ', '旧台词')]);
+    stage({ items: [older, { key: 'u0', kind: 'user', ts: 1, text: '嗯' }, turnWithQuestion()] });
+    expect(screen.queryByTestId('gg-recap')).toBeNull(); // only mounted in the choices view
+    fireEvent.click(cta()!);
+    const recap = screen.getByTestId('gg-recap');
+    expect(recap.querySelector('.gg-recap-ja')?.textContent).toBe('もう少しだけ、一緒にいてもいい？');
+    expect(recap.querySelector('.gg-recap-zh')?.textContent).toBe('可以再陪我一会儿吗？');
+    expect(recap.textContent).not.toContain('旧台词');
+    expect(recap.tagName).toBe('DIV');
+    // Recap is the first item of the scrolling list, above the rows.
+    expect(recap.parentElement?.classList.contains('gg-choices')).toBe(true);
+    expect(recap.parentElement?.firstElementChild).toBe(recap);
+    fireEvent.click(recap);
+    expect(box().getAttribute('data-view')).toBe('story');
+  });
+
+  it('4b. narration-only turn: recap falls back to the prompt, else the last narration paragraph', () => {
+    const { rerender } = stage({
+      items: [assistant('n1', [narration('第一段。\n\n她看着你，等你回答。'), question(['A', 'B'], { prompt: '要怎么回应她？' })])],
+    });
+    fireEvent.click(cta()!);
+    expect(screen.getByTestId('gg-recap').textContent).toBe('要怎么回应她？');
+    rerender({ items: [assistant('n2', [narration('第一段。\n\n她看着你，等你回答。'), question(['A', 'B'])])] });
+    fireEvent.click(cta()!);
+    expect(screen.getByTestId('gg-recap').textContent).toBe('她看着你，等你回答。');
+  });
+
+  it('5. question-only turn: choices face only, no back / recap / bar, stale older story hidden', () => {
+    const older = assistant('m1', [narration('很久以前的旧故事。'), line('古い台詞', '旧的台词')]);
+    const qOnly = assistant('m2', [question(['海', '山'], { prompt: '去哪里？', question_message_id: 'q2' })]);
+    stage({ items: [older, qOnly] });
+    expect(openQuestion([older, qOnly])?.itemKey).toBe('m2');
+    const b = box();
+    expect(b.getAttribute('data-view')).toBe('choices');
+    expect(b.classList.contains('is-q-only')).toBe(true);
+    expect(screen.queryByRole('button', { name: '返回台词' })).toBeNull();
+    expect(screen.queryByTestId('gg-recap')).toBeNull();
+    expect(cta()).toBeNull();
+    expect(stageEl().textContent).not.toContain('很久以前的旧故事');
+    expect(stageEl().textContent).not.toContain('旧的台词');
+    expect(screen.getByRole('button', { name: /海/ })).toBeTruthy();
+    // Escape never "returns to story" on a question-only turn.
+    key('Escape');
+    expect(box().getAttribute('data-view')).toBe('choices');
+  });
+
+  it('6. staged count turns the bar solid ("1 selected · Change"); selection survives a flip; Composer chip removal un-presses', () => {
+    const items = [turnWithQuestion()];
+    render(
+      <>
+        <GalgameStage items={items} preview={null} stateFiles={{}} ctx={makeCtx({ modeId: 'galgame' })} policy="confirm_only" onPolicyChange={vi.fn()} onExit={vi.fn()} />
+        <Composer sessionId="s1" modeId="galgame" roleName="美绪" />
+      </>,
+    );
+    fireEvent.click(cta()!);
+    const s = within(stageEl());
+    fireEvent.click(s.getByRole('button', { name: '回家' }));
+    expect(cta()!.classList.contains('has-pick')).toBe(true);
+    expect(cta()!.textContent).toContain('已选 1 项 · 更改');
+    expect(cta()!.querySelector('.gg-cta-count')).toBeNull();
+    // The face never auto-closes after a pick.
+    expect(box().getAttribute('data-view')).toBe('choices');
+    expect(document.querySelector('.gg-face-status')?.textContent).toBe('已选 1/1');
+    fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
+    fireEvent.click(cta()!);
+    expect(s.getByRole('button', { name: '回家' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '移除选项 回家' }));
+    expect(s.getByRole('button', { name: '回家' }).getAttribute('aria-pressed')).toBe('false');
+    expect(cta()!.classList.contains('has-pick')).toBe(false);
+  });
+
+  it('7. exactly one plain choice: inline row instead of the bar; it stages the pick', () => {
+    stage({ items: [turnWithQuestion(['好的'])] });
+    expect(cta()).toBeNull();
+    expect(document.getElementById('gg-face')).toBeNull();
+    expect(box().classList.contains('has-q')).toBe(false);
+    const inline = document.querySelector('.gg-choices.is-inline')!;
+    expect(inline).toBeTruthy();
+    fireEvent.click(within(inline as HTMLElement).getByRole('button', { name: '好的' }));
+    expect(useStore.getState().ui.composerPick).toMatchObject({ questionMessageId: 'q-m2', items: [{ value: '好的' }] });
+  });
+
+  it('8. view resets to story when the question id changes and when it is answered', () => {
+    const { rerender } = stage();
+    fireEvent.click(cta()!);
+    expect(box().getAttribute('data-view')).toBe('choices');
+    rerender({ items: [turnWithQuestion(['甲', '乙'], {}, 'm3')] });
+    expect(box().getAttribute('data-view')).toBe('story');
+    fireEvent.click(cta()!);
+    expect(box().getAttribute('data-view')).toBe('choices');
+    rerender({ items: [{ ...turnWithQuestion(['甲', '乙'], {}, 'm3'), picked: ['甲'] }] });
+    expect(box().getAttribute('data-view')).toBe('story');
+    expect(cta()).toBeNull();
+    expect(document.getElementById('gg-face')).toBeNull();
+  });
+
+  it('9. subtitles and group labels render; group exclusivity and max still hold; multi rows use the square indicator', () => {
+    stage({
+      items: [
+        turnWithQuestion(['a1', 'a2', 'b1', 'c1'], {
+          multi: true,
+          max: 2,
+          prompt: '怎么做？',
+          choice_items: [
+            { value: 'a1', name: '牵手', group: '动作', subtitle: '轻轻地' },
+            { value: 'a2', name: '递饮料', group: '动作' },
+            { value: 'b1', name: '微笑', group: '表情' },
+            { value: 'c1', name: '看夕阳' },
+          ],
+        }),
+      ],
+    });
+    const face = document.getElementById('gg-face')!;
+    expect(Array.from(face.querySelectorAll('.gg-choice-group')).map((g) => g.textContent)).toEqual(['动作', '表情']);
+    expect(face.querySelector('.gg-choice-sub')?.textContent).toBe('轻轻地');
+    expect(face.querySelector('.gg-choices')!.classList.contains('is-multi')).toBe(true);
+    expect(face.querySelector('.gg-face-title')?.textContent).toBe('怎么做？');
+    expect(face.querySelector('.gg-face-head')!.classList.contains('is-plain')).toBe(false);
+    const f = within(face);
+    fireEvent.click(f.getByRole('button', { name: /牵手/ }));
+    fireEvent.click(f.getByRole('button', { name: /微笑/ }));
+    fireEvent.click(f.getByRole('button', { name: /看夕阳/ })); // blocked at max = 2
+    expect(f.getByRole('button', { name: /看夕阳/ }).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(f.getByRole('button', { name: /递饮料/ })); // in-group swap
+    expect(f.getByRole('button', { name: /牵手/ }).getAttribute('aria-pressed')).toBe('false');
+    expect(f.getByRole('button', { name: /递饮料/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(face.querySelector('.gg-face-status')?.textContent).toBe('已选 2/2');
+    expect(cta()!.textContent).toContain('已选 2 项 · 更改');
+  });
+
+  it('9b. single-select without a prompt marks the face head plain (hidden on tall stages)', () => {
+    stage();
+    expect(document.querySelector('.gg-face-head')!.classList.contains('is-plain')).toBe(true);
+    expect(document.querySelector('.gg-choices')!.classList.contains('is-single')).toBe(true);
+  });
+});
+
+describe('GalgameStage · focus & Escape', () => {
+  it('10. opening focuses the first row (or the selected row); back and Escape return focus to the bar', () => {
+    stage();
+    fireEvent.click(cta()!);
+    const rows = document.querySelectorAll<HTMLElement>('.gg-face .gg-choice');
+    expect(document.activeElement).toBe(rows[0]);
+    fireEvent.click(rows[2]);
+    fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
+    expect(document.activeElement).toBe(cta());
+    fireEvent.click(cta()!);
+    expect(document.activeElement).toBe(document.querySelectorAll('.gg-face .gg-choice')[2]);
+    key('Escape');
+    expect(box().getAttribute('data-view')).toBe('story');
+    expect(document.activeElement).toBe(cta());
+  });
+
+  it('10b. an automatic reset never steals focus from the Composer textarea, but rescues focus that was inside the face', () => {
+    const ctx = makeCtx({ modeId: 'galgame' });
+    const base = { preview: null, stateFiles: {}, ctx, policy: 'confirm_only' as const, onPolicyChange: vi.fn(), onExit: vi.fn() };
+    const view = (items: ChatItem[]) => (
+      <>
+        <GalgameStage items={items} {...base} />
+        <textarea data-testid="ta" />
+      </>
+    );
+    const r = render(view([turnWithQuestion()]));
+    fireEvent.click(cta()!);
+    const ta = screen.getByTestId('ta');
+    act(() => ta.focus());
+    r.rerender(view([turnWithQuestion(['甲', '乙'], {}, 'm3')]));
+    expect(box().getAttribute('data-view')).toBe('story');
+    expect(document.activeElement).toBe(ta);
+    // Focus inside the face → an automatic reset moves it to the bar.
+    fireEvent.click(cta()!);
+    expect(document.getElementById('gg-face')!.contains(document.activeElement)).toBe(true);
+    r.rerender(view([turnWithQuestion(['丙', '丁'], {}, 'm4')]));
+    expect(box().getAttribute('data-view')).toBe('story');
+    expect(document.activeElement).toBe(cta());
+  });
+
+  it('11. Escape order: pure-CG → reading mode → choices; ignored when defaultPrevented', () => {
+    stage();
+    fireEvent.click(cta()!);
+    fireEvent.click(document.querySelector('.gg-expand-btn')!);
+    fireEvent.click(screen.getByRole('button', { name: '隐藏界面' }));
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+    expect(box().classList.contains('is-expanded')).toBe(true);
+    // A handler that already consumed Escape wins.
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    ev.preventDefault();
+    act(() => {
+      window.dispatchEvent(ev);
+    });
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+    key('Escape');
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+    expect(box().classList.contains('is-expanded')).toBe(true);
+    key('Escape');
+    expect(box().classList.contains('is-expanded')).toBe(false);
+    expect(box().getAttribute('data-view')).toBe('choices');
+    key('Escape');
+    expect(box().getAttribute('data-view')).toBe('story');
+  });
+
+  it('11b. Escape is left to an open policy popover or sheet', () => {
+    stage();
+    fireEvent.click(cta()!);
+    fireEvent.click(screen.getByRole('button', { name: '记忆：确认' }));
+    expect(document.querySelector('.gg-stage .k-hud-policy-pop')).toBeTruthy();
+    key('Escape');
+    expect(box().getAttribute('data-view')).toBe('choices');
+  });
+  it('11c. Escape owned by the mobile drawer / a sheet / a modal never reaches the stage, even if the owner closes first', () => {
+    stage();
+    fireEvent.click(cta()!);
+    for (const cls of ['k-drawer-root is-open', 'k-sheet-root', 'k-modal-backdrop', 'k-imgview']) {
+      const overlay = document.createElement('div');
+      overlay.className = cls;
+      document.body.appendChild(overlay);
+      // The owner's window listener (registered first) removes itself synchronously, like a flushed close.
+      const owner = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') overlay.remove();
+      };
+      window.addEventListener('keydown', owner);
+      key('Escape');
+      window.removeEventListener('keydown', owner);
+      expect(document.body.contains(overlay)).toBe(false);
+      expect(box().getAttribute('data-view')).toBe('choices');
+    }
+    key('Escape');
+    expect(box().getAttribute('data-view')).toBe('story');
+  });
+});
+
+describe('GalgameStage · pure-CG mode', () => {
+  it('12. tap on the bare CG toggles is-ui-hidden; eye button aria-pressed; zoom opens the lightbox; a new turn restores', async () => {
+    const { rerender } = stage();
+    await act(async () => {});
+    tapCg();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+    const toggle = screen.getByRole('button', { name: '显示界面' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    const zoom = screen.getByRole('button', { name: '查看大图' });
+    fireEvent.click(zoom);
+    expect(useOverlays.getState().image?.url).toBe('https://media.test/cg-1');
+    tapCg();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+    expect(screen.queryByRole('button', { name: '查看大图' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '隐藏界面' }));
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+    rerender({ preview: preview('') });
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+  });
+
+  it('12b. no long-press; a swipe-up on the bare CG exits; a dragged pointer does not toggle', () => {
+    vi.useFakeTimers();
+    try {
+      const { props } = stage();
+      ptr(cgWrap(), 'pointerdown', 100, 400);
+      act(() => {
+        vi.advanceTimersByTime(900);
+      });
+      expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+      ptr(cgWrap(), 'pointerup', 100, 290);
+      fireEvent.click(cgWrap());
+      expect(props.onExit).toHaveBeenCalledTimes(1);
+      expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+      ptr(cgWrap(), 'pointerdown', 100, 400);
+      ptr(cgWrap(), 'pointermove', 140, 400);
+      ptr(cgWrap(), 'pointerup', 140, 400);
+      fireEvent.click(cgWrap());
+      expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+      // Pointers starting inside the dock never count as CG gestures.
+      ptr(box(), 'pointerdown', 100, 500);
+      ptr(box(), 'pointerup', 100, 300);
+      expect(props.onExit).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('13a. dismiss first: with the policy popover open, a CG tap only closes it', () => {
+    stage();
+    fireEvent.click(screen.getByRole('button', { name: '记忆：确认' }));
+    expect(document.querySelector('.gg-stage .k-hud-policy-pop')).toBeTruthy();
+    tapCg();
+    expect(document.querySelector('.gg-stage .k-hud-policy-pop')).toBeNull();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+    tapCg();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
+  });
+
+  it('13b. dismiss first: with a LexCard open, a CG tap closes it (and its reading mode) without hiding the chrome', () => {
+    stage({ items: [assistant('x', [line('海へ行こう', '去海边吧')])] });
+    const word = document.querySelector<HTMLElement>('.gg-line [role="button"]')!;
+    fireEvent.click(word);
+    expect(document.querySelector('.gg-lex')).toBeTruthy();
+    expect(box().classList.contains('is-expanded')).toBe(true);
+    tapCg();
+    expect(document.querySelector('.gg-lex')).toBeNull();
+    expect(stageEl().classList.contains('is-ui-hidden')).toBe(false);
+    expect(box().classList.contains('is-expanded')).toBe(false);
+  });
+});
+
+describe('GalgameStage · reading mode', () => {
+  it('14. LexCard opens reading mode; closing it collapses; a manual toggle in between keeps the user choice', () => {
+    stage({ items: [assistant('x', [line('海へ行こう', '去海边吧')])] });
+    const word = () => document.querySelector<HTMLElement>('.gg-line [role="button"]')!;
+    const expandBtn = () => document.querySelector<HTMLElement>('.gg-expand-btn')!;
+    fireEvent.click(word());
+    expect(box().classList.contains('is-expanded')).toBe(true);
+    expect(expandBtn().getAttribute('aria-expanded')).toBe('true');
+    expect(expandBtn().getAttribute('aria-label')).toBe('收起');
+    fireEvent.click(word()); // same word again closes the LexCard
+    expect(document.querySelector('.gg-lex')).toBeNull();
+    expect(box().classList.contains('is-expanded')).toBe(false);
+    // Manual toggle while the LexCard is open → stays as the user left it.
+    fireEvent.click(word());
+    fireEvent.click(expandBtn());
+    fireEvent.click(expandBtn());
+    expect(box().classList.contains('is-expanded')).toBe(true);
+    fireEvent.click(word());
+    expect(document.querySelector('.gg-lex')).toBeNull();
+    expect(box().classList.contains('is-expanded')).toBe(true);
+  });
+
+  it('14b. reading mode already on before the LexCard stays on after it closes; the next turn collapses it', () => {
+    const { rerender } = stage({ items: [assistant('x', [line('海へ行こう', '去海边吧')])] });
+    fireEvent.click(document.querySelector('.gg-expand-btn')!);
+    fireEvent.click(document.querySelector<HTMLElement>('.gg-line [role="button"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>('.gg-line [role="button"]')!);
+    expect(box().classList.contains('is-expanded')).toBe(true);
+    rerender({ preview: preview('') });
+    expect(box().classList.contains('is-expanded')).toBe(false);
+  });
+});
+
+describe('GalgameStage · portrait picker', () => {
+  it('20. portraits live in the face; the back-only face head is marked so wide/tall stages can drop it', () => {
+    stage({
+      items: [
+        turnWithQuestion(['a', 'b'], {
+          choice_items: [
+            { value: 'a', name: '甲', avatar: 'cand/a.webp' },
+            { value: 'b', name: '乙', avatar: 'cand/b.webp' },
+          ],
+        }),
+      ],
+    });
+    const b = box();
+    expect(b.classList.contains('is-cpick')).toBe(true);
+    expect(b.contains(screen.getByTestId('gg-cpick'))).toBe(true);
+    const head = document.querySelector('.gg-face-head')!;
+    expect(head.classList.contains('is-back-only')).toBe(true);
+    expect(head.querySelector('.gg-face-title')).toBeNull();
+    expect(within(head as HTMLElement).getByRole('button', { name: '返回台词' })).toBeTruthy();
+    expect(cta()!.querySelector('.gg-cta-count')?.textContent).toBe('2');
+  });
+});
+
+describe('GalgameStage · memory proposals', () => {
+  const prop = (id: string, session_id: string, status: MemoryProposal['status'] = 'pending'): MemoryProposal =>
+    ({ proposal_id: id, session_id, ops: [{ file: 'profile.md', section: '', text: `事实 ${id}`, tags: [] }], status, expires_at: Date.now() / 1000 + 600 }) as MemoryProposal;
+
+  it('15. pending proposals of this session → head button with count → portaled sheet with the cards', async () => {
+    useStore.setState({ proposals: { p1: prop('p1', 's1'), p2: prop('p2', 'other'), p3: prop('p3', 's1', 'applied') } });
+    stage();
+    const btn = screen.getByRole('button', { name: '1 条记忆待确认' });
+    expect(btn.closest('.gg-box-head')).toBeTruthy();
+    expect(btn.querySelector('[data-ui-icon="brain"]')).toBeTruthy();
+    expect(btn.querySelector('.gg-mem-count')?.textContent).toBe('1');
+    fireEvent.click(btn);
+    const sheet = document.body.querySelector('.k-sheet-root')!;
+    expect(sheet).toBeTruthy();
+    expect(stageEl().contains(sheet)).toBe(false);
+    expect(sheet.textContent).toContain('事实 p1');
+    expect(sheet.textContent).not.toContain('事实 p2');
+    expect(sheet.textContent).not.toContain('事实 p3');
+    // Resolving the last pending proposal closes the sheet and removes the button.
+    await act(async () => useStore.setState({ proposals: { p1: prop('p1', 's1', 'applied') } }));
+    expect(screen.queryByRole('button', { name: /条记忆待确认/ })).toBeNull();
+  });
+
+  it('15b. no button without pending proposals; on a question-only turn it sits in the face head', () => {
+    stage();
+    expect(document.querySelector('.gg-mem-btn')).toBeNull();
+    cleanupStage();
+    useStore.setState({ proposals: { p1: prop('p1', 's1') } });
+    stage({ items: [assistant('m2', [question(['海', '山'], { question_message_id: 'q2' })])] });
+    expect(screen.getByRole('button', { name: '1 条记忆待确认' }).closest('.gg-face-head')).toBeTruthy();
+  });
+});
+
+function cleanupStage() {
+  document.body.innerHTML = '';
+}
+
+describe('GalgameStage · screen-reader announcement', () => {
+  afterEach(() => setUiLanguage('system'));
+
+  it('16. gg-sr is always mounted and changes once per question id, never on unrelated re-renders', () => {
+    const { rerender } = stage({ items: [assistant('n', [narration('只是旁白。')])] });
+    const sr = screen.getByTestId('gg-sr');
+    expect(sr.getAttribute('role')).toBe('status');
+    expect(sr.textContent).toBe('');
+    rerender({ items: [turnWithQuestion()] });
+    expect(screen.getByTestId('gg-sr').textContent).toBe('5 个选项可选');
+    // Unrelated re-renders (even a locale switch) do not re-announce.
+    act(() => setUiLanguage('en'));
+    rerender({ stateFiles: {}, policy: 'full' });
+    expect(screen.getByTestId('gg-sr').textContent).toBe('5 个选项可选');
+    rerender({ items: [turnWithQuestion(['A', 'B', 'C'], {}, 'm7')] });
+    expect(screen.getByTestId('gg-sr').textContent).toBe('3 choices available');
+    rerender({ items: [{ ...turnWithQuestion(['A', 'B', 'C'], {}, 'm7'), picked: ['A'] }] });
+    expect(screen.getByTestId('gg-sr').textContent).toBe('');
+  });
+});
+
+describe('GalgameStage · dock scroll rules', () => {
+  const metrics = { scrollHeight: 1000, clientHeight: 200 };
+  const tops = new WeakMap<Element, number>();
+  const isBody = (el: Element) => el.classList?.contains('gg-box-body');
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get() { return isBody(this) ? metrics.scrollHeight : 0; } });
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return isBody(this) ? metrics.clientHeight : 0; } });
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+      configurable: true,
+      get() {
+        return tops.get(this) ?? 0;
+      },
+      set(v: number) {
+        tops.set(this, Math.max(0, Math.min(v, isBody(this) ? metrics.scrollHeight - metrics.clientHeight : v)));
+      },
+    });
+  });
+  afterEach(() => {
+    delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight;
+    delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight;
+    delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollTop;
+  });
+  const body = () => screen.getByTestId('gg-box-body');
+  const userScroll = (top: number) => {
+    body().scrollTop = top;
+    fireEvent.scroll(body());
+  };
+
+  it('17a. stream updates pin to the end while following; a user scroll away stops it; back at the end resumes', () => {
+    const items = [assistant('m1', [narration('上一轮。')])];
+    const { rerender } = stage({ items, preview: preview('第一段') });
+    expect(body().scrollTop).toBe(800);
+    userScroll(300);
+    rerender({ preview: preview('第一段\n\n第二段') });
+    expect(body().scrollTop).toBe(300);
+    userScroll(790); // within 24px of the end
+    rerender({ preview: preview('第一段\n\n第二段\n\n第三段') });
+    expect(body().scrollTop).toBe(800);
+  });
+
+  it('17b. settle after streaming pins to the end of the final segments when still following', () => {
+    const items = [assistant('m1', [narration('上一轮。')])];
+    const { rerender } = stage({ items, preview: preview('海风') });
+    expect(body().scrollTop).toBe(800);
+    metrics.scrollHeight = 1400;
+    rerender({ items: [...items, { key: 'u', kind: 'user', ts: 2, text: '嗯' }, turnWithQuestion()], preview: null });
+    expect(body().scrollTop).toBe(1200);
+    metrics.scrollHeight = 1000;
+  });
+
+  it('17c. a turn that was not streamed (or the user scrolled away) starts at the top', () => {
+    const { rerender } = stage({ items: [turnWithQuestion()] });
+    expect(body().scrollTop).toBe(0);
+    rerender({ preview: preview('新的一段') });
+    expect(body().scrollTop).toBe(800);
+    userScroll(100);
+    rerender({ items: [turnWithQuestion(FIVE, {}, 'm9')], preview: null });
+    expect(body().scrollTop).toBe(0);
+  });
+
+  it('17d. edge fades follow the scroll position: bottom fade + chevron when more is below, top fade only once scrolled', () => {
+    stage({ items: [turnWithQuestion()] });
+    expect(body().classList.contains('has-more')).toBe(true);
+    expect(body().classList.contains('has-top')).toBe(false); // scrollTop 0 never fades (furigana stays crisp)
+    expect(document.querySelector('.gg-more')!.classList.contains('is-on')).toBe(true);
+    userScroll(400);
+    expect(body().classList.contains('has-top')).toBe(true);
+    expect(body().classList.contains('has-more')).toBe(true);
+    userScroll(800);
+    expect(body().classList.contains('has-more')).toBe(false);
+    expect(body().classList.contains('has-top')).toBe(true);
+    userScroll(0);
+    expect(body().classList.contains('has-top')).toBe(false);
+  });
+});
+
+describe('GalgameStage · pick-shift freeze', () => {
+  type ROEntry = { cb: ResizeObserverCallback; targets: Element[] };
+  let observers: ROEntry[] = [];
+  const RealRO = globalThis.ResizeObserver;
+  let boxTop = 300;
+  let stageH = 640;
+  beforeEach(() => {
+    observers = [];
+    boxTop = 300;
+    stageH = 640;
+    class FakeRO {
+      entry: ROEntry;
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb, targets: [] };
+        observers.push(this.entry);
+      }
+      observe(el: Element) {
+        this.entry.targets.push(el);
+      }
+      unobserve() {}
+      disconnect() {
+        this.entry.targets = [];
+      }
+    }
+    globalThis.ResizeObserver = FakeRO as unknown as typeof ResizeObserver;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('gg-box')) return { top: boxTop, bottom: 600, left: 0, right: 390, width: 390, height: 300, x: 0, y: boxTop, toJSON() {} } as DOMRect;
+      if (this.classList.contains('gg-stage')) return { top: 0, bottom: stageH, left: 0, right: 390, width: 390, height: stageH, x: 0, y: 0, toJSON() {} } as DOMRect;
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} } as DOMRect;
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.classList?.contains('gg-box') ? 335 : this.classList?.contains('gg-box-body') ? 120 : 0; } });
+  });
+  afterEach(() => {
+    globalThis.ResizeObserver = RealRO;
+    vi.restoreAllMocks();
+    delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetHeight;
+  });
+  const fireStageResize = () => {
+    const st = stageEl();
+    for (const o of observers) if (o.targets.includes(st)) act(() => o.cb([], {} as ResizeObserver));
+  };
+
+  it('18a. the first pick freezes rows in place when the dock moves up; clearing the pick unfreezes', () => {
+    stage({ items: [turnWithQuestion(FIVE, { multi: true })] });
+    fireEvent.click(cta()!);
+    const row = document.querySelectorAll<HTMLElement>('.gg-face .gg-choice')[0]!;
+    // The face records the dock top (300) in the capture phase; the pick bar then shrinks the stage during the
+    // commit, so the bottom-anchored dock's top lands 34px higher.
+    row.addEventListener(
+      'click',
+      () => {
+        boxTop = 266;
+        stageH = 559;
+      },
+      { once: true },
+    );
+    fireEvent.click(row);
+    expect(box().style.maxHeight).toBe(`${335 - 34}px`);
+    expect(box().style.transition).toBe('none'); // the lock never animates (S1 with motion on)
+    expect(screen.getByTestId('gg-box-body').style.flex).toBe('0 0 120px');
+    // A click that does not change the pick never re-freezes from a stale record.
+    boxTop = 266;
+    fireEvent.click(row);
+    act(() => actions.setUi({ composerPick: null }));
+    expect(box().style.maxHeight).toBe('');
+    // The resize of the stage caused by the pick commit itself is ignored.
+    stageH = 640;
+    boxTop = 300;
+    const row2 = document.querySelectorAll<HTMLElement>('.gg-face .gg-choice')[1]!;
+    row2.addEventListener(
+      'click',
+      () => {
+        boxTop = 266;
+        stageH = 559;
+      },
+      { once: true },
+    );
+    fireEvent.click(row2);
+    expect(box().style.maxHeight).toBe(`${335 - 34}px`);
+    fireStageResize();
+    expect(box().style.maxHeight).toBe(`${335 - 34}px`);
+    // Clearing the pick unfreezes.
+    act(() => actions.setUi({ composerPick: null }));
+    expect(box().style.maxHeight).toBe('');
+    expect(box().style.transition).toBe('');
+    expect(screen.getByTestId('gg-box-body').style.flex).toBe('');
+  });
+
+  it('18d. unrelated re-renders do not re-create scroll observers or listeners', () => {
+    const { rerender } = stage({ items: [turnWithQuestion()] });
+    const body = screen.getByTestId('gg-box-body');
+    const add = vi.spyOn(body, 'addEventListener');
+    const bodyObservers = () => observers.filter((o) => o.targets.includes(body)).length;
+    const count = observers.length;
+    expect(bodyObservers()).toBe(2); // dock scroll (rule 4) + edge fades
+    rerender({ policy: 'full' });
+    act(() => useStore.setState({ proposals: {} }));
+    act(() => actions.setUi({ composerPick: null }));
+    expect(observers.length).toBe(count);
+    expect(bodyObservers()).toBe(2);
+    expect(add.mock.calls.filter(([t]) => t === 'scroll')).toHaveLength(0);
+    // A new turn re-observes the new children.
+    rerender({ items: [turnWithQuestion(FIVE, {}, 'm8')] });
+    expect(observers.length).toBeGreaterThan(count);
+    expect(bodyObservers()).toBe(2);
+  });
+
+  it('18b. N3: any other stage resize (keyboard, rotation) clears the freeze; so do view changes and reading mode', () => {
+    stage({ items: [turnWithQuestion(FIVE, { multi: true })] });
+    fireEvent.click(cta()!);
+    const freezeOnce = () => {
+      const row = document.querySelectorAll<HTMLElement>('.gg-face .gg-choice:not(.is-on)')[0]!;
+      boxTop = 300;
+      row.addEventListener(
+        'click',
+        () => {
+          boxTop = 266;
+        },
+        { once: true },
+      );
+      fireEvent.click(row);
+      expect(box().style.maxHeight).toBe(`${335 - 34}px`);
+    };
+    freezeOnce();
+    stageH = 338; // keyboard opened
+    fireStageResize();
+    expect(box().style.maxHeight).toBe('');
+    stageH = 640;
+    freezeOnce();
+    fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
+    expect(box().style.maxHeight).toBe('');
+    fireEvent.click(cta()!);
+    freezeOnce();
+    fireEvent.click(document.querySelector('.gg-expand-btn')!);
+    expect(box().style.maxHeight).toBe('');
+  });
+
+  it('18c. when the dock moves down instead (a chip was removed), inline styles are cleared', () => {
+    stage({ items: [turnWithQuestion(FIVE, { multi: true })] });
+    fireEvent.click(cta()!);
+    const rows = () => document.querySelectorAll<HTMLElement>('.gg-face .gg-choice');
+    rows()[0].addEventListener('click', () => (boxTop = 266), { once: true });
+    fireEvent.click(rows()[0]);
+    expect(box().style.maxHeight).toBe(`${335 - 34}px`);
+    boxTop = 266;
+    rows()[1].addEventListener('click', () => (boxTop = 290), { once: true });
+    fireEvent.click(rows()[1]);
+    expect(box().style.maxHeight).toBe('');
+  });
+});
+
+describe('GalgameStage · CSS contract', () => {
+  const root = resolve(__dirname, '../..');
+  const css = readFileSync(resolve(root, 'src/features/modes/modes.css'), 'utf8');
+  const start = css.indexOf('/* ============================ Galgame stage');
+  const end = css.indexOf('/* ============================ Wiki Peek Sheet');
+  const gg = css.slice(start, end);
+
+  it('19. no safe-area duplication, no viewport units, no 420px floor; one nowrap HUD row; container queries', () => {
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    expect(gg).not.toMatch(/--safe-t|--safe-b/);
+    expect(gg).not.toMatch(/\d(?:\.\d+)?d?vh\b/);
+    expect(gg).not.toContain('min-height: 420px');
+    expect(gg).not.toMatch(/@media \((?:max|min)-width/);
+    expect(gg).not.toMatch(/:has\(/);
+    expect(gg).toMatch(/\.gg-top \{[^}]*flex-wrap: nowrap;/);
+    expect(gg).toContain('container: gg / size;');
+    expect(gg).toContain('@container gg (min-width: 760px)');
+    expect(gg).toContain('@container gg (min-height: 860px) and (max-width: 759px)');
+    expect(gg).toContain('@container gg (min-width: 520px)');
+    expect(gg).toMatch(/\.gg-cta\.has-pick \{[^}]*background: color-mix\(in srgb, var\(--m-galgame\) 78%/);
+    // Per-choice blur is gone (rows carry no backdrop-filter of their own).
+    expect(gg).not.toMatch(/\.gg-choice \{[^}]*backdrop-filter/);
+    // Policy overrides are stage-scoped (0,4,0) and hud.css is not touched by the stage.
+    expect(gg).toContain('.gg-stage .k-hud-policy.is-glass.is-full .k-hud-policy-icon { color: var(--ok); }');
+    expect(gg).toContain('.gg-stage .k-hud-policy.is-glass.is-isolated .k-hud-policy-icon { color: var(--ink-2); }');
+    // Top fade only on .has-top (never at scrollTop 0); combined with the bottom fade when both apply.
+    expect(gg).toMatch(/\.gg-box-body\.has-top \{[^}]*mask-image: linear-gradient\(180deg, transparent 0, #000 12px\);/);
+    expect(gg).toMatch(/\.gg-box-body\.has-top\.has-more \{[^}]*transparent 0, #000 12px, #000 calc\(100% - 26px\), transparent\)/);
+    // Popover segments never wrap on a 36px icon-only badge.
+    expect(gg).toMatch(/\.gg-stage \.k-hud-policy-pop \{[^}]*width: max-content;/);
+    expect(gg).toContain('.gg-stage .k-hud-policy-pop .k-seg-item { white-space: nowrap; }');
+    // Back-only face head is dropped on wide and tall stages; tall stages keep the G2p portrait budget.
+    expect(gg.match(/\.gg-face-head\.is-back-only/g)?.length).toBe(2);
+    expect(gg).toMatch(/@container gg \(min-height: 860px\)[\s\S]*\.gg-box\.has-q:not\(\.is-q-only\)\.is-cpick \{ max-height: min\(72%, 520px\); \}/);
+  });
+
+  it('19b. tokens.css applies the dark token block to .k-scope-dark', () => {
+    const tokens = readFileSync(resolve(root, '../../packages/ui/src/tokens.css'), 'utf8');
+    expect(tokens).toMatch(/:root\[data-theme='dark'\],\s*\.k-scope-dark \{/);
+  });
+});

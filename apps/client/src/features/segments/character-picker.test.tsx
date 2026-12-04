@@ -402,15 +402,16 @@ function stage(items: ChatItem[]) {
 describe('GalgameStage · character picker', () => {
   const line = { type: 'bilingual', ja_plain: '誰にする？', zh: '选谁呢？' } as Segment;
 
-  it('renders the frosted picker card above the dialogue box instead of plain choice pills', async () => {
+  it('renders the frosted picker card inside the dock instead of plain choice pills', async () => {
     const { ctx } = stage([assistant('m9', [line, question({ question_message_id: undefined })])]);
     const wrap = screen.getByTestId('gg-cpick');
     const picker = within(wrap).getByTestId('character-picker');
     expect(picker.classList.contains('is-stage')).toBe(true);
     expect(document.querySelector('.gg-choices')).toBeNull();
-    // Picker sits before the dialogue box in the bottom stack.
+    // Picker lives inside the single dock (choices face), not as a separate floating card.
     const box = screen.getByTestId('gg-box');
-    expect(wrap.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box.contains(wrap)).toBe(true);
+    expect(box.classList.contains('is-cpick')).toBe(true);
     await waitFor(() => expect(ctx.resolveMedia).toHaveBeenCalledWith({ ref: 'cand/asuka.webp' }));
     fireEvent.click(hit('asuka'));
     expect(card('asuka').classList.contains('is-selected')).toBe(true);
@@ -460,7 +461,9 @@ describe('character picker styles & version', () => {
     expect(globalCss).toMatch(/@container \(min-width: 680px\) \{ \.k-cpick-grid \{ grid-template-columns: repeat\(4/);
     expect(globalCss).toContain('aspect-ratio: 1 / 1');
     expect(globalCss).toContain('object-fit: cover');
-    expect(modesCss).toContain('max-height: min(56vh, 440px); overflow-y: auto;');
+    // Stage picker budget (G2p): dock <= 72% of the lane, capped at 520px; never viewport units.
+    expect(modesCss).toContain(".gg-box[data-view='choices'].is-cpick { max-height: min(72%, 520px); }");
+    expect(modesCss).toMatch(/\.gg-cpick \.k-cpick\.is-stage \{[^}]*overflow-y: auto;/);
   });
 
   it('keeps APP_VERSION, Android build.gradle, and iOS project.pbxproj aligned with package.json', () => {

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>Dating Story stage · visual harness</title>
+    <!--
+      Dev-only visual harness (served by the Vite dev server at /test/visual/galgame-stage.html; never a
+      production build input). Driven by scripts/visual-galgame.mjs. URL params:
+        vw, vh   device frame (centre column) size in CSS px      st, sb   safe-area top / bottom
+        mw       media viewport width (adds side columns)          kb       simulated keyboard height
+        theme    light | dark                                       lang     zh-CN | en | ja
+        scenario see SCENARIOS in galgame-stage.tsx                 frame=0  render without the device iframe
+    -->
+  </head>
+  <body>
+    <div id="root"></div>
+    <pre id="metrics" hidden></pre>
+    <script type="module" src="./galgame-stage.tsx"></script>
+  </body>
+</html>

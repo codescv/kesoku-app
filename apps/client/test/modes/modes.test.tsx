@@ -57,7 +57,7 @@ describe('GalgameStage', () => {
     expect(screen.getByText('海风有点凉呢')).toBeTruthy();
     expect(screen.getByText(/江之岛海边 · 17:42/)).toBeTruthy();
     expect(screen.getByText('猫耳发箍')).toBeTruthy();
-    expect(screen.getByText(/记忆：确认/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '记忆：确认' })).toBeTruthy();
     const sodaBtn = screen.getByRole('button', { name: /凑近尝一口汽水/ });
     expect(sodaBtn.getAttribute('aria-pressed')).toBe('false');
     expect(sodaBtn.querySelector('.gg-choice-ind')).toBeTruthy();
@@ -166,11 +166,12 @@ describe('GalgameStage', () => {
     try {
       const { ctx } = stage();
       await act(async () => {});
-      expect(screen.getByTestId('gg-cg-status').textContent).toContain('🎨 插画生成中…');
+      expect(screen.getByTestId('gg-cg-status').textContent).toBe('插画生成中…');
+      expect(screen.getByTestId('gg-cg-status').getAttribute('aria-label')).toBe('插画生成中…');
       expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-old' });
       expect(ctx.resolveMedia).not.toHaveBeenCalledWith({ placeholder_id: 'cg-new' });
       await act(async () => useStore.setState((s) => ({ media: { ...s.media, 'cg-new': { status: 'failed' } } })));
-      expect(screen.getByTestId('gg-cg-status').textContent).toContain('⚠️ 插画未就绪');
+      expect(screen.getByTestId('gg-cg-status').textContent).toBe('插画未就绪');
       await act(async () => useStore.setState((s) => ({ media: { ...s.media, 'cg-new': { status: 'ready' } } })));
       expect(screen.queryByTestId('gg-cg-status')).toBeNull();
       expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-new' });
@@ -188,14 +189,14 @@ describe('GalgameStage', () => {
     expect(body.textContent).not.toContain('ja:');
   });
 
-  it('falls back to a gradient without CG; ← exits; zh line toggles; policy badge changes policy', () => {
+  it('falls back to a gradient without CG; the log button exits; zh line toggles; policy badge changes policy', () => {
     const { props } = stage({ items: [assistant('x', [{ type: 'bilingual', ja_plain: 'こんにちは', zh: '你好' } as Segment])] });
     expect(screen.getByTestId('gg-fallback')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '返回气泡流' }));
     expect(props.onExit).toHaveBeenCalled();
     fireEvent.click(screen.getByText('你好'));
-    expect(screen.getByText('译文 ▸')).toBeTruthy();
-    fireEvent.click(screen.getByText(/记忆：确认/));
+    expect(screen.getByText('译文')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '记忆：确认' }));
     fireEvent.click(screen.getByRole('radio', { name: '忽略' }));
     expect(props.onPolicyChange).toHaveBeenCalledWith('isolated');
   });
