@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { MemoryProposal, Segment } from '@kesoku/protocol';
 import { setUiLanguage } from '@kesoku/ui';
-import { GalgameStage, openQuestion } from '../../src/features/modes';
+import { GalgameStage, classifyCgOrientation, openQuestion } from '../../src/features/modes';
 import type { ChatItem, StreamPreview } from '../../src/lib/types';
 import { actions, useStore } from '../../src/lib/store';
 import { useOverlays } from '../../src/features/session/overlays';
@@ -964,10 +964,182 @@ describe('GalgameStage · CSS contract', () => {
     // Back-only face head is dropped on wide and tall stages; tall stages keep portrait & stacked budgets.
     expect(gg.match(/\.gg-face-head\.is-back-only/g)?.length).toBe(2);
     expect(gg).toMatch(/@container gg \(min-height: 860px\)[\s\S]*\.gg-box\.has-q:not\(\.is-q-only\)\.is-cpick \{ max-height: min\(72%, 520px\); \}/);
+    // Landscape / square CGs are contained over an ambient backdrop rather than side-cropped on portrait screens.
+    expect(gg).toMatch(/\.gg-cg\.is-landscape,\s*\.gg-cg\.is-square \{[\s\S]*object-fit:\s*contain;/);
+    expect(gg).toContain('.gg-cg-ambient.is-visible { display: block; }');
+    expect(gg).toContain('.gg-stage.is-ui-hidden .gg-cg-wrap { --gg-cg-top: 0px; --gg-cg-bottom: 0px; }');
+    expect(gg).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.gg-cg\.is-landscape\.is-top/);
   });
 
   it('19b. tokens.css applies the dark token block to .k-scope-dark', () => {
     const tokens = readFileSync(resolve(root, '../../packages/ui/src/tokens.css'), 'utf8');
     expect(tokens).toMatch(/:root\[data-theme='dark'\],\s*\.k-scope-dark \{/);
+  });
+});
+
+describe('GalgameStage · CG orientation framing', () => {
+  function setImgSize(img: HTMLImageElement, w: number, h: number, complete = true) {
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: w });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: h });
+    Object.defineProperty(img, 'complete', { configurable: true, value: complete });
+  }
+
+  function mockReducedMotion(matches: boolean) {
+    return vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)' ? matches : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('21. classifyCgOrientation classifies landscape, portrait, square, and invalid dimensions', () => {
+    expect(classifyCgOrientation(1600, 900)).toBe('landscape');
+    expect(classifyCgOrientation(900, 1600)).toBe('portrait');
+    expect(classifyCgOrientation(1024, 1024)).toBe('square');
+    expect(classifyCgOrientation(0, 0)).toBeNull();
+    expect(classifyCgOrientation(-1, 100)).toBeNull();
+    expect(classifyCgOrientation(Number.NaN, 100)).toBeNull();
+  });
+
+  it('22a. landscape CG sets .is-landscape, data-orient="landscape", and reveals blurred ambient backdrop', async () => {
+    stage({ items: [assistant('cg-land-1', [{ type: 'file', placeholder_id: 'cg-land-a', mime: 'image/webp' } as Segment])] });
+    await act(async () => {});
+    const img = screen.getByTestId('gg-cg') as HTMLImageElement;
+    setImgSize(img, 1600, 900);
+    fireEvent.load(img);
+    expect(img.classList.contains('is-landscape')).toBe(true);
+    expect(img.classList.contains('is-square')).toBe(false);
+    expect(img.getAttribute('data-orient')).toBe('landscape');
+    expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(true);
+  });
+
+  it('22b. square CG sets .is-square, data-orient="square", and reveals ambient backdrop', async () => {
+    stage({ items: [assistant('cg-sq-1', [{ type: 'file', placeholder_id: 'cg-sq-a', mime: 'image/webp' } as Segment])] });
+    await act(async () => {});
+    const img = screen.getByTestId('gg-cg') as HTMLImageElement;
+    setImgSize(img, 1024, 1024);
+    fireEvent.load(img);
+    expect(img.classList.contains('is-square')).toBe(true);
+    expect(img.classList.contains('is-landscape')).toBe(false);
+    expect(img.getAttribute('data-orient')).toBe('square');
+    expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(true);
+  });
+
+  it('22c. portrait CG sets data-orient="portrait", stays full-bleed without framed classes, and hides ambient', async () => {
+    stage({ items: [assistant('cg-port-1', [{ type: 'file', placeholder_id: 'cg-port-a', mime: 'image/webp' } as Segment])] });
+    await act(async () => {});
+    const img = screen.getByTestId('gg-cg') as HTMLImageElement;
+    setImgSize(img, 900, 1600);
+    fireEvent.load(img);
+    expect(img.getAttribute('data-orient')).toBe('portrait');
+    expect(img.classList.contains('is-landscape')).toBe(false);
+    expect(img.classList.contains('is-square')).toBe(false);
+    expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(false);
+  });
+
+  it('22d. portrait → landscape marks leaving portrait .is-leaving and prunes on gg-xfade; reduced motion swaps immediately', async () => {
+    mockReducedMotion(false);
+    const first = assistant('p1', [{ type: 'file', placeholder_id: 'cg-p1', mime: 'image/webp' } as Segment]);
+    const second = assistant('l1', [{ type: 'file', placeholder_id: 'cg-l1', mime: 'image/webp' } as Segment]);
+    const { rerender } = stage({ items: [first] });
+    await act(async () => {});
+    const portImg = screen.getByTestId('gg-cg') as HTMLImageElement;
+    setImgSize(portImg, 900, 1600);
+    fireEvent.load(portImg);
+
+    rerender({ items: [first, second] });
+    await act(async () => {});
+    const imgs = screen.getAllByTestId('gg-cg') as HTMLImageElement[];
+    expect(imgs).toHaveLength(2);
+    setImgSize(imgs[1]!, 1600, 900);
+    fireEvent.load(imgs[1]!);
+
+    const updated = screen.getAllByTestId('gg-cg') as HTMLImageElement[];
+    expect(updated[0]!.classList.contains('is-leaving')).toBe(true);
+    expect(updated[1]!.classList.contains('is-landscape')).toBe(true);
+    expect(updated[1]!.classList.contains('is-top')).toBe(true);
+    expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(true);
+
+    const ev = new Event('animationend', { bubbles: true });
+    Object.assign(ev, { animationName: 'gg-xfade' });
+    fireEvent(updated[1]!, ev);
+    expect(screen.getAllByTestId('gg-cg')).toHaveLength(1);
+    expect(screen.getByTestId('gg-cg').getAttribute('data-orient')).toBe('landscape');
+
+    // Reduced motion swaps immediately without keeping a leaving portrait layer.
+    cleanupStage();
+    mockReducedMotion(true);
+    const pRed = assistant('pr', [{ type: 'file', placeholder_id: 'cg-pr', mime: 'image/webp' } as Segment]);
+    const lRed = assistant('lr', [{ type: 'file', placeholder_id: 'cg-lr', mime: 'image/webp' } as Segment]);
+    const r2 = stage({ items: [pRed] });
+    await act(async () => {});
+    const imgPr = screen.getByTestId('gg-cg') as HTMLImageElement;
+    setImgSize(imgPr, 900, 1600);
+    fireEvent.load(imgPr);
+
+    r2.rerender({ items: [pRed, lRed] });
+    await act(async () => {});
+    const onlyImg = screen.getAllByTestId('gg-cg') as HTMLImageElement[];
+    expect(onlyImg).toHaveLength(1);
+    setImgSize(onlyImg[0]!, 1600, 900);
+    fireEvent.load(onlyImg[0]!);
+    expect(onlyImg[0]!.classList.contains('is-landscape')).toBe(true);
+    expect(onlyImg[0]!.classList.contains('is-leaving')).toBe(false);
+  });
+
+  it('22e. landscape → portrait keeps ambient during crossfade and clears it when pruned by safety timer', async () => {
+    vi.useFakeTimers();
+    mockReducedMotion(false);
+    const first = assistant('l2', [{ type: 'file', placeholder_id: 'cg-l2', mime: 'image/webp' } as Segment]);
+    const second = assistant('p2', [{ type: 'file', placeholder_id: 'cg-p2', mime: 'image/webp' } as Segment]);
+    const { rerender } = stage({ items: [first] });
+    await act(async () => {});
+    const landImg = screen.getByTestId('gg-cg') as HTMLImageElement;
+    setImgSize(landImg, 1600, 900);
+    fireEvent.load(landImg);
+    expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(true);
+
+    rerender({ items: [first, second] });
+    await act(async () => {});
+    const imgs = screen.getAllByTestId('gg-cg') as HTMLImageElement[];
+    expect(imgs).toHaveLength(2);
+    setImgSize(imgs[1]!, 900, 1600);
+    fireEvent.load(imgs[1]!);
+    // Still crossfading with the leaving landscape layer, so ambient stays visible.
+    expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getAllByTestId('gg-cg')).toHaveLength(1);
+    expect(screen.getByTestId('gg-cg').getAttribute('data-orient')).toBe('portrait');
+    expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(false);
+  });
+
+  it('22f. remounting with a previously seen landscape URL applies .is-landscape synchronously from cache', async () => {
+    const turn = assistant('cache-1', [{ type: 'file', placeholder_id: 'cg-cached-wide', mime: 'image/webp' } as Segment]);
+    const r1 = stage({ items: [turn] });
+    await act(async () => {});
+    const img1 = screen.getByTestId('gg-cg') as HTMLImageElement;
+    setImgSize(img1, 1600, 900);
+    fireEvent.load(img1);
+    r1.unmount();
+
+    stage({ items: [turn] });
+    await act(async () => {});
+    const img2 = screen.getByTestId('gg-cg') as HTMLImageElement;
+    expect(img2.classList.contains('is-landscape')).toBe(true);
+    expect(img2.getAttribute('data-orient')).toBe('landscape');
+    expect(screen.getByTestId('gg-cg-ambient').classList.contains('is-visible')).toBe(true);
   });
 });

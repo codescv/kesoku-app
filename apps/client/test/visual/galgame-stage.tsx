@@ -116,6 +116,40 @@ function cgSvg(key: string): string {
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 
+/** Landscape 16:9 multi-person scene illustration: 3 distinct side-by-side figures with left/right edge markers. */
+function cgWideSvg(key: string): string {
+  const h = hashOf(key);
+  const hue = h % 360;
+  const W = 1600;
+  const H = 900;
+  const figs = [
+    { cx: 320, coat: (hue + 140) % 360, hair: (hue + 190) % 360 },
+    { cx: 800, coat: (hue + 210) % 360, hair: (hue + 250) % 360 },
+    { cx: 1280, coat: (hue + 290) % 360, hair: (hue + 320) % 360 },
+  ];
+  const people = figs
+    .map(
+      (f) =>
+        `<ellipse cx="${f.cx}" cy="760" rx="140" ry="26" fill="#000" opacity=".32"/>` +
+        `<path d="M${f.cx - 105} 760 C${f.cx - 105} 500 ${f.cx - 60} 375 ${f.cx} 375 C${f.cx + 60} 375 ${f.cx + 105} 500 ${f.cx + 105} 760 Z" fill="hsl(${f.coat} 38% 36%)"/>` +
+        `<circle cx="${f.cx}" cy="245" r="78" fill="hsl(28 48% 79%)"/>` +
+        `<path d="M${f.cx - 82} 245 C${f.cx - 82} 135 ${f.cx + 82} 135 ${f.cx + 82} 245 C${f.cx + 70} 190 ${f.cx - 70} 190 ${f.cx - 82} 245 Z" fill="hsl(${f.hair} 42% 24%)"/>` +
+        `<rect x="${f.cx - 30}" y="318" width="60" height="65" rx="20" fill="hsl(28 45% 74%)"/>`,
+    )
+    .join('');
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">` +
+    `<defs><linearGradient id="ws" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${hue} 52% 26%)"/>` +
+    `<stop offset=".58" stop-color="hsl(${(hue + 28) % 360} 58% 48%)"/><stop offset="1" stop-color="hsl(${(hue + 56) % 360} 38% 18%)"/></linearGradient></defs>` +
+    `<rect width="${W}" height="${H}" fill="url(#ws)"/>` +
+    `<rect x="0" y="640" width="${W}" height="260" fill="hsl(${hue} 24% 12%)" opacity=".88"/>` +
+    `<rect x="24" y="24" width="28" height="${H - 48}" rx="8" fill="hsl(${(hue + 90) % 360} 85% 65%)" opacity=".85"/>` +
+    `<rect x="${W - 52}" y="24" width="28" height="${H - 48}" rx="8" fill="hsl(${(hue + 90) % 360} 85% 65%)" opacity=".85"/>` +
+    people +
+    `</svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
 function portraitSvg(key: string): string {
   const hue = hashOf(key) % 360;
   const svg =
@@ -154,6 +188,7 @@ function silentWav(): string {
 
 function resolveLocal(ref: MediaRef): string | null {
   const key = ref.ref || ref.object || ref.placeholder_id || ref.url || '';
+  if (key.startsWith('cg-wide/')) return cgWideSvg(key);
   if (key.startsWith('cg/')) return cgSvg(key);
   if (key.startsWith('portrait/')) return portraitSvg(key);
   if (key.startsWith('voice/')) return silentWav();
@@ -207,14 +242,15 @@ const questionSeg = (o: Partial<Extract<Segment, { type: 'question' }>> & { choi
   ...o,
 });
 
-type FixtureName = 'primary' | 'long' | 'multi' | 'portrait' | 'reading';
+type FixtureName = 'primary' | 'primary-wide' | 'long' | 'multi' | 'portrait' | 'reading';
 
 function finalSegments(name: FixtureName, busy: boolean): Segment[] {
-  const head: Segment[] = [cgSeg('cg/scene-2')];
+  const head: Segment[] = [cgSeg(name === 'primary-wide' ? 'cg-wide/scene-2' : 'cg/scene-2')];
   const story: Segment[] = [textSeg(NARRATION[0]), textSeg(NARRATION[1]), lineSeg(JA_NOTE, JA_PLAIN, ZH, 'voice/line-1')];
   const tail: Segment[] = busy ? [{ type: 'file', placeholder_id: 'ph-cg-next', mime: 'image/png', name: 'next.png' }] : [];
   switch (name) {
     case 'primary':
+    case 'primary-wide':
       return [...head, ...story, questionSeg({ choices: CHOICES }), ...tail];
     case 'long':
       return [...head, ...story, questionSeg({ choices: LONG_CHOICES }), ...tail];
@@ -346,6 +382,8 @@ interface Scenario {
 
 const SCENARIOS: Record<string, Scenario> = {
   rest: { fixture: 'primary' },
+  'rest-landscape': { fixture: 'primary-wide' },
+  'pure-cg-landscape': { fixture: 'primary-wide', after: ['hideUi'] },
   'speech-page': { fixture: 'primary', after: ['toSpeechPage'] },
   'rest-pick': { fixture: 'primary', pick: true },
   'rest-busy': { fixture: 'primary', pick: true, busy: true },
@@ -456,8 +494,8 @@ async function streamAndSettle(sc: Scenario) {
   );
   setPreview(undefined);
   mark('settled');
-  await sleep(400);
-  await raf2();
+  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  await settleFrames(reduced ? 400 : 1050);
 }
 
 function stagePick(sc: Scenario) {
@@ -710,6 +748,54 @@ function toR(b: { left: number; top: number; width: number; height: number }): R
 function rect(el: Element | null | undefined): R | null {
   return el ? toR(el.getBoundingClientRect()) : null;
 }
+function paintedImageRect(el: HTMLImageElement): R | null {
+  const box = el.getBoundingClientRect();
+  const nw = el.naturalWidth;
+  const nh = el.naturalHeight;
+  if (!(box.width > 0 && box.height > 0 && nw > 0 && nh > 0)) return null;
+  const cs = getComputedStyle(el);
+  const fit = cs.objectFit || 'fill';
+  const posParts = (cs.objectPosition || '50% 50%').trim().split(/\s+/);
+  const parsePos = (raw: string | undefined, avail: number) => {
+    if (!raw) return avail * 0.5;
+    if (raw.endsWith('%')) return avail * (parseFloat(raw) / 100);
+    if (raw.endsWith('px')) return parseFloat(raw);
+    if (raw === 'left' || raw === 'top') return 0;
+    if (raw === 'right' || raw === 'bottom') return avail;
+    return avail * 0.5;
+  };
+  const boxRatio = box.width / box.height;
+  const natRatio = nw / nh;
+  let w = box.width;
+  let h = box.height;
+  if (fit === 'contain' || fit === 'scale-down') {
+    if (natRatio > boxRatio) {
+      w = box.width;
+      h = box.width / natRatio;
+    } else {
+      h = box.height;
+      w = box.height * natRatio;
+    }
+    if (fit === 'scale-down' && nw < w && nh < h) {
+      w = nw;
+      h = nh;
+    }
+  } else if (fit === 'cover') {
+    if (natRatio > boxRatio) {
+      h = box.height;
+      w = box.height * natRatio;
+    } else {
+      w = box.width;
+      h = box.width / natRatio;
+    }
+  } else if (fit === 'none') {
+    w = nw;
+    h = nh;
+  }
+  const ox = parsePos(posParts[0], box.width - w);
+  const oy = parsePos(posParts[1] ?? posParts[0], box.height - h);
+  return toR({ left: box.left + ox, top: box.top + oy, width: w, height: h });
+}
 function intersect(a: R, b: R): R | null {
   const left = Math.max(a.left, b.left);
   const right = Math.min(a.right, b.right);
@@ -850,6 +936,10 @@ function collect() {
   const pickBar = $('.k-composer-pick');
   const cpick = $('.gg-stage .gg-cpick');
   const accent = stage ? rgba(getComputedStyle(stage).getPropertyValue('--m-galgame').trim()) : null;
+  const cgImgs = $$<HTMLImageElement>('.gg-stage .gg-cg');
+  const topCg = cgImgs.length ? cgImgs[cgImgs.length - 1] : null;
+  const topCgCs = topCg ? getComputedStyle(topCg) : null;
+  const ambientEl = $('.gg-stage .gg-cg-ambient');
 
   return {
     scenario: P.scenario,
@@ -930,6 +1020,22 @@ function collect() {
     },
     v11,
     accent,
+    cg: {
+      count: cgImgs.length,
+      ambientVisible: visible(ambientEl),
+      top: topCg
+        ? {
+            r: rect(topCg),
+            orient: topCg.getAttribute('data-orient'),
+            cls: topCg.className,
+            naturalW: topCg.naturalWidth,
+            naturalH: topCg.naturalHeight,
+            objectFit: topCgCs?.objectFit ?? null,
+            objectPosition: topCgCs?.objectPosition ?? null,
+            painted: paintedImageRect(topCg),
+          }
+        : null,
+    },
     expect: {
       ctaPicked1: t('galgame.choicesCtaPicked', { count: 1 }),
       cta: t('galgame.choicesCta'),

@@ -64,7 +64,7 @@ const DEVICES = {
   d1920: { label: 'Desktop 1920 (column 1280×1080)', vw: 1280, vh: 1080, st: 0, sb: 0, mw: 1920 },
 };
 const PHONES = ['se', 'ip15'];
-const ALL_PHONE_SCENARIOS = ['rest', 'speech-page', 'rest-pick', 'rest-busy', 'choosing', 'choosing-pick', 'choosing-long', 'multi', 'portrait', 'reading', 'popover', 'waiting', 'pure-cg'];
+const ALL_PHONE_SCENARIOS = ['rest', 'rest-landscape', 'pure-cg-landscape', 'speech-page', 'rest-pick', 'rest-busy', 'choosing', 'choosing-pick', 'choosing-long', 'multi', 'portrait', 'reading', 'popover', 'waiting', 'pure-cg'];
 
 function buildRuns() {
   const runs = [];
@@ -72,14 +72,16 @@ function buildRuns() {
   for (const d of PHONES) for (const s of ALL_PHONE_SCENARIOS) add(d, s, 'dark');
   add('ip15', 'rest', 'dark', { kb: 336 });
   add('se', 'rest', 'dark', { kb: 260 });
-  for (const s of ['rest', 'rest-busy', 'choosing']) add('legacy', s, 'dark');
-  for (const s of ['rest', 'multi', 'reading', 'choosing', 'portrait']) add('ipad540', s, 'dark');
+  for (const s of ['rest', 'rest-landscape', 'rest-busy', 'choosing']) add('legacy', s, 'dark');
+  for (const s of ['rest', 'rest-landscape', 'multi', 'reading', 'choosing', 'portrait']) add('ipad540', s, 'dark');
   add('ipad540', 'portrait', 'light');
-  for (const s of ['rest', 'multi', 'reading']) add('ipad820', s, 'dark');
-  for (const s of ['rest', 'multi', 'reading']) add('d1440', s, 'dark');
-  for (const s of ['rest', 'reading']) add('d1920', s, 'dark');
+  for (const s of ['rest', 'rest-landscape', 'multi', 'reading']) add('ipad820', s, 'dark');
+  for (const s of ['rest', 'rest-landscape', 'multi', 'reading']) add('d1440', s, 'dark');
+  for (const s of ['rest', 'rest-landscape', 'reading']) add('d1920', s, 'dark');
   // Light shell: V7 pairs + Gate 3 PNGs (rest, speech-page, choosing, reading).
   for (const d of PHONES) for (const s of ['rest', 'speech-page', 'choosing', 'reading', 'popover', 'pure-cg', 'rest-pick', 'portrait']) add(d, s, 'light');
+  add('ip15', 'rest-landscape', 'light');
+  add('ip15', 'pure-cg-landscape', 'light');
   for (const d of ['ipad540', 'ipad820', 'd1440', 'd1920']) for (const s of ['rest', 'choosing', 'reading']) add(d, s, 'light');
   for (const d of ['ipad540', 'ipad820', 'd1440', 'd1920']) if (!runs.some((r) => r.device === d && r.scenario === 'choosing' && r.theme === 'dark')) add(d, 'choosing', 'dark');
   return runs
@@ -396,7 +398,7 @@ function evaluate(run, m) {
     set('V12', !p.length, p.join('; ') || `dock ${dockR.h}/${lane.h} = ${pct(dockR.h / lane.h)}`);
   }
   // PCG — pure-CG mode: only the eye (pressed) and zoom buttons remain.
-  if (s === 'pure-cg') {
+  if (s === 'pure-cg' || s === 'pure-cg-landscape') {
     const p = [];
     const pc = m.pureCg ?? {};
     if (!pc.hidden) p.push('stage not .is-ui-hidden');
@@ -405,6 +407,49 @@ function evaluate(run, m) {
     if (!pc.zoom) p.push('zoom button not visible');
     if ((pc.visibleChrome ?? []).length) p.push(`still visible: ${pc.visibleChrome.join(', ')}`);
     set('PCG', !p.length, p.join('; ') || 'only eye + zoom visible');
+  }
+  // CG — orientation-aware framing (landscape CG stays uncropped on portrait screens; portrait CG stays cover on phones).
+  if (s === 'rest-landscape' || s === 'pure-cg-landscape') {
+    const p = [];
+    const cg = m.cg;
+    const top = cg?.top;
+    const painted = top?.painted;
+    if (!cg || !top || !painted) {
+      p.push('CG metrics missing');
+    } else {
+      if (cg.count !== 1) p.push(`expected 1 CG layer, got ${cg.count}`);
+      if (top.orient !== 'landscape') p.push(`orient=${top.orient}`);
+      if (top.objectFit !== 'contain') p.push(`objectFit=${top.objectFit}`);
+      if (!cg.ambientVisible) p.push('ambient backdrop hidden');
+      if (s === 'rest-landscape') {
+        if (painted.left < st.left - 1 || painted.right > st.right + 1) {
+          p.push(`horizontally cropped (${painted.left}–${painted.right} vs ${st.left}–${st.right})`);
+        }
+        const minShare = ['se', 'legacy'].includes(run.device) ? 0.85 : 0.9;
+        if (painted.w < st.w * minShare) p.push(`width ${painted.w} < ${pct(minShare)} of stage ${st.w}`);
+        if (['se', 'legacy', 'ip15', 'ipad540', 'ipad820'].includes(run.device)) {
+          if (painted.top < hud.bottom - 1) p.push(`painted top ${painted.top} < HUD bottom ${hud.bottom}`);
+          if (m.dockTop !== null) {
+            const slack = run.device === 'se' || run.device === 'legacy' ? 12 : 1;
+            if (painted.bottom > m.dockTop + slack) p.push(`painted bottom ${painted.bottom} > dockTop+${slack} (${m.dockTop + slack})`);
+          }
+        }
+      } else {
+        const paintedCy = (painted.top + painted.bottom) / 2;
+        const stageCy = (st.top + st.bottom) / 2;
+        if (Math.abs(paintedCy - stageCy) > 2) p.push(`pure-CG center ${paintedCy.toFixed(1)} ≠ stage center ${stageCy.toFixed(1)}`);
+      }
+    }
+    set('CG', !p.length, p.join('; ') || `${top?.orient} ${top?.objectFit} ${painted?.w}×${painted?.h}`);
+  } else if (s === 'rest' && isPhone && !run.kb) {
+    const p = [];
+    const top = m.cg?.top;
+    if (!top) p.push('CG missing');
+    else {
+      if (top.orient !== 'portrait') p.push(`orient=${top.orient}`);
+      if (top.objectFit !== 'cover') p.push(`objectFit=${top.objectFit}`);
+    }
+    set('CG', !p.length, p.join('; ') || `${top?.orient} ${top?.objectFit}`);
   }
   // Uncaught page errors fail the run.
   if ((m.errors ?? []).length) set('ERR', false, m.errors.slice(0, 3).join(' | '));
@@ -450,7 +495,7 @@ async function pool(items, n, fn) {
   return out;
 }
 
-const COLS = ['V1', 'V2', 'V3', 'V4', 'V5', 'N1', 'V6', 'V6t', 'V7', 'V8', 'V9', 'V10', 'V11', 'V12', 'PCG', 'PAGE', 'FONT', 'ERR'];
+const COLS = ['V1', 'V2', 'V3', 'V4', 'V5', 'N1', 'V6', 'V6t', 'V7', 'V8', 'V9', 'V10', 'V11', 'V12', 'PCG', 'CG', 'PAGE', 'FONT', 'ERR'];
 
 async function main() {
   if (!existsSync(CHROME)) {

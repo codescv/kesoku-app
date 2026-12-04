@@ -210,30 +210,122 @@ function useTypewriter(target: string, cps = 45): string {
   return target.slice(0, n);
 }
 
-/** Crossfading Ken Burns CG layers. */
+export type CgOrientation = 'portrait' | 'landscape' | 'square';
+
+const CG_ORIENT_CACHE_MAX = 200;
+const cgOrientationCache = new Map<string, CgOrientation>();
+
+/** Classify a CG's natural orientation so wide/square illustrations stay uncropped on portrait screens. */
+export function classifyCgOrientation(naturalWidth: number, naturalHeight: number): CgOrientation | null {
+  if (!(naturalWidth > 0) || !(naturalHeight > 0)) return null;
+  if (naturalWidth > naturalHeight) return 'landscape';
+  if (naturalWidth < naturalHeight) return 'portrait';
+  return 'square';
+}
+
+function rememberCgOrientation(url: string, orient: CgOrientation): void {
+  if (!cgOrientationCache.has(url) && cgOrientationCache.size >= CG_ORIENT_CACHE_MAX) {
+    const first = cgOrientationCache.keys().next().value;
+    if (first !== undefined) cgOrientationCache.delete(first);
+  }
+  cgOrientationCache.set(url, orient);
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Crossfading Ken Burns CG layers (wide/square CGs stay framed uncropped over an ambient backdrop). */
 function CgLayers({ url }: { url: string | null | undefined }) {
   const [layers, setLayers] = useState<string[]>([]);
+  const [orients, setOrients] = useState<Record<string, CgOrientation>>({});
+  const imgRefs = useRef<Map<string, HTMLImageElement>>(new Map());
+
   useEffect(() => {
     if (!url) return;
-    setLayers((ls) => (ls[ls.length - 1] === url ? ls : [...ls.slice(-1), url]));
+    setLayers((ls) => {
+      if (ls[ls.length - 1] === url) return ls;
+      // Under reduced motion `onAnimationEnd` never fires; swap immediately so a prior portrait CG does not linger.
+      if (prefersReducedMotion()) return [url];
+      return [...ls.slice(-1), url];
+    });
   }, [url]);
+
+  useEffect(() => {
+    if (layers.length <= 1) return;
+    const timer = setTimeout(() => {
+      setLayers((ls) => (ls.length > 1 ? ls.slice(-1) : ls));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [layers]);
+
+  const recordImgOrientation = useCallback((u: string, img: HTMLImageElement) => {
+    const orient = classifyCgOrientation(img.naturalWidth, img.naturalHeight);
+    if (!orient) return;
+    rememberCgOrientation(u, orient);
+    setOrients((prev) => (prev[u] === orient ? prev : { ...prev, [u]: orient }));
+  }, []);
+
+  useLayoutEffect(() => {
+    for (const u of layers) {
+      const img = imgRefs.current.get(u);
+      if (img && img.complete && img.naturalWidth > 0) {
+        recordImgOrientation(u, img);
+      }
+    }
+  }, [layers, recordImgOrientation]);
+
   if (!layers.length) return <div className="gg-cg-fallback" data-testid="gg-fallback" />;
+  const orientOf = (u: string): CgOrientation | undefined => orients[u] ?? cgOrientationCache.get(u);
+  const topUrl = layers[layers.length - 1]!;
+  const topOrient = orientOf(topUrl);
+  const topFramed = topOrient === 'landscape' || topOrient === 'square';
+  const showAmbient = layers.some((u) => {
+    const o = orientOf(u);
+    return o === 'landscape' || o === 'square';
+  });
+
   return (
     <>
-      <img className="gg-cg-ambient" src={layers[layers.length - 1]} alt="" draggable={false} />
-      {layers.map((u, i) => (
-        <img
-          key={u}
-          src={u}
-          alt=""
-          draggable={false}
-          className={'gg-cg' + (i === layers.length - 1 ? ' is-top' : '')}
-          data-testid="gg-cg"
-          onAnimationEnd={(e) => {
-            if (e.animationName === 'gg-xfade' && layers.length > 1) setLayers((ls) => ls.slice(-1));
-          }}
-        />
-      ))}
+      <img
+        className={'gg-cg-ambient' + (showAmbient ? ' is-visible' : '')}
+        src={topUrl}
+        alt=""
+        draggable={false}
+        data-testid="gg-cg-ambient"
+      />
+      {layers.map((u, i) => {
+        const isTop = i === layers.length - 1;
+        const isLeaving = !isTop && layers.length > 1;
+        const o = orientOf(u);
+        const cls = [
+          'gg-cg',
+          isTop ? 'is-top' : '',
+          isLeaving && topFramed ? 'is-leaving' : '',
+          o === 'landscape' ? 'is-landscape' : o === 'square' ? 'is-square' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        return (
+          <img
+            key={u}
+            ref={(el) => {
+              if (el) imgRefs.current.set(u, el);
+              else imgRefs.current.delete(u);
+            }}
+            src={u}
+            alt=""
+            draggable={false}
+            className={cls}
+            data-testid="gg-cg"
+            data-orient={o ?? undefined}
+            onLoad={(e) => recordImgOrientation(u, e.currentTarget)}
+            onAnimationEnd={(e) => {
+              if (e.animationName === 'gg-xfade' && layers.length > 1) setLayers((ls) => ls.slice(-1));
+            }}
+          />
+        );
+      })}
     </>
   );
 }
