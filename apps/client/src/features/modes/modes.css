@@ -48,9 +48,14 @@
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%;
   animation: gg-kenburns 26s ease-in-out infinite alternate;
   transform-origin: 50% 30%;
+  transition: filter 0.45s ease-out, scale 0.45s ease-out;
 }
 .gg-cg.is-top { animation: gg-xfade 0.9s ease-out, gg-kenburns 26s ease-in-out infinite alternate; }
 .gg-cg.is-leaving { animation: gg-xfade-out 0.9s ease-out forwards; }
+.gg-cg.is-stale {
+  filter: blur(12px) brightness(0.82);
+  scale: 1.06;
+}
 .gg-cg.is-landscape,
 .gg-cg.is-square {
   top: var(--gg-cg-top);
@@ -61,7 +66,12 @@
   animation: none;
   transform: none;
   filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.45));
-  transition: top 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: top 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.45s ease-out;
+}
+.gg-cg.is-landscape.is-stale,
+.gg-cg.is-square.is-stale {
+  filter: blur(10px) brightness(0.82) drop-shadow(0 8px 24px rgba(0, 0, 0, 0.45));
+  scale: 1;
 }
 .gg-cg.is-landscape.is-top,
 .gg-cg.is-square.is-top { animation: gg-xfade 0.9s ease-out; }
@@ -456,7 +466,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .gg-cg, .gg-cg.is-top, .gg-cg.is-leaving, .gg-cg.is-landscape.is-top, .gg-cg.is-square.is-top, .gg-cg.is-landscape.is-leaving, .gg-cg.is-square.is-leaving, .gg-caret, .gg-cg-status, .gg-page-hint.is-next > svg { animation: none; }
-  .gg-box, .gg-more, .gg-bottom, .gg-vignette, .gg-cg.is-landscape, .gg-cg.is-square, .gg-cg-viewport.is-animating { transition: none; }
+  .gg-box, .gg-more, .gg-bottom, .gg-vignette, .gg-cg, .gg-cg.is-landscape, .gg-cg.is-square, .gg-cg-viewport.is-animating { transition: none; }
 }
 
 /* ============================ Wiki Peek Sheet ============================ */

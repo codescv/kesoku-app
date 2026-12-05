@@ -484,6 +484,24 @@ function evaluate(run, m) {
     }
     set('CG', !p.length, p.join('; ') || `${top?.orient} ${top?.objectFit}`);
   }
+  // CG transition blur: previous CG stays blurred during waiting/streaming/pending-CG and sharp when settled.
+  if (['rest', 'rest-landscape', 'pure-cg', 'pure-cg-landscape', 'waiting', 'streaming', 'rest-busy'].includes(s)) {
+    const wantStale = ['waiting', 'streaming', 'rest-busy'].includes(s);
+    const top = m.cg?.top;
+    const p = [];
+    if (!top) p.push('CG missing');
+    else {
+      const hasBlur = typeof top.filter === 'string' && /\bblur\(/.test(top.filter);
+      if (Boolean(top.stale) !== wantStale) p.push(`stale=${top.stale} (want ${wantStale})`);
+      if (hasBlur !== wantStale) p.push(`filter="${top.filter}" (want ${wantStale ? 'blur(...)' : 'no blur'})`);
+    }
+    const existing = res.CG;
+    set(
+      'CG',
+      (existing ? existing.pass : true) && !p.length,
+      [existing?.detail, p.length ? p.join('; ') : wantStale ? 'blurred' : 'sharp'].filter(Boolean).join(' · '),
+    );
+  }
   // Uncaught page errors fail the run.
   if ((m.errors ?? []).length) set('ERR', false, m.errors.slice(0, 3).join(' | '));
   return res;

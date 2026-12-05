@@ -1,0 +1,267 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { setUiLanguage } from '@kesoku/ui';
+
+const nativeMock = vi.hoisted(() => ({
+  isNative: false,
+  sendFeedbackEmail: vi.fn(),
+}));
+
+vi.mock('@capacitor/core', async () => {
+  const actual = await vi.importActual<typeof import('@capacitor/core')>('@capacitor/core');
+  return {
+    ...actual,
+    Capacitor: {
+      ...actual.Capacitor,
+      getPlatform: () => (nativeMock.isNative ? 'android' : 'web'),
+      isNativePlatform: () => nativeMock.isNative,
+    },
+    registerPlugin: (name: string) => {
+      if (name === 'KesokuFeedback') {
+        return { sendFeedbackEmail: nativeMock.sendFeedbackEmail };
+      }
+      return actual.registerPlugin(name);
+    },
+  };
+});
+
+vi.mock('../src/lib/client', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/client')>('../src/lib/client');
+  return {
+    ...actual,
+    kesoku: {
+      ...actual.kesoku,
+      rpc: vi.fn().mockResolvedValue({ devices: [] }),
+    },
+  };
+});
+
+import {
+  AGENT_FEEDBACK_EMAIL_STORAGE_KEY,
+  AGENT_FEEDBACK_MAX_IMAGE_BYTES,
+  buildAgentFeedbackBody,
+  buildAgentFeedbackEmail,
+  buildAgentFeedbackSubject,
+  deriveFeedbackSummary,
+  isValidFeedbackEmail,
+  readAgentFeedbackAttachment,
+  readAgentFeedbackEmail,
+  sanitizeAttachmentName,
+  writeAgentFeedbackEmail,
+} from '../src/features/settings/agentFeedback';
+import { SettingsScreen } from '../src/features/settings/SettingsScreen';
+import { APP_VERSION } from '../src/lib/client';
+import { actions, useStore } from '../src/lib/store';
+
+beforeEach(() => {
+  actions.reset();
+  localStorage.removeItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY);
+  nativeMock.isNative = false;
+  nativeMock.sendFeedbackEmail.mockReset();
+  setUiLanguage('zh-CN');
+});
+
+afterEach(() => {
+  setUiLanguage('system');
+  localStorage.removeItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY);
+  vi.restoreAllMocks();
+});
+
+describe('agentFeedback helpers', () => {
+  it('validates email addresses and rejects header-injection characters', () => {
+    expect(isValidFeedbackEmail('agent@example.com')).toBe(true);
+    expect(isValidFeedbackEmail('user+vibe@example.com')).toBe(true);
+    expect(isValidFeedbackEmail('')).toBe(false);
+    expect(isValidFeedbackEmail('not-an-email')).toBe(false);
+    expect(isValidFeedbackEmail('user\r\n@example.com')).toBe(false);
+    expect(isValidFeedbackEmail('user\0@example.com')).toBe(false);
+    expect(isValidFeedbackEmail('Agent <agent@example.com>')).toBe(false);
+  });
+
+  it('persists and clears email strictly in localStorage with empty default', () => {
+    expect(readAgentFeedbackEmail()).toBe('');
+    expect(writeAgentFeedbackEmail('  agent+tag@example.com  ')).toBe('agent+tag@example.com');
+    expect(readAgentFeedbackEmail()).toBe('agent+tag@example.com');
+    expect(localStorage.getItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY)).toBe('agent+tag@example.com');
+    expect(writeAgentFeedbackEmail('   ')).toBe('');
+    expect(readAgentFeedbackEmail()).toBe('');
+    expect(localStorage.getItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY)).toBeNull();
+  });
+
+  it('formats kesoku-prefixed subjects, bodies, and mailto URIs cleanly', () => {
+    expect(deriveFeedbackSummary('  \n\t ', 'Line 1\nLine 2', '应用反馈')).toBe('Line 1');
+    expect(buildAgentFeedbackSubject('Date\r\nCG\tblur', '0.1.58')).toBe('kesoku: [v0.1.58] Date CG blur');
+    const mail = buildAgentFeedbackEmail({
+      email: 'agent@example.com',
+      summary: '日期模式转场反馈',
+      details: '下一轮背景图模糊体验很好',
+      version: '0.1.58',
+      platform: 'android',
+      os: 'Linux',
+      attachmentName: '../dir/screen\nshot.png',
+    });
+    expect(mail.subject).toBe('kesoku: [v0.1.58] 日期模式转场反馈');
+    expect(mail.body).toContain('下一轮背景图模糊体验很好');
+    expect(mail.body).toContain('App: Kesoku v0.1.58');
+    expect(mail.body).toContain('Platform: android · Linux');
+    expect(mail.body).toContain('Attachment: screen shot.png');
+    expect(mail.mailtoUrl.startsWith('mailto:agent@example.com?subject=')).toBe(true);
+    expect(sanitizeAttachmentName('../../foo\x00bar.png')).toBe('foo bar.png');
+  });
+
+  it('reads image attachments as raw Base64 and rejects invalid type / oversized files', async () => {
+    await expect(
+      readAgentFeedbackAttachment(new File(['hello'], 'note.txt', { type: 'text/plain' })),
+    ).rejects.toThrow('Unsupported image type');
+    await expect(
+      readAgentFeedbackAttachment({
+        name: 'huge.png',
+        type: 'image/png',
+        size: AGENT_FEEDBACK_MAX_IMAGE_BYTES + 1,
+      } as unknown as File),
+    ).rejects.toThrow('Image exceeds 10 MB limit');
+
+    const img = new File([new Uint8Array([137, 80, 78, 71])], 'screen.png', { type: 'image/png' });
+    const parsed = await readAgentFeedbackAttachment(img);
+    expect(parsed.name).toBe('screen.png');
+    expect(parsed.type).toBe('image/png');
+    expect(parsed.base64).toBe('iVBORw==');
+  });
+});
+
+describe('SettingsScreen · AgentFeedbackCard', () => {
+  it('saves/clears feedback email, persists across reloads, and focuses summary once email is configured', async () => {
+    const first = render(<SettingsScreen onClose={() => {}} />);
+    expect(screen.getByTestId('agent-feedback-status').textContent).toBe('设置 Agent 反馈邮箱并一键发送反馈');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    });
+
+    const emailInput = screen.getByTestId('agent-feedback-email-input') as HTMLInputElement;
+    fireEvent.change(emailInput, { target: { value: 'invalid-email' } });
+    fireEvent.click(screen.getByTestId('save-agent-feedback-email-btn'));
+    expect(screen.getByTestId('agent-feedback-email-error').textContent).toBe('请输入有效的邮箱地址');
+
+    fireEvent.change(emailInput, { target: { value: 'agent@example.com' } });
+    fireEvent.click(screen.getByTestId('save-agent-feedback-email-btn'));
+    expect(screen.queryByTestId('agent-feedback-email-error')).toBeNull();
+    expect(screen.getByTestId('agent-feedback-status').textContent).toBe('发送反馈至 agent@example.com');
+    first.unmount();
+
+    // Re-mounting reads saved email from localStorage and focuses Title input on open.
+    render(<SettingsScreen onClose={() => {}} />);
+    expect(screen.getByTestId('agent-feedback-status').textContent).toBe('发送反馈至 agent@example.com');
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+    vi.useRealTimers();
+    expect(document.activeElement).toBe(screen.getByTestId('agent-feedback-summary-input'));
+  });
+
+  it('launches mailto on Web (showing attachment note when an image is attached)', async () => {
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const hrefs: string[] = [];
+    const origCreate = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const el = origCreate(tag, options);
+      if (tag.toLowerCase() === 'a') {
+        const origClick = el.click.bind(el);
+        el.click = () => {
+          hrefs.push((el as HTMLAnchorElement).getAttribute('href') ?? '');
+          origClick();
+        };
+      }
+      return el;
+    }) as typeof document.createElement);
+
+    render(<SettingsScreen onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+
+    // Empty body/summary validation.
+    fireEvent.change(screen.getByTestId('agent-feedback-email-input'), { target: { value: 'agent@example.com' } });
+    fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    expect(screen.getByTestId('agent-feedback-summary-error').textContent).toBe('请填写标题、问题描述或添加图片');
+
+    // Fill summary, details, verify subject preview, attach and send.
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '建议新增快捷键' } });
+    fireEvent.change(screen.getByTestId('agent-feedback-details-input'), { target: { value: '详细说明内容' } });
+    expect(screen.getByTestId('agent-feedback-subject-preview').textContent).toBe(
+      `主题：kesoku: [v${APP_VERSION}] 建议新增快捷键`,
+    );
+
+    const fileInput = screen.getByTestId('agent-feedback-image-input') as HTMLInputElement;
+    const png = new File([new Uint8Array([1, 2, 3, 4])], 'shot.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [png] } });
+    await waitFor(() => expect(screen.getByTestId('agent-feedback-image-name').textContent).toBe('shot.png'));
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    });
+
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(hrefs[0]).toContain('mailto:agent@example.com?subject=');
+    expect(useStore.getState().toasts.some((t) => t.text === '已打开邮件草稿；网页端请手动附上所选图片')).toBe(true);
+    await waitFor(() => expect(document.querySelector('.k-sheet-root.is-closing, .k-sheet-root') === null || document.querySelector('.k-sheet-root.is-closing')).toBeTruthy());
+  });
+
+  it('uses native KesokuFeedback plugin with attachment, preserves form on cancel, and falls back on UNIMPLEMENTED', async () => {
+    nativeMock.isNative = true;
+    localStorage.setItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY, 'agent@example.com');
+
+    render(<SettingsScreen onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '原生附件测试' } });
+    const img = new File([new Uint8Array([9, 8, 7])], 'bug.jpg', { type: 'image/jpeg' });
+    fireEvent.change(screen.getByTestId('agent-feedback-image-input'), { target: { files: [img] } });
+    await waitFor(() => expect(screen.getByTestId('agent-feedback-image-name').textContent).toBe('bug.jpg'));
+
+    // User cancels native compose sheet -> keeps form open and data intact.
+    nativeMock.sendFeedbackEmail.mockResolvedValueOnce({ ok: false, mode: 'cancelled' });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    });
+    expect(nativeMock.sendFeedbackEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'agent@example.com',
+        subject: `kesoku: [v${APP_VERSION}] 原生附件测试`,
+        fileName: 'bug.jpg',
+        mimeType: 'image/jpeg',
+        base64: 'CQgH',
+      }),
+    );
+    expect((screen.getByTestId('agent-feedback-summary-input') as HTMLInputElement).value).toBe('原生附件测试');
+
+    // Successful send clears inputs and shows toast.
+    nativeMock.sendFeedbackEmail.mockResolvedValueOnce({ ok: true, mode: 'email' });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    });
+    expect(useStore.getState().toasts.some((t) => t.text === '已打开邮件应用')).toBe(true);
+    expect((screen.getByTestId('agent-feedback-summary-input') as HTMLInputElement).value).toBe('');
+
+    // Native chooser fallback dropping attachment warns user via toast.
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '附件降级提示' } });
+    const img2 = new File([new Uint8Array([4, 5, 6])], 'chooser.png', { type: 'image/png' });
+    fireEvent.change(screen.getByTestId('agent-feedback-image-input'), { target: { files: [img2] } });
+    await waitFor(() => expect(screen.getByTestId('agent-feedback-image-name').textContent).toBe('chooser.png'));
+    nativeMock.sendFeedbackEmail.mockResolvedValueOnce({ ok: true, mode: 'chooser', attachmentDropped: true });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    });
+    expect(useStore.getState().toasts.some((t) => t.text === '已打开邮件草稿；网页端请手动附上所选图片')).toBe(true);
+
+    // Re-open, test UNIMPLEMENTED native plugin fallback -> anchor mailto.
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '回退测试' } });
+    nativeMock.sendFeedbackEmail.mockRejectedValueOnce(Object.assign(new Error('not implemented'), { code: 'UNIMPLEMENTED' }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    });
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+  });
+});

@@ -13,4 +13,5 @@
     <string name="shortcut_pokemon_short">Pokémon Assistant</string>
     <string name="shortcut_pokemon_long">Open Pokémon Assistant</string>
     <string name="shortcut_disabled">Open Kesoku to complete pairing first</string>
+    <string name="send_feedback_chooser_title">Send Feedback</string>
 </resources>

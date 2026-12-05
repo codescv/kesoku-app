@@ -34,6 +34,7 @@ import { MAX_FOREIGN_LANGS, TRANSLATOR_LANGS, isNativeLang, langKey } from '@kes
 import { translatorLangs } from '../../lib/translatorPrefs';
 import { workoutActions } from '../workout/store';
 import { downloadJsonFile, workoutSync } from '../workout/sync';
+import { AgentFeedbackCard } from './AgentFeedbackCard';
 
 function save(patch: Partial<Settings>) {
   actions.setSettings(patch);
@@ -727,6 +728,8 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
         <MemoryPolicyCard />
 
         <ImageCacheCard />
+
+        <AgentFeedbackCard />
 
         <section className="k-set-card">
           <div className="k-kv is-disabled">

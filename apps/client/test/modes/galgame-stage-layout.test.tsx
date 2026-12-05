@@ -1527,4 +1527,124 @@ describe('GalgameStage · v0.1.57 auto-height, hints & immediate streaming pagin
     expect(screen.getByTestId('gg-typing')).toBeTruthy();
     expect(screen.queryByTestId('gg-page-indicator')).toBeNull();
   });
+
+  it('28a. blurs previous-turn CG across sending/waiting/streaming/pending until the new CG resolves', async () => {
+    let resolveDeferred: ((u: string | null) => void) | null = null;
+    const resolveMedia = vi.fn((r: { placeholder_id?: string; ref?: string }) => {
+      if (r.placeholder_id === 'cg-2') {
+        return new Promise<string | null>((res) => {
+          resolveDeferred = res;
+        });
+      }
+      return Promise.resolve(`https://media.test/${r.placeholder_id ?? r.ref ?? 'x'}`);
+    });
+    const ctx = makeCtx({ modeId: 'galgame', resolveMedia });
+    const cg1Turn = assistant('t1', [{ type: 'file', placeholder_id: 'cg-1', mime: 'image/webp' } as Segment, narration('第一轮剧情。')]);
+    const r = stage({ items: [cg1Turn], ctx });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('gg-cg').classList.contains('is-stale')).toBe(false);
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBeNull();
+
+    // User sends next turn: optimistic sending user turn immediately blurs previous CG.
+    r.rerender({
+      items: [cg1Turn, { key: 'u2', kind: 'user', message_id: 'u2', ts: 2, text: '走吧', status: 'sending' }],
+    });
+    expect(screen.getByTestId('gg-cg').classList.contains('is-stale')).toBe(true);
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBe('true');
+
+    // Waiting and streaming states keep the previous CG blurred.
+    r.rerender({
+      items: [cg1Turn, { key: 'u2', kind: 'user', message_id: 'u2', ts: 2, text: '走吧', status: 'sent' }],
+      preview: preview(''),
+    });
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBe('true');
+    r.rerender({ preview: preview('第二轮正在流式输出。') });
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBe('true');
+
+    // Turn settles while the new CG placeholder (`cg-2`) is still pending: stays blurred.
+    act(() => {
+      useStore.setState({ media: { 'cg-2': { status: 'pending', kind: 'image' } } });
+    });
+    const cg2PendingTurn = assistant('t2', [{ type: 'file', placeholder_id: 'cg-2', mime: 'image/webp' } as Segment, narration('第二轮剧情。')]);
+    r.rerender({ items: [cg1Turn, cg2PendingTurn], preview: null });
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBe('true');
+
+    // `cg-2` becomes ready; while resolveMedia is still in flight, previous CG stays blurred (no sharp flash).
+    act(() => {
+      useStore.setState({ media: { 'cg-2': { status: 'ready', kind: 'image', url: '' } } });
+    });
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBe('true');
+
+    // Resolve the new CG URL: new top layer enters sharp while leaving old layer stays blurred during crossfade.
+    await act(async () => {
+      resolveDeferred?.('https://media.test/cg-2');
+      await Promise.resolve();
+    });
+    const layers = screen.getAllByTestId('gg-cg');
+    expect(layers).toHaveLength(2);
+    expect(layers[0]!.getAttribute('src')).toBe('https://media.test/cg-1');
+    expect(layers[0]!.getAttribute('data-stale')).toBe('true');
+    expect(layers[1]!.getAttribute('src')).toBe('https://media.test/cg-2');
+    expect(layers[1]!.classList.contains('is-stale')).toBe(false);
+    expect(layers[1]!.getAttribute('data-stale')).toBeNull();
+  });
+
+  it('28b. unblurs cleanly when a turn settles without generating a new CG or when new CG fails', async () => {
+    const cg1Turn = assistant('t1', [{ type: 'file', placeholder_id: 'cg-1', mime: 'image/webp' } as Segment, narration('第一轮剧情。')]);
+    const r = stage({ items: [cg1Turn] });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBeNull();
+
+    // Next turn starts streaming -> blurs previous CG.
+    r.rerender({ preview: preview('下一轮只聊了几句，没有换背景。') });
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBe('true');
+
+    // Turn settles with no new CG segment -> smoothly unblurs.
+    r.rerender({
+      items: [cg1Turn, assistant('t2', [narration('下一轮只聊了几句，没有换背景。')])],
+      preview: null,
+    });
+    expect(screen.getByTestId('gg-cg').classList.contains('is-stale')).toBe(false);
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBeNull();
+
+    // Next turn has a pending CG that later fails -> stays blurred while pending, unblurs on failure.
+    act(() => {
+      useStore.setState({ media: { 'cg-fail': { status: 'pending', kind: 'image' } } });
+    });
+    r.rerender({
+      items: [cg1Turn, assistant('t3', [{ type: 'file', placeholder_id: 'cg-fail', mime: 'image/webp' } as Segment, narration('配图生成中。')])],
+    });
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBe('true');
+
+    act(() => {
+      useStore.setState({ media: { 'cg-fail': { status: 'failed', kind: 'image', reason: 'error' } } });
+    });
+    expect(screen.getByTestId('gg-cg').classList.contains('is-stale')).toBe(false);
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBeNull();
+  });
+
+  it('28c. new CG arriving while stream preview is still finishing stays sharp for the rest of that turn', async () => {
+    const cg1Turn = assistant('t1', [{ type: 'file', placeholder_id: 'cg-1', mime: 'image/webp' } as Segment, narration('上一轮。')]);
+    const r = stage({ items: [cg1Turn], preview: preview('旁白生成中…') });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('gg-cg').getAttribute('data-stale')).toBe('true');
+
+    // A ready CG for the active turn arrives while preview is still present: new CG must stay sharp.
+    const cg2Turn = assistant('t2', [{ type: 'file', placeholder_id: 'cg-2', mime: 'image/webp' } as Segment, narration('新场景到了。')]);
+    await act(async () => {
+      r.rerender({ items: [cg1Turn, cg2Turn], preview: preview('补充台词…') });
+      await Promise.resolve();
+    });
+    const layers = screen.getAllByTestId('gg-cg');
+    expect(layers[layers.length - 1]!.getAttribute('src')).toBe('https://media.test/cg-2');
+    expect(layers[layers.length - 1]!.getAttribute('data-stale')).toBeNull();
+    expect(layers[layers.length - 1]!.classList.contains('is-stale')).toBe(false);
+  });
 });

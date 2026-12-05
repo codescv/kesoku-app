@@ -35,3 +35,10 @@ export {
   type ApkInstallResumedEvent,
   type KesokuUpdaterPlugin,
 } from './updater';
+export {
+  launchFeedbackEmail,
+  type KesokuFeedbackPlugin,
+  type LaunchFeedbackResult,
+  type SendFeedbackEmailOptions,
+  type SendFeedbackEmailResult,
+} from './feedback';
