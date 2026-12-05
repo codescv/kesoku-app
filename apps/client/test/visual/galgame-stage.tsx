@@ -43,6 +43,7 @@ const P = {
   theme: qs.get('theme') === 'light' ? 'light' : 'dark',
   lang: (['zh-CN', 'en', 'ja'].includes(qs.get('lang') ?? '') ? qs.get('lang') : 'zh-CN') as LanguageSetting,
   scenario: qs.get('scenario') || 'rest',
+  autoHeight: qs.get('autoHeight') === '1',
   inner: qs.get('inner') === '1',
   frame: qs.get('frame') !== '0',
 };
@@ -186,11 +187,24 @@ function silentWav(): string {
   return 'data:audio/wav;base64,' + btoa(bin);
 }
 
+function stickerSvg(key: string): string {
+  const hue = hashOf(key) % 360;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">` +
+    `<rect width="320" height="320" rx="44" fill="hsl(${hue} 70% 82%)"/>` +
+    `<circle cx="160" cy="150" r="88" fill="hsl(28 50% 84%)"/>` +
+    `<circle cx="130" cy="142" r="10" fill="#231f20"/><circle cx="190" cy="142" r="10" fill="#231f20"/>` +
+    `<path d="M135 178 Q160 202 185 178" fill="none" stroke="#d94f70" stroke-width="8" stroke-linecap="round"/>` +
+    `</svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
 function resolveLocal(ref: MediaRef): string | null {
   const key = ref.ref || ref.object || ref.placeholder_id || ref.url || '';
   if (key.startsWith('cg-wide/')) return cgWideSvg(key);
   if (key.startsWith('cg/')) return cgSvg(key);
   if (key.startsWith('portrait/')) return portraitSvg(key);
+  if (key.startsWith('stickers/')) return stickerSvg(key);
   if (key.startsWith('voice/')) return silentWav();
   return null;
 }
@@ -242,7 +256,7 @@ const questionSeg = (o: Partial<Extract<Segment, { type: 'question' }>> & { choi
   ...o,
 });
 
-type FixtureName = 'primary' | 'primary-wide' | 'long' | 'multi' | 'portrait' | 'reading';
+type FixtureName = 'primary' | 'primary-wide' | 'long' | 'multi' | 'portrait' | 'reading' | 'short' | 'sticker';
 
 function finalSegments(name: FixtureName, busy: boolean): Segment[] {
   const head: Segment[] = [cgSeg(name === 'primary-wide' ? 'cg-wide/scene-2' : 'cg/scene-2')];
@@ -252,6 +266,16 @@ function finalSegments(name: FixtureName, busy: boolean): Segment[] {
     case 'primary':
     case 'primary-wide':
       return [...head, ...story, questionSeg({ choices: CHOICES }), ...tail];
+    case 'short':
+      return [...head, textSeg('雨停了，风里还有一点书店纸张的味道。'), questionSeg({ choices: CHOICES }), ...tail];
+    case 'sticker':
+      return [
+        ...head,
+        textSeg('她轻轻笑了一下，歪着头看你。'),
+        { type: 'file', ref: 'stickers/01_smile.gif', mime: 'image/gif', name: '01_smile.gif' },
+        questionSeg({ choices: CHOICES }),
+        ...tail,
+      ];
     case 'long':
       return [...head, ...story, questionSeg({ choices: LONG_CHOICES }), ...tail];
     case 'multi': {
@@ -373,18 +397,25 @@ interface Scenario {
   busy?: boolean;
   /** Stream the final turn through `previews` before `message.final` (default true). */
   stream?: boolean;
+  /** Stay in live streaming state without settling `message.final`. */
+  streamOnly?: boolean;
+  /** Enable auto-height textbox setting for this scenario. */
+  autoHeight?: boolean;
   /** Stage a pick on choice 0 after settle (as StageChoices would). */
   pick?: boolean;
   /** Steps after settle. */
-  after?: Array<'cta' | 'pickRow' | 'pickPortrait' | 'expand' | 'policy' | 'hideUi' | 'toSpeechPage'>;
+  after?: Array<'cta' | 'pickRow' | 'pickPortrait' | 'expand' | 'policy' | 'hideUi' | 'toSpeechPage' | 'toStickerPage'>;
   waiting?: boolean;
 }
 
 const SCENARIOS: Record<string, Scenario> = {
   rest: { fixture: 'primary' },
+  'rest-auto-height': { fixture: 'short', stream: false, autoHeight: true },
   'rest-landscape': { fixture: 'primary-wide' },
   'pure-cg-landscape': { fixture: 'primary-wide', after: ['hideUi'] },
   'speech-page': { fixture: 'primary', after: ['toSpeechPage'] },
+  sticker: { fixture: 'sticker', stream: false, after: ['toStickerPage'] },
+  streaming: { fixture: 'primary', streamOnly: true },
   'rest-pick': { fixture: 'primary', pick: true },
   'rest-busy': { fixture: 'primary', pick: true, busy: true },
   choosing: { fixture: 'primary', after: ['cta'] },
@@ -464,7 +495,7 @@ function seed(sc: Scenario) {
     stateFiles: { [SID]: { 'game/scene.json': sceneFile(!!sc.busy) } },
     media,
     proposals: sc.busy ? { [PROPOSAL.proposal_id]: PROPOSAL } : {},
-    settings: { ...s.settings, theme: P.theme as 'light' | 'dark', language: P.lang },
+    settings: { ...s.settings, theme: P.theme as 'light' | 'dark', language: P.lang, galgameAutoHeight: P.autoHeight || !!sc.autoHeight },
     ui: { ...s.ui, launchpad: false, stageView: 'stage', composerPick: null },
   }));
 }
@@ -524,6 +555,8 @@ interface PagingCheck {
   page1BodyH: number;
   page1DockH: number;
   page1Overflow: boolean;
+  prevHintOn1: boolean;
+  nextHintOn1: boolean;
   page2Ind: string | null;
   page2BodyH: number | null;
   page2DockH: number | null;
@@ -535,6 +568,8 @@ interface PagingCheck {
   speechBottom: number | null;
   bodyClipTop: number | null;
   bodyClipBottom: number | null;
+  toChoicesOnLast: boolean;
+  openedChoicesOnEnd: boolean;
   backTo1Ind: string | null;
   backTo1BodyH: number | null;
 }
@@ -556,10 +591,12 @@ async function measurePagingCycle() {
   const ind = () => txt($('.gg-stage [data-testid="gg-page-indicator"]'), 20) || null;
   const pages = $$('.gg-stage .gg-page');
   if (!stage || !box || !body || pages.length < 2) return;
-  const page1Ind = ind() ?? '1 / 1';
+  const page1Ind = ind() ?? '1/1';
   const page1BodyH = r1(body.getBoundingClientRect().height);
   const page1DockH = r1(box.getBoundingClientRect().height);
   const page1Overflow = body.scrollHeight > body.clientHeight + 2;
+  const prevHintOn1 = displayed($('.gg-stage [data-testid="gg-page-hint-prev"]'));
+  const nextHintOn1 = displayed($('.gg-stage [data-testid="gg-page-hint-next"]'));
 
   clickBodyHalf(body, 'right');
   await settleFrames(140);
@@ -580,6 +617,24 @@ async function measurePagingCycle() {
   const speechDockH = r1(box.getBoundingClientRect().height);
   const speechFits = !!spRect && !!bodyClip && spInkTop !== null && spInkTop >= bodyClip.top - 0.5 && spRect.bottom <= bodyClip.bottom + 1;
 
+  // Advance to the last page, verify `.is-to-choices` hint, and verify tapping forward opens choices (phones).
+  for (let i = 0; i < pages.length && (ind() ?? '') !== `${pages.length}/${pages.length}`; i++) {
+    clickBodyHalf(body, 'right');
+    await settleFrames(120);
+  }
+  const lastNextHint = $('.gg-stage [data-testid="gg-page-hint-next"]');
+  const toChoicesOnLast = !!lastNextHint && displayed(lastNextHint) && lastNextHint.classList.contains('is-to-choices');
+  clickBodyHalf(body, 'right');
+  await settleFrames(180);
+  const openedChoicesOnEnd = box.getAttribute('data-view') === 'choices';
+  if (openedChoicesOnEnd) {
+    const back = $('.gg-stage .gg-face-back');
+    if (back) {
+      back.click();
+      await settleFrames(180);
+    }
+  }
+
   for (let i = 0; i < pages.length && (ind() ?? '') !== page1Ind; i++) {
     clickBodyHalf(body, 'left');
     await settleFrames(120);
@@ -593,6 +648,8 @@ async function measurePagingCycle() {
     page1BodyH,
     page1DockH,
     page1Overflow,
+    prevHintOn1,
+    nextHintOn1,
     page2Ind,
     page2BodyH,
     page2DockH,
@@ -604,6 +661,8 @@ async function measurePagingCycle() {
     speechBottom: spRect?.bottom ?? null,
     bodyClipTop: bodyClip?.top ?? null,
     bodyClipBottom: bodyClip?.bottom ?? null,
+    toChoicesOnLast,
+    openedChoicesOnEnd,
     backTo1Ind,
     backTo1BodyH,
   };
@@ -643,6 +702,12 @@ async function runScenario(sc: Scenario) {
     await settleFrames(400);
     return;
   }
+  if (sc.streamOnly) {
+    setPreview({ turn_id: 'u1', round_id: 0, text: rawStream(), thought: '', startedAt: Date.now() });
+    await settleFrames(500);
+    mark('streaming paginated');
+    return;
+  }
   await streamAndSettle(sc);
   if (sc.pick) {
     stagePick(sc);
@@ -662,12 +727,29 @@ async function runScenario(sc: Scenario) {
         await settleFrames(120);
       }
       mark('flipped to speech page');
+    } else if (step === 'toStickerPage') {
+      const body = $('.gg-stage .gg-box-body');
+      const pages = $$('.gg-stage .gg-page');
+      for (let i = 0; i < pages.length && body && !$('.gg-page.is-active .gg-sticker', body); i++) {
+        clickBodyHalf(body, 'right');
+        await settleFrames(120);
+      }
+      await waitForImages(2500);
+      mark('flipped to sticker page');
     } else if (step === 'cta') {
-      const cta = $('.gg-stage .gg-cta');
-      if (displayed(cta)) {
-        cta.click();
-        mark('cta clicked');
-      } else mark(cta ? 'cta hidden (layout shows choices inline)' : 'cta missing');
+      const face = $('.gg-stage .gg-face');
+      const box = $('.gg-stage .gg-box');
+      const body = $('.gg-stage .gg-box-body');
+      const pages = $$('.gg-stage .gg-page');
+      if (displayed(face)) {
+        mark('choices already displayed (wide/tall)');
+      } else if (box && body) {
+        for (let i = 0; i < pages.length + 1 && box.getAttribute('data-view') !== 'choices'; i++) {
+          clickBodyHalf(body, 'right');
+          await settleFrames(140);
+        }
+        mark('choices opened by last-page tap');
+      } else mark('choices dock missing');
       await settleFrames();
       preDock = rect($('.gg-stage .gg-box'));
     } else if (step === 'pickRow') {
@@ -923,8 +1005,10 @@ function collect() {
   const narEl = $('.gg-stage .gg-narration');
   const lineEl = $('.gg-stage .gg-line');
   const choiceEl = $('.gg-stage .gg-choice');
-  const pagerEl = $('.gg-stage [data-testid="gg-pager"]');
-  const cta = $('.gg-stage .gg-cta');
+  const pageNumEl = $('.gg-stage [data-testid="gg-page-indicator"]');
+  const prevHintEl = $('.gg-stage [data-testid="gg-page-hint-prev"]');
+  const nextHintEl = $('.gg-stage [data-testid="gg-page-hint-next"]');
+  const stickerImg = $('.gg-stage .gg-page.is-active .gg-sticker img');
   const face = $('.gg-stage .gg-face');
   const faceList = $('.gg-stage .gg-face .gg-choices') ?? $('.gg-stage .gg-choices');
   const rows = [...new Set($$('.gg-stage .gg-choice'))].filter(visible);
@@ -974,7 +1058,15 @@ function collect() {
       : null,
     preDock,
     pagingCheck,
-    pager: pagerEl && visible(pagerEl) ? { r: rect(pagerEl), text: txt(pagerEl, 40) } : null,
+    autoHeight: !!box?.classList.contains('is-auto-height'),
+    streamingPaged: !!activePage && $$('.gg-stage .gg-page').length > 1,
+    pageNum: pageNumEl && visible(pageNumEl) ? { r: rect(pageNumEl), text: txt(pageNumEl, 20) } : null,
+    pageHints: {
+      prev: visible(prevHintEl),
+      next: visible(nextHintEl),
+      toChoices: !!nextHintEl && visible(nextHintEl) && nextHintEl.classList.contains('is-to-choices'),
+    },
+    sticker: stickerImg && visible(stickerImg) ? rect(stickerImg) : null,
     activePageIndex: activePage ? Number(activePage.getAttribute('data-page-index')) : null,
     typography: {
       narrationPx: narEl ? r1(parseFloat(getComputedStyle(narEl).fontSize) || 0) : null,
@@ -991,9 +1083,6 @@ function collect() {
       lastSpeech && visible(lastSpeech)
         ? r1(Math.min(lastSpeech.getBoundingClientRect().top, ...$$('rt', lastSpeech).map((el) => el.getBoundingClientRect().top)))
         : null,
-    cta: cta
-      ? { r: rect(cta), visible: visible(cta), cls: cta.className, text: txt(cta, 80), colors: colors(cta) }
-      : null,
     face: face ? { r: rect(face), visible: visible(face) } : null,
     list: faceList ? { r: rect(faceList), visible: visible(faceList), clip: visible(faceList) ? clipped(faceList, stage) : null } : null,
     rows: rows.map((el) => ({ r: rect(el), clip: clipped(el, stage), text: txt(el, 24), pressed: el.getAttribute('aria-pressed') })),
@@ -1036,10 +1125,7 @@ function collect() {
           }
         : null,
     },
-    expect: {
-      ctaPicked1: t('galgame.choicesCtaPicked', { count: 1 }),
-      cta: t('galgame.choicesCta'),
-    },
+    expect: {},
   };
 }
 

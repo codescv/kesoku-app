@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { makeEnvelope } from '@kesoku/protocol';
 import { ICON_STYLE_KEY } from '@kesoku/ui';
 import { initialState, actions, useStore } from '../src/lib/store';
+import { kvGet } from '../src/lib/db';
 import { __test, kesoku } from '../src/lib/client';
 import type { KesokuSocket } from '../src/lib/ws';
 import { App, THEME_COLORS, applyThemeChrome, resolveTheme } from '../src/app/App';
@@ -94,60 +95,25 @@ describe('TopBar (Items 1, 8, 10)', () => {
     expect(bar.textContent).not.toMatch(EMOJI);
   });
 
-  it('role sheet (v0.1.27) drops global entries and mode switching; keeps roles, 置顶 Notes and 退出当前模式', () => {
-    const stop = vi.spyOn(kesoku, 'stopMode').mockResolvedValue();
+  it('role sheet (v0.1.57) keeps roles and 置顶 Notes and removes 退出当前模式', () => {
     render(<RoleModeCapsule sessionId="s1" modeId="jp_classroom" />);
     fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
     const sheet = screen.getByRole('dialog');
     expect(screen.queryByText(/Agent 目录/)).toBeNull();
     expect(screen.queryByText(/band/)).toBeNull();
-    for (const gone of ['角色与形象工坊', '记忆库', '简易便签', '切换模式', '当前模式记忆', '仅改当前模式']) expect(sheet.textContent).not.toContain(gone);
+    for (const gone of ['角色与形象工坊', '记忆库', '简易便签', '切换模式', '当前模式记忆', '仅改当前模式', '退出当前模式']) expect(sheet.textContent).not.toContain(gone);
     expect(screen.queryByTestId('topbar-notes-btn')).toBeNull();
+    expect(screen.queryByTestId('topbar-mode-section')).toBeNull();
+    expect(screen.queryByTestId('topbar-stop-mode')).toBeNull();
     expect(sheet.querySelector('.k-sheet-note')).toBeNull();
     expect(sheet.querySelector('.k-rm-policy')).toBeNull();
     expect(sheet.querySelector('[role="radiogroup"]')).toBeNull(); // no PolicySegmented
     expect(screen.getByText('切换角色')).toBeTruthy();
     expect(sheet.querySelector('.k-rm-roles')).toBeTruthy();
     expect(screen.getByTestId('topbar-session-notes-btn').textContent).toContain('置顶便签');
-    // Non-chat mode inside a session: compact 退出当前模式 row requires inline confirmation to prevent accidental taps.
-    const modeSection = screen.getByTestId('topbar-mode-section');
-    expect(modeSection.querySelector('[data-mode-icon="jp_classroom"]')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('topbar-stop-mode'));
-    expect(stop).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog')).toBeTruthy();
-    const confirmBox = screen.getByTestId('topbar-stop-mode-confirm');
-    expect(confirmBox.getAttribute('role')).toBe('alertdialog');
-    expect(confirmBox.textContent).toContain('日语小课堂');
-    // Cancelling returns to the default button without exiting the mode.
-    fireEvent.click(screen.getByTestId('topbar-stop-mode-cancel'));
-    expect(screen.queryByTestId('topbar-stop-mode-confirm')).toBeNull();
-    expect(stop).not.toHaveBeenCalled();
-    // Confirming exits the mode and closes the sheet.
-    fireEvent.click(screen.getByTestId('topbar-stop-mode'));
-    fireEvent.click(screen.getByTestId('topbar-stop-mode-confirm-btn'));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(stop).toHaveBeenCalledTimes(1);
-    expect(stop).toHaveBeenCalledWith('s1');
-    stop.mockRestore();
   });
 
-  it('role sheet resets exit-mode confirmation when closed without confirming', () => {
-    const stop = vi.spyOn(kesoku, 'stopMode').mockResolvedValue();
-    render(<RoleModeCapsule sessionId="s1" modeId="galgame" />);
-    fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
-    fireEvent.click(screen.getByTestId('topbar-stop-mode'));
-    expect(screen.getByTestId('topbar-stop-mode-confirm')).toBeTruthy();
-    // Dismiss sheet via Escape, then reopen: confirmation state must be cleared.
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(stop).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
-    expect(screen.queryByTestId('topbar-stop-mode-confirm')).toBeNull();
-    expect(screen.getByTestId('topbar-stop-mode')).toBeTruthy();
-    stop.mockRestore();
-  });
-
-  it('role sheet omits the mode section in chat mode and before a session exists', () => {
+  it('role sheet omits mode exit section across all modes and before a session exists', () => {
     const { unmount } = render(<RoleModeCapsule sessionId="s1" modeId="chat" />);
     fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
     expect(screen.queryByTestId('topbar-mode-section')).toBeNull();
@@ -288,6 +254,34 @@ describe('SettingsScreen (Items 1, 9, 10 & v0.1.20 streamline)', () => {
     expect(options[2]!.getAttribute('aria-checked')).toBe('true');
     // Non-preview icons in SettingsScreen follow the new style.
     expect(document.querySelector('.k-policy-row [data-mode-icon]')!.getAttribute('data-icon-style')).toBe('badge');
+  });
+
+  it('toggles Date textbox auto-height setting between 固定 and 自适应 and persists to IndexedDB', async () => {
+    fakeSocket({ 'device.list': { devices: [] } });
+    render(<SettingsScreen onClose={() => {}} />);
+    const row = screen.getByTestId('settings-galgame-height-row');
+    expect(row.textContent).toContain('约会文字框');
+    const radios = row.querySelectorAll('[role="radio"]');
+    expect(radios).toHaveLength(2);
+    expect(radios[0]!.textContent).toBe('固定');
+    expect(radios[1]!.textContent).toBe('自适应');
+    expect(radios[0]!.getAttribute('aria-checked')).toBe('true');
+    expect(useStore.getState().settings.galgameAutoHeight).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(radios[1]!);
+    });
+    expect(useStore.getState().settings.galgameAutoHeight).toBe(true);
+    expect(radios[1]!.getAttribute('aria-checked')).toBe('true');
+    const saved = await kvGet<{ galgameAutoHeight?: boolean }>('settings', {});
+    expect(saved.galgameAutoHeight).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(radios[0]!);
+    });
+    expect(useStore.getState().settings.galgameAutoHeight).toBe(false);
+    const savedAfter = await kvGet<{ galgameAutoHeight?: boolean }>('settings', {});
+    expect(savedAfter.galgameAutoHeight).toBe(false);
   });
 });
 

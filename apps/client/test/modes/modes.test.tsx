@@ -117,7 +117,7 @@ describe('GalgameStage', () => {
     const pageKids = Array.from(body.children).map((el) => el.firstElementChild?.className);
     expect(pageKids).toEqual(['gg-narration', 'gg-speech', 'gg-narration', 'gg-sticker']);
     expect(body.children[0]!.classList.contains('is-active')).toBe(true);
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 4');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/4');
     expect(body.textContent).toContain('夕阳把海面染成了橘色');
     expect(body.textContent).toContain('把汽水递了过来');
     expect(screen.getByText('喂，你看！')).toBeTruthy();
@@ -129,9 +129,10 @@ describe('GalgameStage', () => {
     expect(container.querySelector('.gg-sticker .k-media.is-sticker')).toBeTruthy();
     expect(screen.getByTestId('gg-fallback')).toBeTruthy();
     // Next page advances through dialogue → closing narration → sticker; expand button shows full scene.
-    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 340, top: 0, bottom: 130, width: 340, height: 130, x: 0, y: 0, toJSON() {} } as DOMRect);
+    fireEvent.click(body, { clientX: 280, clientY: 60 });
     expect(body.children[1]!.classList.contains('is-active')).toBe(true);
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 4');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/4');
     fireEvent.click(screen.getByRole('button', { name: '展开' }));
     expect(screen.getByTestId('gg-box').classList.contains('is-full-scene')).toBe(true);
   });
@@ -151,10 +152,10 @@ describe('GalgameStage', () => {
     // Tapping translation button does not flip page or expand.
     fireEvent.click(screen.getByText('早上好'));
     expect(box.classList.contains('is-expanded')).toBe(false);
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
     // Tapping right half of textbox advances to page 2 without expanding.
     fireEvent.click(container.querySelector('.gg-line') as HTMLElement, { clientX: 280, clientY: 60 });
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
     expect(box.classList.contains('is-expanded')).toBe(false);
     // Only the expand button toggles full-scene expansion.
     fireEvent.click(screen.getByRole('button', { name: '展开' }));

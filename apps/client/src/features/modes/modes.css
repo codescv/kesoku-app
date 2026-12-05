@@ -25,10 +25,10 @@
 }
 /* Variables that container queries override live on the children: a container cannot query itself. */
 .gg-top, .gg-bottom { --gg-pad: 10px; --gg-hud-top: 8px; --gg-hud-h: 36px; }
-/* Fixed-height paged textbox + bigger choices (choices face temporarily expands up to 76% lane). */
+/* Fixed-height (or optional auto-height) paged textbox + choices face. */
 .gg-bottom {
-  --gg-body-h: clamp(162px, 26cqh, 174px);
-  --gg-rest-cap: 298px;
+  --gg-body-h: clamp(180px, 28cqh, 194px);
+  --gg-rest-cap: 264px;
   --gg-choose: 76%;
   --gg-choose-cap: 540px;
 }
@@ -37,7 +37,7 @@
 .gg-cg-wrap {
   position: absolute; inset: 0; z-index: 0; overflow: hidden;
   --gg-cg-top: 48px;
-  --gg-cg-bottom: min(52cqh, 308px);
+  --gg-cg-bottom: min(52cqh, 260px);
 }
 .gg-cg-viewport {
   position: absolute; inset: 0; transform-origin: center center; will-change: transform;
@@ -164,7 +164,7 @@
 .gg-bottom > * { pointer-events: auto; }
 .gg-box {
   position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 3px;
-  padding: 7px 12px; border-radius: 18px; color: #fff;
+  padding: 7px 8px; border-radius: 18px; color: #fff;
   max-height: min(60%, var(--gg-rest-cap));
   background: var(--gg-glass-strong);
   -webkit-backdrop-filter: blur(18px) saturate(1.15); backdrop-filter: blur(18px) saturate(1.15);
@@ -174,7 +174,7 @@
 .gg-box[data-view='choices'] { max-height: min(var(--gg-choose), var(--gg-choose-cap)); }
 .gg-box[data-view='choices'].is-cpick { max-height: min(72%, 520px); }
 .gg-box.is-expanded { max-height: 100%; }
-.gg-box-head, .gg-face-head { flex: none; min-height: 32px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gg-box-head, .gg-face-head { flex: none; min-height: 32px; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 4px; }
 .gg-head-right { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
 .gg-nameplate {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -195,17 +195,39 @@
 }
 .gg-mem-lbl, .gg-face-back-lbl { display: none; white-space: nowrap; }
 
-/* Story body: fixed-height paged galgame textbox (all beats remain mounted so VoicePill preloads). */
+/* Story body: fixed-height (or auto-height) paged galgame textbox (all beats remain mounted so VoicePill preloads). */
 .gg-box-body, .gg-choices { min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .gg-choices { flex: 1 1 auto; }
+.gg-body-wrap {
+  position: relative;
+  flex: 0 1 var(--gg-body-h);
+  height: var(--gg-body-h);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.gg-box.is-auto-height > .gg-body-wrap {
+  flex: 0 1 auto;
+  height: auto;
+  min-height: 56px;
+  max-height: var(--gg-body-h);
+}
+.gg-box.is-expanded > .gg-body-wrap {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+}
 .gg-box-body {
-  flex: 0 1 var(--gg-body-h); height: var(--gg-body-h);
-  display: flex; flex-direction: column; gap: 8px; padding: 5px 2px 0 0; cursor: pointer;
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 8px; padding: 5px 4px 0 4px; cursor: pointer;
   font-size: var(--fs-body);
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
 }
-.gg-box.is-expanded > .gg-box-body { flex: 1 1 auto; height: auto; }
-.gg-box.is-expanded:not(.is-full-scene) > .gg-box-body { cursor: default; }
+.gg-box-body:focus { outline: none; }
+.gg-box-body.is-paged { padding: 5px 18px 6px 18px; }
+.gg-body-wrap.has-page-num > .gg-box-body.is-paged { padding-bottom: 16px; }
+.gg-box.is-expanded:not(.is-full-scene) .gg-box-body { cursor: default; }
 .gg-page { display: none; flex-direction: column; gap: 6px; }
 .gg-page.is-active, .gg-box.is-full-scene .gg-page { display: flex; }
 .gg-box-body.has-more {
@@ -231,21 +253,21 @@
 }
 .gg-more > svg { position: absolute; bottom: 0; }
 .gg-more.is-on { opacity: 1; }
-.gg-pager {
-  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  height: 20px; padding: 0 2px; border-top: 1px solid rgba(255, 255, 255, 0.08);
+.gg-page-hint {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 16px; height: 24px;
+  display: inline-flex; align-items: center; justify-content: center; pointer-events: none;
+  color: rgba(255, 255, 255, 0.42); transition: opacity 0.15s;
 }
-.gg-pager-btn {
-  position: relative; display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 6px;
-  border: 0; border-radius: 6px; background: transparent; color: rgba(255, 255, 255, 0.78);
-  font: 700 12px/1 var(--font-sans); cursor: pointer;
-}
-.gg-pager-btn::after { content: ''; position: absolute; inset: -6px -4px; }
-.gg-pager-btn:disabled { opacity: 0.28; cursor: default; }
-.gg-pager-btn.is-next:not(:disabled) { color: color-mix(in srgb, var(--m-galgame) 35%, #fff); }
-.gg-pager-btn.is-pulse > svg { animation: gg-nudge-x 1.4s ease-in-out infinite; }
+.gg-page-hint.is-prev { left: 0; }
+.gg-page-hint.is-next { right: 0; color: rgba(255, 255, 255, 0.56); }
+.gg-page-hint.is-next.is-to-choices { color: color-mix(in srgb, var(--m-galgame) 50%, #fff); }
+.gg-page-hint.is-next > svg { animation: gg-nudge-x 1.6s ease-in-out infinite; }
 @keyframes gg-nudge-x { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(2.5px); } }
-.gg-pager-count { font: 800 12px/1 var(--font-sans); font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.65); }
+.gg-page-num {
+  position: absolute; right: 4px; bottom: 1px; pointer-events: none;
+  font: 700 11px/1 var(--font-sans); font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.48);
+}
 .gg-narration { color: rgba(246, 242, 236, 0.94); font: 500 var(--fs-body)/var(--lh-body) var(--font-sans); letter-spacing: 0.01em; text-indent: 1em; }
 .gg-narration p { margin: 0 0 6px; }
 .gg-narration p:last-child { margin-bottom: 0; }
@@ -268,10 +290,8 @@
 .gg-zh.is-static { cursor: default; }
 .gg-stage .k-voice { min-height: 32px; height: 32px; padding: 0 11px; font-size: 14px; background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.24); color: #fff; }
 .gg-sticker { display: flex; justify-content: center; align-items: center; }
-.gg-sticker .k-media.is-sticker, .gg-sticker .k-media.is-sticker img { max-height: 96px; width: auto; border-radius: 8px; }
-.gg-sticker .k-media.is-sticker { max-width: 140px; color: rgba(255, 255, 255, 0.7); }
-.gg-box.is-expanded .gg-sticker .k-media.is-sticker, .gg-box.is-expanded .gg-sticker .k-media.is-sticker img { max-height: 128px; }
-.gg-box.is-expanded .gg-sticker .k-media.is-sticker { max-width: 200px; }
+.gg-sticker .k-media.is-sticker, .gg-sticker .k-media.is-sticker img { max-width: 128px; max-height: 128px; width: auto; height: auto; object-fit: contain; border-radius: 8px; }
+.gg-sticker .k-media.is-sticker { color: rgba(255, 255, 255, 0.7); }
 .gg-lex .k-lex { background: rgba(34, 28, 56, 0.92); border-color: rgba(167, 139, 250, 0.45); color: #fff; }
 .gg-lex .k-lex-col { background: rgba(20, 22, 32, 0.85); border-color: rgba(255, 255, 255, 0.16); color: #fff; }
 .gg-lex .k-lex-tag, .gg-lex .k-lex-note, .gg-lex .k-lex-close { color: rgba(255, 255, 255, 0.82); }
@@ -282,28 +302,11 @@
 .gg-lex .k-lex-word-read { color: #c4b5fd; }
 .gg-lex .k-lex-word-pos { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.18); color: rgba(255, 255, 255, 0.85); }
 
-/* Choices bar: dark glass + accent border; solid accent only once a pick is staged. */
-.gg-cta {
-  flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 12px;
-  border-radius: 12px; border: 1px solid color-mix(in srgb, var(--m-galgame) 70%, transparent);
-  background: color-mix(in srgb, var(--m-galgame) 14%, rgba(255, 255, 255, 0.06));
-  color: color-mix(in srgb, var(--m-galgame) 35%, #fff); font: 800 15px/1.2 var(--font-sans); cursor: pointer;
-  animation: gg-rise 0.25s ease-out both;
-}
-.gg-cta.has-pick { background: color-mix(in srgb, var(--m-galgame) 78%, rgba(20, 16, 28, 0.6)); border-color: var(--m-galgame); color: #fff; }
-.gg-cta-count {
-  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--m-galgame); color: #fff; font: 900 12px/1 var(--font-sans);
-}
-@keyframes gg-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-
 /* Choices face (both faces stay mounted; CSS decides what shows). */
-.gg-face { flex: 1 1 auto; min-height: 0; display: none; flex-direction: column; gap: 6px; }
+.gg-face { flex: 1 1 auto; min-height: 0; display: none; flex-direction: column; gap: 6px; padding: 0 4px; }
 .gg-box[data-view='choices'] > .gg-box-head,
-.gg-box[data-view='choices'] > .gg-box-body,
-.gg-box[data-view='choices'] > .gg-more,
-.gg-box[data-view='choices'] > .gg-pager,
-.gg-box[data-view='choices'] > .gg-cta { display: none; }
+.gg-box[data-view='choices'] > .gg-body-wrap,
+.gg-box[data-view='choices'] > .gg-more { display: none; }
 .gg-box[data-view='choices'] > .gg-face { display: flex; }
 .gg-face-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 800 15px/1.3 var(--font-sans); color: rgba(255, 255, 255, 0.92); }
 .gg-face-status {
@@ -407,39 +410,40 @@
   .gg-cg-wrap { --gg-cg-bottom: min(42cqh, 390px); }
   .gg-bottom { --gg-body-h: clamp(168px, 22cqh, 224px); --gg-rest-cap: 380px; left: max(16px, calc(50% - 560px)); right: max(16px, calc(50% - 560px)); }
   .gg-box.has-q:not(.is-q-only) {
-    display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
+    display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr); grid-template-rows: auto minmax(0, 1fr);
     column-gap: 16px; row-gap: 6px;
     max-height: min(48%, var(--gg-rest-cap));
   }
   .gg-box.has-q:not(.is-q-only).is-cpick { max-height: min(72%, 520px); }
   .gg-box.has-q:not(.is-q-only).is-expanded { max-height: 100%; }
   .gg-box.has-q:not(.is-q-only) > .gg-box-head { display: flex; grid-column: 1; grid-row: 1; }
-  .gg-box.has-q:not(.is-q-only) > .gg-box-body { display: flex; grid-column: 1; grid-row: 2; }
+  .gg-box.has-q:not(.is-q-only) > .gg-body-wrap { display: flex; grid-column: 1; grid-row: 2; }
   .gg-box.has-q:not(.is-q-only) > .gg-more { display: flex; grid-column: 1; grid-row: 2; align-self: end; margin-top: 0; }
-  .gg-box.has-q:not(.is-q-only) > .gg-pager { display: flex; grid-column: 1; grid-row: 3; }
   .gg-box.has-q:not(.is-q-only) > .gg-face {
-    display: flex; grid-column: 2; grid-row: 1 / span 3; min-height: 0; padding-left: 16px; border-left: 1px solid var(--gg-line);
+    display: flex; grid-column: 2; grid-row: 1 / span 2; min-height: 0; padding-left: 16px; border-left: 1px solid var(--gg-line);
   }
-  .gg-box.has-q > .gg-cta, .gg-box.has-q:not(.is-q-only) .gg-face-back, .gg-recap, .gg-face-head.is-back-only { display: none; }
+  .gg-box.has-q:not(.is-q-only) .gg-page-hint.is-to-choices,
+  .gg-box.has-q:not(.is-q-only) .gg-face-back, .gg-recap, .gg-face-head.is-back-only { display: none; }
 }
 @container gg (min-height: 860px) and (max-width: 759px) { /* tall: stacked */
   .gg-cg-wrap { --gg-cg-bottom: min(54cqh, 560px); }
-  .gg-bottom { --gg-body-h: 160px; --gg-rest-cap: 340px; }
-  /* Stacked dock on tall narrow stages: fixed 160px paged story body + larger choices; lane-% prevents resize transitions. */
+  .gg-bottom { --gg-body-h: 168px; --gg-rest-cap: 340px; }
+  /* Stacked dock on tall narrow stages: fixed 168px paged story body (or bounded auto-height) + larger choices. */
   .gg-box.has-q:not(.is-q-only) { max-height: min(60%, 600px); }
   .gg-box.has-q:not(.is-q-only) .gg-choices { gap: 5px; }
   .gg-box.has-q:not(.is-q-only) .gg-choice { min-height: 44px; font-size: max(16px, calc(var(--fs-body) - 1px)); padding-top: 7px; padding-bottom: 7px; }
   .gg-box.has-q:not(.is-q-only).is-cpick { max-height: min(72%, 520px); }
   .gg-box.has-q:not(.is-q-only).is-expanded { max-height: 100%; }
   .gg-box.has-q:not(.is-q-only) > .gg-box-head { display: flex; }
-  .gg-box.has-q:not(.is-q-only) > .gg-box-body { display: flex; flex: 0 0 160px; height: 160px; }
-  .gg-box.has-q:not(.is-q-only).is-expanded > .gg-box-body { flex: 1 1 auto; height: auto; }
-  .gg-box.has-q:not(.is-q-only) > .gg-pager { display: flex; }
+  .gg-box.has-q:not(.is-q-only) > .gg-body-wrap { display: flex; flex: 0 0 168px; height: 168px; }
+  .gg-box.has-q:not(.is-q-only).is-auto-height > .gg-body-wrap { flex: 0 1 auto; height: auto; max-height: 168px; }
+  .gg-box.has-q:not(.is-q-only).is-expanded > .gg-body-wrap { flex: 1 1 auto; height: auto; max-height: none; }
   .gg-box.has-q:not(.is-q-only) > .gg-face > .gg-face-head { min-height: 0; }
   .gg-box.has-q:not(.is-q-only) > .gg-more { display: flex; }
   .gg-box.has-q:not(.is-q-only) > .gg-face { display: flex; flex: 0 1 auto; padding-top: 5px; border-top: 1px solid var(--gg-line); }
   .gg-box.has-q:not(.is-q-only).is-cpick > .gg-face { flex: 1 1 auto; }
-  .gg-box.has-q > .gg-cta, .gg-box.has-q:not(.is-q-only) .gg-face-back, .gg-recap, .gg-face-head.is-plain, .gg-face-head.is-back-only { display: none; }
+  .gg-box.has-q:not(.is-q-only) .gg-page-hint.is-to-choices,
+  .gg-box.has-q:not(.is-q-only) .gg-face-back, .gg-recap, .gg-face-head.is-plain, .gg-face-head.is-back-only { display: none; }
 }
 @container gg (min-aspect-ratio: 1/1) {
   .gg-cg-wrap { --gg-cg-top: 0px; --gg-cg-bottom: 0px; }
@@ -451,7 +455,7 @@
   .gg-stage { --gg-glass: rgba(16, 18, 26, 0.88); --gg-glass-strong: rgba(14, 16, 24, 0.88); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gg-cg, .gg-cg.is-top, .gg-cg.is-leaving, .gg-cg.is-landscape.is-top, .gg-cg.is-square.is-top, .gg-cg.is-landscape.is-leaving, .gg-cg.is-square.is-leaving, .gg-caret, .gg-cg-status, .gg-cta, .gg-pager-btn.is-pulse > svg { animation: none; }
+  .gg-cg, .gg-cg.is-top, .gg-cg.is-leaving, .gg-cg.is-landscape.is-top, .gg-cg.is-square.is-top, .gg-cg.is-landscape.is-leaving, .gg-cg.is-square.is-leaving, .gg-caret, .gg-cg-status, .gg-page-hint.is-next > svg { animation: none; }
   .gg-box, .gg-more, .gg-bottom, .gg-vignette, .gg-cg.is-landscape, .gg-cg.is-square, .gg-cg-viewport.is-animating { transition: none; }
 }
 

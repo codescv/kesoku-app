@@ -53,6 +53,8 @@ export interface Settings {
   translatorNativeLang: string;
   /** Translator mode foreign languages (quick-switch pills; at least one). */
   translatorForeignLangs: string[];
+  /** Date/Galgame textbox adapts height to content instead of fixed height. */
+  galgameAutoHeight: boolean;
 }
 
 export type Screen = 'chat' | 'settings' | 'memory' | 'notes' | 'studio' | 'files' | 'tools' | 'workout';
@@ -170,6 +172,7 @@ export const DEFAULT_SETTINGS: Settings = {
   translatorModel: 'gemini-4-neon',
   translatorNativeLang: 'zh-CN',
   translatorForeignLangs: ['ja', 'en', 'ko'],
+  galgameAutoHeight: false,
 };
 
 export function initialState(): KesokuState {

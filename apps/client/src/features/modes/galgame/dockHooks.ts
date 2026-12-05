@@ -9,26 +9,29 @@ function distanceToEnd(el: HTMLElement): number {
 
 /**
  * Scroll rules of the dock's story body:
- * 1. During streaming: `follow` starts true on the first text, pins to the end on every stream update and on
+ * 1. While following the active streaming tail page (or expanded full-scene stream): `follow` starts true on
+ *    the first text (or when flipping onto the tail page), pins to the end on every stream update and on
  *    `ResizeObserver` layout changes, and only turns false on an explicit user scroll up.
- * 2. When a turn settles (or switches turns / pages while not streaming): reset cleanly to `scrollTop = 0` so
- *    each Galgame page starts at the top with unclipped first-line furigana.
+ * 2. When settled, on an earlier page during streaming, or switching turns/pages: reset cleanly to `scrollTop = 0`
+ *    so each Galgame page starts at the top with unclipped first-line furigana.
  */
 export function useDockScroll(
   ref: RefObject<HTMLElement | null>,
-  o: { streamText: string; turnKey?: string; pageKey?: string; active?: boolean },
+  o: { streamText: string; turnKey?: string; pageKey?: string; active?: boolean; followStream?: boolean },
 ): void {
   const follow = useRef(false);
   const streamStarted = useRef(false);
   const lastTop = useRef(0);
-  const streaming = !!o.streamText;
+  const prevPageKey = useRef(o.pageKey);
+  const prevTurnKey = useRef(o.turnKey);
+  const followEnabled = !!o.streamText && o.followStream !== false;
   const active = o.active !== false;
   const pin = useCallback((el: HTMLElement) => {
     el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
   }, []);
 
-  // Track user scroll position while streaming so scrolling up pauses auto-follow.
+  // Track user scroll position while following the live tail so scrolling up pauses auto-follow.
   useEffect(() => {
     const el = ref.current;
     if (!el || !active) return;
@@ -42,64 +45,87 @@ export function useDockScroll(
     return () => el.removeEventListener('scroll', onScroll);
   }, [ref, active]);
 
-  // Pin to end on every stream delta while following.
+  // Pin to end on every stream delta while following; reset cleanly to top when not following.
   useLayoutEffect(() => {
-    if (!streaming || !active) {
+    if (!active) return;
+    const pageChanged = prevPageKey.current !== o.pageKey || prevTurnKey.current !== o.turnKey;
+    prevPageKey.current = o.pageKey;
+    prevTurnKey.current = o.turnKey;
+    if (!followEnabled) {
       streamStarted.current = false;
+      follow.current = false;
+      const el = ref.current;
+      if (el) el.scrollTop = 0;
+      lastTop.current = 0;
       return;
     }
-    if (!streamStarted.current) {
+    if (!streamStarted.current || pageChanged) {
       streamStarted.current = true;
       follow.current = true;
     }
     const el = ref.current;
     if (el && follow.current) pin(el);
-  }, [o.streamText, streaming, active, ref, pin]);
-
-  // On settle, turn change, or page flip (when not streaming), reset cleanly to the top of the page.
-  useLayoutEffect(() => {
-    if (streaming || !active) return;
-    follow.current = false;
-    const el = ref.current;
-    if (el) el.scrollTop = 0;
-    lastTop.current = 0;
-  }, [o.turnKey, o.pageKey, streaming, active, ref]);
+  }, [o.streamText, o.turnKey, o.pageKey, followEnabled, active, ref, pin]);
 
   // Re-pin on layout changes while streaming & following.
   useEffect(() => {
     const el = ref.current;
-    if (!el || !active || !streaming || typeof ResizeObserver === 'undefined') return;
+    if (!el || !active || !followEnabled || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       if (follow.current) pin(el);
     });
     ro.observe(el);
     for (const child of Array.from(el.children)) ro.observe(child);
     return () => ro.disconnect();
-  }, [ref, active, streaming, o.turnKey, o.streamText, pin]);
+  }, [ref, active, followEnabled, o.turnKey, o.pageKey, o.streamText, pin]);
 }
 
-/** Measure `.gg-box-body` dimensions & active font size for fixed-height pagination (frozen while expanded). */
-export function useBodyBudget(ref: RefObject<HTMLElement | null>, active: boolean): { w: number; h: number; fontSize: number } {
+/**
+ * Measure `.gg-box-body` inner content dimensions & active font size for pagination (frozen while expanded).
+ * When `autoHeight` is enabled, uses computed `maxHeight` on `wrapRef` (if bounded) instead of live `clientHeight`
+ * so page breaks stay deterministic across page flips without oscillation.
+ */
+export function useBodyBudget(
+  ref: RefObject<HTMLElement | null>,
+  active: boolean,
+  opts?: { autoHeight?: boolean; wrapRef?: RefObject<HTMLElement | null> },
+): { w: number; h: number; fontSize: number } {
   const [dims, setDims] = useState({ w: 0, h: 0, fontSize: 16 });
+  const autoHeight = !!opts?.autoHeight;
+  const wrapRef = opts?.wrapRef;
 
   useEffect(() => {
     const el = ref.current;
     if (!el || !active) return;
+    const wrap = wrapRef?.current;
     const measure = () => {
       const w = el.clientWidth;
-      const h = el.clientHeight;
-      if (w <= 0 || h <= 0) return;
-      const fs = parseFloat(getComputedStyle(el).fontSize) || 16;
+      if (w <= 0) return;
+      const cs = getComputedStyle(el);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      let outerH = el.clientHeight;
+      if (autoHeight) {
+        const maxH = parseFloat(getComputedStyle(wrap ?? el).maxHeight);
+        if (Number.isFinite(maxH) && maxH > 0) outerH = maxH;
+      }
+      const innerW = Math.max(0, w - padX);
+      const innerH = Math.max(0, outerH - padY);
+      if (innerW <= 0 || innerH <= 0) return;
+      const fs = parseFloat(cs.fontSize) || 16;
       setDims((prev) =>
-        Math.abs(prev.w - w) < 4 && Math.abs(prev.h - h) < 4 && Math.abs(prev.fontSize - fs) < 0.5 ? prev : { w, h, fontSize: fs },
+        Math.abs(prev.w - innerW) < 4 && Math.abs(prev.h - innerH) < 4 && Math.abs(prev.fontSize - fs) < 0.5
+          ? prev
+          : { w: innerW, h: innerH, fontSize: fs },
       );
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    if (wrap && wrap !== el) ro.observe(wrap);
     return () => ro.disconnect();
-  }, [ref, active]);
+  }, [ref, wrapRef, active, autoHeight]);
 
   return dims;
 }

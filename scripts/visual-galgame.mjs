@@ -64,7 +64,26 @@ const DEVICES = {
   d1920: { label: 'Desktop 1920 (column 1280×1080)', vw: 1280, vh: 1080, st: 0, sb: 0, mw: 1920 },
 };
 const PHONES = ['se', 'ip15'];
-const ALL_PHONE_SCENARIOS = ['rest', 'rest-landscape', 'pure-cg-landscape', 'speech-page', 'rest-pick', 'rest-busy', 'choosing', 'choosing-pick', 'choosing-long', 'multi', 'portrait', 'reading', 'popover', 'waiting', 'pure-cg'];
+const ALL_PHONE_SCENARIOS = [
+  'rest',
+  'rest-auto-height',
+  'rest-landscape',
+  'pure-cg-landscape',
+  'speech-page',
+  'sticker',
+  'streaming',
+  'rest-pick',
+  'rest-busy',
+  'choosing',
+  'choosing-pick',
+  'choosing-long',
+  'multi',
+  'portrait',
+  'reading',
+  'popover',
+  'waiting',
+  'pure-cg',
+];
 
 function buildRuns() {
   const runs = [];
@@ -198,7 +217,6 @@ async function screenshot(base, run) {
 const TOL = 0.75;
 const pct = (n) => `${(n * 100).toFixed(1)}%`;
 const overlaps = (a, b) => !!a && !!b && Math.min(a.right, b.right) - Math.max(a.left, b.left) > TOL && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > TOL;
-const EXPECT_PICKED = { 'zh-CN': '已选 1 项 · 更改', en: '1 selected · Change', ja: '1 件選択中 · 変更' };
 
 function evaluate(run, m) {
   const res = {};
@@ -267,37 +285,21 @@ function evaluate(run, m) {
     for (const b of m.hudButtons ?? []) if (b.r.w < 36 - TOL || b.r.h < 36 - TOL) p.push(`${b.el} ${b.r.w}×${b.r.h}`);
     if (m.policy?.visible && (m.policy.r.w < 36 - TOL || m.policy.r.h < 36 - TOL)) p.push(`policy ${m.policy.r.w}×${m.policy.r.h}`);
     for (const r of m.rows ?? []) if (r.r.h < 40 - TOL) p.push(`row "${r.text.slice(0, 10)}" h=${r.r.h}`);
-    if (m.cta?.visible && m.cta.r.h < 40 - TOL) p.push(`bar h=${m.cta.r.h}`);
     for (const b of m.dockIconButtons ?? []) if (b.r.w < 32 - TOL || b.r.h < 32 - TOL) p.push(`${b.el} ${b.r.w}×${b.r.h}`);
     set('V5', !p.length, p.join('; ') || `${(m.hudButtons ?? []).length} HUD btns, ${(m.rows ?? []).length} rows`);
   }
-  // N1 — staged pick: solid accent bar reading "1 selected · Change".
+  // N1 — staged pick: no reply button; Composer pick bar shows staged selection.
   if (['rest-pick', 'rest-busy'].includes(s)) {
-    const cta = m.cta;
-    if (!cta || !cta.visible) {
-      if (isPhone || run.device === 'legacy') set('N1', false, 'bar not displayed with a staged pick');
-    } else {
-      const p = [];
-      if (!/\bhas-pick\b/.test(cta.cls)) p.push('no .has-pick');
-      const bg = cta.colors?.bg;
-      const acc = m.accent;
-      if (!bg || bg[3] < 0.85 * 255) p.push(`background not solid (${cta.colors?.bgCss})`);
-      if (bg && acc) {
-        const dist = Math.hypot(bg[0] - acc[0], bg[1] - acc[1], bg[2] - acc[2]);
-        if (dist > 90) p.push(`background ${cta.colors.bgCss} is not the accent (Δ${dist.toFixed(0)})`);
-      }
-      const want = [m.expect?.ctaPicked1, EXPECT_PICKED[run.lang ?? LANG] ?? EXPECT_PICKED[LANG]].filter(Boolean);
-      const norm = (x) => x.replace(/\s+/g, ' ').trim();
-      if (!want.some((w) => norm(cta.text).includes(norm(w)))) p.push(`text "${cta.text}" ≠ "${want[0]}"`);
-      set('N1', !p.length, p.join('; ') || `"${cta.text}" ${cta.colors?.bgCss}`);
-    }
+    const p = [];
+    if (!m.pickBar) p.push('Composer pick bar missing');
+    set('N1', !p.length, p.join('; ') || `pickBar h=${m.pickBar?.h}`);
   }
-  // V6 — wide / tall: story body + list displayed, bar hidden.
+  // V6 — wide / tall: story body + list displayed, to-choices hint hidden.
   if (s === 'rest' && ['d1440', 'd1920', 'ipad540', 'ipad820'].includes(run.device)) {
     const p = [];
     if (!m.body?.visible) p.push('story body hidden');
     if (!m.list?.visible) p.push('choice list hidden');
-    if (m.cta?.visible) p.push('bar displayed');
+    if (m.pageHints?.toChoices) p.push('to-choices hint visible on inline layout');
     set('V6', !p.length, p.join('; ') || `view=${m.box?.view}, ${(m.rows ?? []).length} rows`);
   }
   // V6t — tall stacked budget: fixed story + 5/5 bigger choices unclipped.
@@ -352,11 +354,14 @@ function evaluate(run, m) {
     if (ls && view && inkTop < view.top - 0.5) p.push(`speech inkTop ${inkTop} < body ${view.top}`);
     set('V10', !p.length, p.join('; ') || `speech ${inkTop}–${ls?.bottom} within ${view?.top}–${view?.bottom}`);
   }
-  // PAGE — Fixed textbox height invariance across page flips + left/right click paging + speech page unclipped.
+  // PAGE — Fixed textbox height invariance, compact n/N + < > hints, last-page opens choices, and speech page unclipped.
   if (s === 'rest' && !run.kb && m.pagingCheck) {
     const pk = m.pagingCheck;
     const p = [];
     if (pk.pageCount < 2) p.push(`only ${pk.pageCount} page(s)`);
+    if (!/^1\/\d+$/.test(pk.page1Ind)) p.push(`bad page1 format "${pk.page1Ind}"`);
+    if (pk.prevHintOn1) p.push('prev hint shown on page 1');
+    if (!pk.nextHintOn1) p.push('next hint missing on page 1');
     if (pk.page1Overflow) p.push('page 1 overflow');
     if (pk.page2Ind === pk.page1Ind) p.push(`right tap stayed at ${pk.page1Ind}`);
     if (pk.backTo1Ind !== pk.page1Ind) p.push(`left tap back -> ${pk.backTo1Ind} != ${pk.page1Ind}`);
@@ -365,7 +370,35 @@ function evaluate(run, m) {
     if (pk.speechBodyH !== null && Math.abs(pk.page1BodyH - pk.speechBodyH) > 1) p.push(`speech bodyH ${pk.page1BodyH} -> ${pk.speechBodyH}`);
     if (pk.speechDockH !== null && Math.abs(pk.page1DockH - pk.speechDockH) > 1) p.push(`speech dockH ${pk.page1DockH} -> ${pk.speechDockH}`);
     if (!pk.speechFits && run.device !== 'legacy') p.push(`speech clipped (${pk.speechInkTop}–${pk.speechBottom} vs ${pk.bodyClipTop}–${pk.bodyClipBottom})`);
+    if (isPhone) {
+      if (!pk.toChoicesOnLast) p.push('to-choices > hint missing on last page');
+      if (!pk.openedChoicesOnEnd) p.push('forward tap on last page did not open choices');
+    }
     set('PAGE', !p.length, p.join('; ') || `${pk.page1Ind}->${pk.page2Ind}->${pk.speechInd}, bodyH=${pk.page1BodyH}px, dockH=${pk.page1DockH}px`);
+  }
+  if (s === 'rest-auto-height' && isPhone) {
+    const p = [];
+    if (!m.autoHeight) p.push('.is-auto-height missing');
+    if (!m.body?.visible) p.push('body missing');
+    else if (m.body.r.h >= 150) p.push(`short turn did not shrink (bodyH=${m.body.r.h})`);
+    set('PAGE', !p.length, p.join('; ') || `auto-height bodyH=${m.body?.r.h}px`);
+  }
+  if (s === 'streaming' && isPhone) {
+    const p = [];
+    if (!m.streamingPaged) p.push('streaming did not split into pages');
+    if (!m.pageNum?.text || !/^1\/\d+$/.test(m.pageNum.text)) p.push(`bad streaming indicator "${m.pageNum?.text}"`);
+    if (!m.pageHints?.next) p.push('next hint missing while streaming');
+    set('PAGE', !p.length, p.join('; ') || `streaming ${m.pageNum?.text}`);
+  }
+  if (s === 'sticker' && isPhone) {
+    const p = [];
+    if (!m.sticker) p.push('sticker missing');
+    else {
+      if (m.sticker.w < 110 || m.sticker.h < 110) p.push(`sticker too small ${m.sticker.w}×${m.sticker.h}`);
+      if (m.sticker.w > 129 || m.sticker.h > 129) p.push(`sticker too large ${m.sticker.w}×${m.sticker.h}`);
+    }
+    if (m.body && m.body.scrollHeight > m.body.clientHeight + 2) p.push(`sticker overflow ${m.body.scrollHeight}>${m.body.clientHeight}`);
+    set('PAGE', !p.length, p.join('; ') || `sticker ${m.sticker?.w}×${m.sticker?.h}`);
   }
   // FONT — Enlarged Galgame story & choice typography.
   if (['rest', 'speech-page', 'choosing'].includes(s) && m.typography) {

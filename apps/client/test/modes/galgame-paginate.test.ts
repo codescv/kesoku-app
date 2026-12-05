@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BilingualSegment, Segment } from '@kesoku/protocol';
-import { DEFAULT_PAGE_WEIGHT, buildStoryPages, computePageBudget, splitNarrationMarkdown, visualWeight } from '../../src/features/modes/galgame/paginate';
+import { DEFAULT_PAGE_WEIGHT, buildStoryPages, buildStreamingStoryPages, computePageBudget, sanitizeStreamingRuby, splitNarrationMarkdown, visualWeight } from '../../src/features/modes/galgame/paginate';
 
 describe('galgame paginate helpers', () => {
   it('computes visualWeight with full-width CJK = 1 and half-width ASCII = 0.55 while ignoring inline markers', () => {
@@ -78,5 +78,40 @@ describe('galgame paginate helpers', () => {
     ]);
     expect(pages[1]?.kind === 'speech' && pages[1].showSpeaker).toBe(false);
     expect(pages[2]?.kind === 'speech' && pages[2].showSpeaker).toBe(true);
+  });
+
+  it('sanitizes partial trailing ruby / HTML tags during streaming without dropping valid prior furigana', () => {
+    expect(sanitizeStreamingRuby('ちょっと、<ruby>山<rt>やま</rt></ruby>の<ruby>上<rt>う')).toBe('ちょっと、<ruby>山<rt>やま</rt></ruby>の上');
+    expect(sanitizeStreamingRuby('<ruby>海<rp>(</rp><rt>うみ')).toBe('海');
+    expect(sanitizeStreamingRuby('ちょっと、<ruby')).toBe('ちょっと、');
+    expect(sanitizeStreamingRuby('<ruby>海<rt>うみ</rt></ruby>へ')).toBe('<ruby>海<rt>うみ</rt></ruby>へ');
+  });
+
+  it('builds incremental StoryPage list from streamText including open bilingual lines, speakers, and stickers', () => {
+    const longPara =
+      '傍晚的风轻轻吹过站台，商店街亮起了一盏盏暖黄色的灯。她站在屋檐下微笑着挥挥手，把伞稍微往你这边倾斜了一些。';
+    const raw =
+      `${longPara}\n\n` +
+      '```card\nkind: status\ntitle: hidden\n```\n\n' +
+      '```bilingual\nspeaker: Mio\nja: 「おはよう」\nzh: 早上好\n```\n\n' +
+      '[file:roles/mio/stickers/01_hi.gif]\n' +
+      '[file:cg/scene.png]\n\n' +
+      '```bilingual\nspeaker: Rin\nruby: 「<ruby>今日<rt>きょう</rt></ruby>は<ruby>海<rt>う';
+    const pages = buildStreamingStoryPages(raw, {
+      defaultSpeaker: 'Mio',
+      maxWeight: 38,
+      resolveSpeaker: (sp) => (typeof sp === 'string' && sp ? sp : 'Mio'),
+      isSticker: (ref) => ref.includes('stickers/'),
+    });
+    expect(pages.filter((p) => p.kind === 'narration').length).toBeGreaterThanOrEqual(2);
+    const speeches = pages.filter((p) => p.kind === 'streaming-speech');
+    expect(speeches).toHaveLength(2);
+    expect(speeches[0]).toMatchObject({ kind: 'streaming-speech', jaPlain: 'おはよう', zh: '早上好', closed: true, speaker: 'Mio', showSpeaker: false });
+    expect(speeches[1]).toMatchObject({ kind: 'streaming-speech', jaSource: '<ruby>今日<rt>きょう</rt></ruby>は海', jaPlain: '今日は海', closed: false, speaker: 'Rin', showSpeaker: true });
+    const stickers = pages.filter((p) => p.kind === 'sticker');
+    expect(stickers).toHaveLength(1);
+    expect(stickers[0]).toMatchObject({ kind: 'sticker', seg: { type: 'file', ref: 'roles/mio/stickers/01_hi.gif' } });
+    // Empty open bilingual fence before ja/ruby arrives produces no blank page.
+    expect(buildStreamingStoryPages('```bilingual\nspeaker: Mio\n', { defaultSpeaker: 'Mio', maxWeight: 72, resolveSpeaker: () => 'Mio' })).toEqual([]);
   });
 });

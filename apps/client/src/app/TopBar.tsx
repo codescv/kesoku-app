@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { MODEL_CATALOG, THINKING_LEVELS, type LlmOverride, type ModeId, type ThinkingLevel } from '@kesoku/protocol';
-import { Avatar, Capsule, ModeIcon, Sheet, UiIcon, modeMeta, t, useLocale, useT } from '@kesoku/ui';
+import { Avatar, Capsule, Sheet, UiIcon, modeMeta, t, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../lib/client';
 import { kvSet } from '../lib/db';
 import { actions, DEFAULT_SETTINGS, useStore } from '../lib/store';
@@ -43,7 +43,6 @@ export function modelShortLabel(o: LlmOverride | null | undefined): string {
 export function ModelCapsule({ sessionId }: { sessionId: string | null }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
-  const [confirmExitMode, setConfirmExitMode] = useState(false);
   const override = useStore((s) => (sessionId ? s.llmOverride[sessionId] : null));
   const draftModel = useStore((s) => s.ui.draftModel);
   const engineDefault = useStore((s) => s.engineDefaultModel);
@@ -113,7 +112,6 @@ export function RoleModeCapsule({ sessionId, modeId, nestedTitle }: { sessionId:
   const locale = useLocale();
   const tr = useT();
   const [open, setOpen] = useState(false);
-  const [confirmExitMode, setConfirmExitMode] = useState(false);
   const personas = useStore((s) => s.personas);
   const session = useStore((s) => (sessionId ? s.sessions[sessionId] : undefined));
   const pending = useStore((s) => s.ui.pendingMode);
@@ -130,13 +128,7 @@ export function RoleModeCapsule({ sessionId, modeId, nestedTitle }: { sessionId:
   // Roles come from the engine (persona list); before it arrives show only the active role, generically named.
   const roles = personas.length ? sortRoles(personas) : [{ role_id: role, display_name: name, tagline: '', builtin: true, avatar_rev: 0 }];
   const isDefaultChat = effectiveMode === 'chat' && !sessionId;
-  useEffect(() => {
-    setConfirmExitMode(false);
-  }, [sessionId, effectiveMode]);
-  const closeSheet = () => {
-    setOpen(false);
-    setConfirmExitMode(false);
-  };
+  const closeSheet = () => setOpen(false);
   return (
     <>
       <Capsule className="k-role-capsule" onClick={() => setOpen(true)} label={tr('topbar.roleModeAria')}>
@@ -194,51 +186,6 @@ export function RoleModeCapsule({ sessionId, modeId, nestedTitle }: { sessionId:
             </button>
           )}
         </section>
-        {sessionId && effectiveMode !== 'chat' && (
-          <section className="k-rm-section k-rm-mode" data-testid="topbar-mode-section">
-            <div className="k-rm-mode-row">
-              <span className="k-rm-mode-name" style={{ color: meta.color }}>
-                <ModeIcon mode={effectiveMode} size={20} /> {meta.title}
-              </span>
-              {!confirmExitMode && (
-                <button
-                  type="button"
-                  className="k-btn k-btn-ghost k-btn-sm"
-                  data-testid="topbar-stop-mode"
-                  onClick={() => setConfirmExitMode(true)}
-                >
-                  {tr('topbar.exitMode')}
-                </button>
-              )}
-            </div>
-            {confirmExitMode && (
-              <div className="k-rm-mode-confirm" role="alertdialog" aria-label={tr('topbar.confirmExitModeAria')} data-testid="topbar-stop-mode-confirm">
-                <p className="k-rm-mode-confirm-body">{tr('topbar.confirmExitModeBody', { mode: meta.title })}</p>
-                <div className="k-rm-mode-confirm-actions">
-                  <button
-                    type="button"
-                    className="k-btn k-btn-ghost k-btn-sm"
-                    data-testid="topbar-stop-mode-cancel"
-                    onClick={() => setConfirmExitMode(false)}
-                  >
-                    {tr('common.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    className="k-btn k-btn-danger k-btn-sm"
-                    data-testid="topbar-stop-mode-confirm-btn"
-                    onClick={() => {
-                      closeSheet();
-                      void kesoku.stopMode(sessionId);
-                    }}
-                  >
-                    {tr('topbar.confirmExitMode')}
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
       </Sheet>
     </>
   );
