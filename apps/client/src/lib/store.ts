@@ -255,6 +255,8 @@ export function recordToItem(m: MessageRecord): ChatItem {
     attachments,
     status: kind === 'user' ? 'sent' : undefined,
     sender: m.sender as ChatItem['sender'],
+    ...(m.reply_to_question ? { reply_to_question: m.reply_to_question } : {}),
+    ...(m.picked_choices?.length ? { picked_choices: m.picked_choices } : {}),
   };
 }
 
@@ -530,6 +532,8 @@ export const actions = {
             seq,
             status: 'sent',
             sender: p.sender as ChatItem['sender'],
+            ...(p.reply_to_question ? { reply_to_question: p.reply_to_question } : {}),
+            ...(p.picked_choices?.length ? { picked_choices: p.picked_choices } : {}),
           };
           patch.items = { ...s.items, [sid]: upsertItem(s.items[sid], item) };
           if (s.sessions[sid] && Number.isFinite(p.ts) && p.ts > (s.sessions[sid]!.updated_at ?? 0)) {

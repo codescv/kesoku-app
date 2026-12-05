@@ -3,11 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { makeEnvelope, type QuestionSegment, type Segment } from '@kesoku/protocol';
 import { setUiLanguage } from '@kesoku/ui';
 import { Composer } from '../../src/features/session/Composer';
+import { MessageList, resolveQuestionPicked } from '../../src/features/session/MessageList';
 import { SegmentList, type SegmentEnv } from '../../src/features/segments/SegmentRenderer';
 import { GalgameStage } from '../../src/features/modes/galgame/GalgameStage';
-import { formatPickedMessage } from '../../src/lib/pick';
+import { CANONICAL_PICK_PREFIX, CANONICAL_PICK_SEP, extractPickedFromText, formatPickedMessage } from '../../src/lib/pick';
 import { __test, kesoku } from '../../src/lib/client';
-import { actions, initialState, useStore } from '../../src/lib/store';
+import { actions, initialState, recordToItem, useStore } from '../../src/lib/store';
 import type { KesokuSocket } from '../../src/lib/ws';
 import type { CardContext } from '../../src/features/cards/types';
 import type { ChatItem } from '../../src/lib/types';
@@ -108,6 +109,25 @@ describe('formatPickedMessage', () => {
   it('handles empty choices gracefully', () => {
     expect(formatPickedMessage([], 'just a note', '选择：', '；')).toBe('just a note');
     expect(formatPickedMessage(['  '], '', '选择：', '；')).toBe('');
+  });
+
+  it('defaults to canonical 选择： prefix and ； separator', () => {
+    expect(CANONICAL_PICK_PREFIX).toBe('选择：');
+    expect(CANONICAL_PICK_SEP).toBe('；');
+    expect(formatPickedMessage([' A ', 'B'])).toBe('选择：A；B');
+    expect(formatPickedMessage([' A ', 'B'], '附言')).toBe('选择：A；B\n\n附言');
+  });
+});
+
+describe('extractPickedFromText', () => {
+  it('parses canonical and legacy multi-pick prefixes from the first paragraph only', () => {
+    expect(extractPickedFromText('选择：A；B')).toEqual(['A', 'B']);
+    expect(extractPickedFromText('选择：A；B\n\n附言不应混入')).toEqual(['A', 'B']);
+    expect(extractPickedFromText('Selected: Alpha; Beta\n\nNote should not leak')).toEqual(['Alpha', 'Beta']);
+    expect(extractPickedFromText('選択：甲；乙\n\n補足')).toEqual(['甲', '乙']);
+    expect(extractPickedFromText('普通回复\n\n第二段')).toBeNull();
+    expect(extractPickedFromText('选择：')).toBeNull();
+    expect(extractPickedFromText('   ')).toBeNull();
   });
 });
 
@@ -386,6 +406,7 @@ describe('Composer wire sending · ui.pick vs message.send, rollback & auto-clea
         session_id: 's1',
         text: '选择：选项甲；选项乙\n\n顺便带把伞',
         reply_to_question: 'q2',
+        picked_choices: ['选项甲', '选项乙'],
       }),
       expect.anything(),
     );
@@ -550,5 +571,152 @@ describe('Composer wire sending · ui.pick vs message.send, rollback & auto-clea
     });
     act(() => actions.reset());
     expect(useStore.getState().ui.composerPick).toBeNull();
+  });
+
+  it('English UI: multi-select + note sends canonical 选择：A；B\\n\\n<note> with picked_choices', async () => {
+    setUiLanguage('en');
+    const rpc = fakeSocket();
+    useStore.setState({
+      items: { s1: [{ key: 'q-en-1', message_id: 'q-en-1', kind: 'assistant', ts: 1 }] },
+    });
+    actions.setUi({
+      composerPick: {
+        sessionId: 's1',
+        questionMessageId: 'q-en-1',
+        multi: true,
+        items: [
+          { value: 'Alpha', label: 'Alpha' },
+          { value: 'Beta', label: 'Beta' },
+        ],
+      },
+    });
+    render(<Composer sessionId="s1" modeId="chat" roleName="Role" />);
+
+    const input = screen.getByLabelText('Message input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'extra note' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    });
+
+    expect(rpc).toHaveBeenCalledWith(
+      'message.send',
+      expect.objectContaining({
+        session_id: 's1',
+        text: '选择：Alpha；Beta\n\nextra note',
+        reply_to_question: 'q-en-1',
+        picked_choices: ['Alpha', 'Beta'],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('English UI: pure pick() formats optimistic bubble with canonical 选择：A；B (no Selected: flash)', async () => {
+    setUiLanguage('en');
+    const rpc = fakeSocket();
+    useStore.setState({
+      items: { s1: [{ key: 'q-en-2', message_id: 'q-en-2', kind: 'assistant', ts: 1 }] },
+    });
+
+    await act(async () => {
+      await kesoku.pick('s1', 'q-en-2', ['Alpha', 'Beta']);
+    });
+
+    expect(rpc).toHaveBeenCalledWith(
+      'ui.pick',
+      expect.objectContaining({ session_id: 's1', question_message_id: 'q-en-2', choices: ['Alpha', 'Beta'] }),
+      expect.anything(),
+    );
+    const userBubble = useStore.getState().items.s1.find((it) => it.kind === 'user');
+    expect(userBubble?.text).toBe('选择：Alpha；Beta');
+    expect(userBubble?.text).not.toContain('Selected:');
+    expect(userBubble?.picked_choices).toEqual(['Alpha', 'Beta']);
+  });
+});
+
+describe('MessageList & store · picked_choices priority and legacy fallback', () => {
+  it('preserves picked_choices & reply_to_question across recordToItem and message.user events', () => {
+    const fromHistory = recordToItem({
+      message_id: 'u-hist',
+      role: 'user',
+      ts: 10,
+      text: '选择：A；B\n\nnote',
+      reply_to_question: 'q-hist',
+      picked_choices: ['A', 'B'],
+    });
+    expect(fromHistory.reply_to_question).toBe('q-hist');
+    expect(fromHistory.picked_choices).toEqual(['A', 'B']);
+
+    act(() => {
+      actions.applySessionEvent(
+        's1',
+        'message.user',
+        {
+          message_id: 'u-live',
+          text: '选择：X；Y\n\nhello',
+          ts: 11,
+          reply_to_question: 'q-live',
+          picked_choices: ['X', 'Y'],
+        },
+        1,
+      );
+    });
+    const liveItem = useStore.getState().items.s1.find((it) => it.message_id === 'u-live');
+    expect(liveItem?.reply_to_question).toBe('q-live');
+    expect(liveItem?.picked_choices).toEqual(['X', 'Y']);
+  });
+
+  it('prefers nextUser.picked_choices and falls back cleanly for legacy Selected: A; B\\n\\nnote', () => {
+    const qItem: ChatItem = {
+      key: 'q-m1',
+      message_id: 'q-m1',
+      kind: 'assistant',
+      ts: 1,
+      segments: [{ type: 'question', prompt: 'Pick two', choices: ['A', 'B', 'C'], multi: true, question_message_id: 'q-m1' }],
+    };
+
+    // Priority 1: structured picked_choices wins even when text has a quote or note.
+    expect(
+      resolveQuestionPicked(qItem, {
+        key: 'u1',
+        kind: 'user',
+        ts: 2,
+        text: '> quote\n\n选择：A；B\n\nfollow-up note',
+        picked_choices: ['A', 'B'],
+      }),
+    ).toEqual(['A', 'B']);
+
+    // Priority 2: legacy English multi-pick with note does not swallow the note into choices.
+    expect(
+      resolveQuestionPicked(qItem, {
+        key: 'u2',
+        kind: 'user',
+        ts: 2,
+        text: 'Selected: A; B\n\nmy extra note',
+      }),
+    ).toEqual(['A', 'B']);
+
+    // Priority 3: single choice + note falls back to first paragraph only; empty text -> __answered__.
+    expect(
+      resolveQuestionPicked(qItem, {
+        key: 'u3',
+        kind: 'user',
+        ts: 2,
+        text: 'A\n\njust a note',
+      }),
+    ).toEqual(['A']);
+    expect(resolveQuestionPicked(qItem, { key: 'u4', kind: 'user', ts: 2, text: '' })).toEqual(['__answered__']);
+
+    // Render verification in MessageList: answered question hides interactive choice pills.
+    useStore.setState({
+      items: {
+        s1: [
+          qItem,
+          { key: 'u-legacy', message_id: 'u-legacy', kind: 'user', ts: 2, status: 'sent', text: 'Selected: A; B\n\nnote' },
+        ],
+      },
+    });
+    render(<MessageList sessionId="s1" modeId="chat" />);
+    expect(document.querySelector('.k-q.is-answered')).toBeTruthy();
+    expect(document.querySelector('.k-q-choices')).toBeNull();
   });
 });

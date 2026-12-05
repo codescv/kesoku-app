@@ -40,7 +40,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.55';
+export const APP_VERSION = '0.1.56';
 
 type Payload = Record<string, unknown>;
 
@@ -459,7 +459,12 @@ export const kesoku = {
       attachments,
       ts: Date.now() / 1000,
       status: 'sending',
-      ...(replyToQuestion ? { reply_to_question: replyToQuestion, picked_choices: pickedChoices } : {}),
+      ...(replyToQuestion
+        ? {
+            reply_to_question: replyToQuestion,
+            ...(pickedChoices?.length ? { picked_choices: pickedChoices } : {}),
+          }
+        : {}),
     };
     actions.addLocalUser(sessionId, item);
     actions.setUi({ launchpad: false });
@@ -474,6 +479,7 @@ export const kesoku = {
           attachments,
           ...(override ? { llm_override: override } : {}),
           ...(replyToQuestion ? { reply_to_question: replyToQuestion } : {}),
+          ...(replyToQuestion && pickedChoices?.length ? { picked_choices: pickedChoices } : {}),
         },
         { session_id: sessionId, timeoutMs: 30_000 },
       );
@@ -506,12 +512,21 @@ export const kesoku = {
   },
 
   async pick(sessionId: string, questionMessageId: string, choices: string[]): Promise<boolean> {
-    const text = formatPickedMessage(choices, '', t('client.pickPrefix'), t('client.pickSep'));
+    const text = formatPickedMessage(choices, '');
     const client_msg_id = newId('cm');
     actions.markPicked(sessionId, questionMessageId, choices);
     // One optimistic user bubble (also starts the 0 ms typing preview keyed by client_msg_id);
     // the engine's message.user carries the same client_msg_id and updates it in place.
-    actions.addLocalUser(sessionId, { key: `c:${client_msg_id}`, kind: 'user', client_msg_id, text, ts: Date.now() / 1000, status: 'sending' });
+    actions.addLocalUser(sessionId, {
+      key: `c:${client_msg_id}`,
+      kind: 'user',
+      client_msg_id,
+      text,
+      ts: Date.now() / 1000,
+      status: 'sending',
+      reply_to_question: questionMessageId,
+      ...(choices.length ? { picked_choices: choices } : {}),
+    });
     try {
       const ack = await kesoku.rpc<EngineToClientPayload<'message.ack'>>(
         'ui.pick',

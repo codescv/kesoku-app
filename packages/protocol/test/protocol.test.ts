@@ -85,6 +85,33 @@ describe('client → engine payloads', () => {
     expect(r?.ok).toBe(true);
     expect(r && r.ok && (r.data as { attachments: unknown[] }).attachments).toEqual([]);
   });
+  it('validates message.send optional picked_choices (1..20 strings)', () => {
+    const ok = validatePayload(ClientToEngine, 'message.send', {
+      client_msg_id: 'c1',
+      session_id: 's1',
+      text: '选择：A；B\n\nnote',
+      reply_to_question: 'q1',
+      picked_choices: ['A', 'B'],
+    });
+    expect(ok?.ok).toBe(true);
+    expect(ok && ok.ok && (ok.data as { picked_choices?: string[] }).picked_choices).toEqual(['A', 'B']);
+    expect(
+      validatePayload(ClientToEngine, 'message.send', {
+        client_msg_id: 'c1',
+        session_id: 's1',
+        text: 'x',
+        picked_choices: [],
+      })?.ok,
+    ).toBe(false);
+    expect(
+      validatePayload(ClientToEngine, 'message.send', {
+        client_msg_id: 'c1',
+        session_id: 's1',
+        text: 'x',
+        picked_choices: Array.from({ length: 21 }, (_, i) => `c${i}`),
+      })?.ok,
+    ).toBe(false);
+  });
   it('rejects unknown llm_override keys', () => {
     const r = validatePayload(ClientToEngine, 'message.send', { client_msg_id: 'c1', session_id: 's1', text: 'hi', llm_override: { model_name: 'x', evil: 1 } });
     expect(r?.ok).toBe(false);
@@ -151,6 +178,38 @@ describe('engine → client payloads', () => {
   it('session.snapshot defaults', () => {
     const r = validatePayload(EngineToClient, 'session.snapshot', { session: { session_id: 's', updated_at: 1 }, head_seq: 0 });
     expect(r?.ok).toBe(true);
+  });
+  it('validates message.user and MessageRecord optional picked_choices & reply_to_question', () => {
+    const u = validatePayload(EngineToClient, 'message.user', {
+      message_id: 'u1',
+      text: '选择：A；B\n\nnote',
+      ts: 1,
+      reply_to_question: 'q1',
+      picked_choices: ['A', 'B'],
+    });
+    expect(u?.ok).toBe(true);
+    expect(u && u.ok && (u.data as { picked_choices?: string[]; reply_to_question?: string })).toMatchObject({
+      reply_to_question: 'q1',
+      picked_choices: ['A', 'B'],
+    });
+
+    const snap = validatePayload(EngineToClient, 'session.snapshot', {
+      session: { session_id: 's', updated_at: 1 },
+      head_seq: 2,
+      last_messages: [
+        {
+          message_id: 'u1',
+          role: 'user',
+          ts: 1,
+          text: '选择：A；B',
+          reply_to_question: 'q1',
+          picked_choices: ['A', 'B'],
+        },
+      ],
+    });
+    expect(snap?.ok).toBe(true);
+    const msgs = snap && snap.ok ? (snap.data as { last_messages: Array<{ picked_choices?: string[]; reply_to_question?: string }> }).last_messages : [];
+    expect(msgs[0]).toMatchObject({ reply_to_question: 'q1', picked_choices: ['A', 'B'] });
   });
 });
 
