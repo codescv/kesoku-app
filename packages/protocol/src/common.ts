@@ -253,6 +253,8 @@ export const MessageRecordSchema = z
     attachments: z.array(AttachmentSchema).optional(),
     sender: SenderSchema.optional(),
     chatbot_id: z.string().optional(),
+    picked_choices: z.array(z.string()).optional(),
+    reply_to_question: z.string().optional(),
   })
   .passthrough();
 export type MessageRecord = z.infer<typeof MessageRecordSchema>;

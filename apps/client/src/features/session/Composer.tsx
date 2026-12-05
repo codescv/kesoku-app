@@ -333,7 +333,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
         else if (modeId === 'translator') msg = t('composer.translatePhotoPrompt');
       }
       if (effectivePick) {
-        msg = formatPickedMessage(effectiveChoices, msg, t('client.pickPrefix'), t('client.pickSep'));
+        msg = formatPickedMessage(effectiveChoices, msg);
       }
       if (quoteSnapshot) {
         msg = formatQuotedMessage(quoteSnapshot.text, msg);

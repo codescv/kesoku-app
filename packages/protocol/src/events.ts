@@ -83,6 +83,7 @@ export const ClientToEngine = {
     attachments: z.array(AttachmentSchema).max(6).default([]),
     llm_override: LlmOverrideSchema.optional(),
     reply_to_question: z.string().optional(),
+    picked_choices: z.array(z.string()).min(1).max(20).optional(),
   }),
   'ui.pick': z.object({ session_id: sid, question_message_id: z.string(), choices: z.array(z.string()).min(1), client_msg_id: z.string().optional() }),
   'turn.stop': z.object({ session_id: sid }),
@@ -239,6 +240,8 @@ export const EngineToClient = {
       attachments: z.array(AttachmentSchema).default([]),
       ts: z.number(),
       sender: SenderSchema.optional(),
+      picked_choices: z.array(z.string()).optional(),
+      reply_to_question: z.string().optional(),
     })
     .passthrough(),
   'turn.event': z

@@ -17,6 +17,7 @@ import { overlays } from './overlays';
 import { useIsDesktop } from '../../app/useMedia';
 import { splitUserQuote } from './SelectionQuote';
 import { ModeEmpty } from './ModeEmpty';
+import { extractPickedFromText } from '../../lib/pick';
 
 /** Format a message timestamp (`ts` in Unix seconds or ms) as `HH:mm`, `昨天 HH:mm`, `MM-DD HH:mm`, or `YYYY-MM-DD HH:mm`. */
 export function formatMessageTime(ts: number | undefined, nowMs = Date.now()): string {
@@ -528,16 +529,8 @@ export function MessageList({
                 <Markdown text={item.text ?? ''} />
               </div>
             );
-          let resolvedPicked = item.picked;
-          if (!resolvedPicked?.length) {
-            const nextUser = items.slice(idx + 1).find((it) => it.kind === 'user' && it.status !== 'failed');
-            if (nextUser) {
-              const ut = (nextUser.text ?? '').trim();
-              const pickMatch = /^(?:选择：|Selected:\s*|選択：)/.exec(ut);
-              const multi = pickMatch ? ut.slice(pickMatch[0].length).split(/[；;]/).map((s) => s.trim()).filter(Boolean) : null;
-              resolvedPicked = multi?.length ? multi : ut ? [ut] : ['__answered__'];
-            }
-          }
+          const nextUser = item.picked?.length ? undefined : items.slice(idx + 1).find((it) => it.kind === 'user' && it.status !== 'failed');
+          const resolvedPicked = resolveQuestionPicked(item, nextUser);
           const env: SegmentEnv = {
             ctx: makeCardContext(sessionId, item.message_id ?? item.key, modeId),
             picked: resolvedPicked,
@@ -583,6 +576,18 @@ export function MessageList({
     </div>
     </>
   );
+}
+
+/** Resolve answered choices for an assistant question row from `item.picked`, structured `nextUser.picked_choices`, or legacy text. */
+export function resolveQuestionPicked(item: ChatItem, nextUser: ChatItem | undefined): string[] | undefined {
+  if (item.picked?.length) return item.picked;
+  if (!nextUser) return undefined;
+  if (nextUser.picked_choices?.length) return nextUser.picked_choices;
+  const ut = (nextUser.text ?? '').trim();
+  const extracted = extractPickedFromText(ut);
+  if (extracted?.length) return extracted;
+  const firstPara = ut ? (ut.split(/\r?\n\r?\n/, 1)[0] ?? '').trim() : '';
+  return firstPara ? [firstPara] : ['__answered__'];
 }
 
 /** Title of the latest tool call that has no result yet (shown as `正在执行 <tool>…`). */
