@@ -71,6 +71,7 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(KesokuSecureStorePlugin())
         bridge?.registerPluginInstance(KesokuSelectionPlugin())
         bridge?.registerPluginInstance(KesokuTtsPlugin())
+        bridge?.registerPluginInstance(KesokuFeedbackPlugin())
     }
 
     override func viewDidLoad() {

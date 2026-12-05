@@ -1112,11 +1112,14 @@ function collect() {
     cg: {
       count: cgImgs.length,
       ambientVisible: visible(ambientEl),
+      transitioning: $('.gg-stage [data-testid="gg-cg-viewport"]')?.getAttribute('data-cg-transitioning') ?? null,
       top: topCg
         ? {
             r: rect(topCg),
             orient: topCg.getAttribute('data-orient'),
             cls: topCg.className,
+            stale: topCg.getAttribute('data-stale') === 'true',
+            filter: topCgCs?.filter ?? null,
             naturalW: topCg.naturalWidth,
             naturalH: topCg.naturalHeight,
             objectFit: topCgCs?.objectFit ?? null,

@@ -43,6 +43,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(KesokuSelectionPlugin.class);
         registerPlugin(KesokuTtsPlugin.class);
         registerPlugin(KesokuUpdaterPlugin.class);
+        registerPlugin(KesokuFeedbackPlugin.class);
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();

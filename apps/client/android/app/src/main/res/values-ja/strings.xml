@@ -8,4 +8,5 @@
     <string name="shortcut_pokemon_short">ポケモン</string>
     <string name="shortcut_pokemon_long">ポケモンアシスタントを開く</string>
     <string name="shortcut_disabled">先に Kesoku を開いてペアリングを完了してください</string>
+    <string name="send_feedback_chooser_title">フィードバックを送信</string>
 </resources>

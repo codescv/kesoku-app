@@ -234,26 +234,110 @@ function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** Crossfading Ken Burns CG layers (wide/square CGs stay framed uncropped over an ambient backdrop). */
-function CgLayers({ url, zoom, animating }: { url: string | null | undefined; zoom: CgZoomState; animating: boolean }) {
-  const [layers, setLayers] = useState<string[]>([]);
+interface CgLayerState {
+  layers: string[];
+  prevUrl: string | null;
+  /** Previous-turn CG URL kept blurred during a turn transition until a new CG arrives or transition ends. */
+  staleUrl: string | null;
+  /** Departing CG URL kept blurred while fading out underneath a sharp new CG. */
+  leavingStaleUrl: string | null;
+  /** New CG URL that arrived while `transitioning` was still true, kept sharp for the rest of this turn. */
+  freshUrl: string | null;
+}
+
+const EMPTY_CG_STATE: CgLayerState = {
+  layers: [],
+  prevUrl: null,
+  staleUrl: null,
+  leavingStaleUrl: null,
+  freshUrl: null,
+};
+
+function stepCgLayerState(
+  s: CgLayerState,
+  url: string | null | undefined,
+  transitioning: boolean,
+  pendingCg: boolean,
+  resolving: boolean,
+  reduced: boolean,
+): CgLayerState {
+  let { layers, prevUrl, staleUrl, leavingStaleUrl, freshUrl } = s;
+
+  const cleanUrl = url || null;
+  if (cleanUrl && cleanUrl !== prevUrl) {
+    const prevTop = layers[layers.length - 1] ?? null;
+    const nextLeavingStale = !reduced && prevTop && (prevTop === staleUrl || prevTop === leavingStaleUrl) ? prevTop : null;
+    layers = reduced || layers.length === 0 ? [cleanUrl] : [...layers.slice(-1), cleanUrl];
+    prevUrl = cleanUrl;
+    leavingStaleUrl = nextLeavingStale;
+    staleUrl = null;
+    // Initial mount (`prevTop === null`) shows the existing historical CG, which should still blur if a turn is active.
+    // While `pendingCg` is true, the current turn's new CG is still generating, so any visible fallback CG must blur.
+    freshUrl = transitioning && !pendingCg && prevTop !== null ? cleanUrl : null;
+  }
+
+  if (leavingStaleUrl && !layers.includes(leavingStaleUrl)) {
+    leavingStaleUrl = null;
+  }
+
+  const topUrl = layers[layers.length - 1] ?? null;
+  if (pendingCg) {
+    freshUrl = null;
+    if (topUrl && staleUrl !== topUrl) staleUrl = topUrl;
+  } else if (transitioning) {
+    if (topUrl && topUrl !== freshUrl && staleUrl !== topUrl) {
+      staleUrl = topUrl;
+    }
+  } else {
+    freshUrl = null;
+    if (!resolving && staleUrl !== null) {
+      staleUrl = null;
+    }
+  }
+
+  if (
+    layers === s.layers &&
+    prevUrl === s.prevUrl &&
+    staleUrl === s.staleUrl &&
+    leavingStaleUrl === s.leavingStaleUrl &&
+    freshUrl === s.freshUrl
+  ) {
+    return s;
+  }
+  return { layers, prevUrl, staleUrl, leavingStaleUrl, freshUrl };
+}
+
+/** Crossfading Ken Burns CG layers (blurs previous-turn CG during transition; frames wide/square CGs uncropped). */
+function CgLayers({
+  url,
+  zoom,
+  animating,
+  transitioning,
+  pendingCg,
+  resolving,
+}: {
+  url: string | null | undefined;
+  zoom: CgZoomState;
+  animating: boolean;
+  transitioning: boolean;
+  pendingCg: boolean;
+  resolving: boolean;
+}) {
+  const [cgState, setCgState] = useState<CgLayerState>(EMPTY_CG_STATE);
   const [orients, setOrients] = useState<Record<string, CgOrientation>>({});
   const imgRefs = useRef<Map<string, HTMLImageElement>>(new Map());
+  const reduced = prefersReducedMotion();
 
-  useEffect(() => {
-    if (!url) return;
-    setLayers((ls) => {
-      if (ls[ls.length - 1] === url) return ls;
-      // Under reduced motion `onAnimationEnd` never fires; swap immediately so a prior portrait CG does not linger.
-      if (prefersReducedMotion()) return [url];
-      return [...ls.slice(-1), url];
-    });
-  }, [url]);
+  const nextState = stepCgLayerState(cgState, url, transitioning, pendingCg, resolving, reduced);
+  if (nextState !== cgState) {
+    setCgState(nextState);
+  }
+  const { layers, staleUrl, leavingStaleUrl } = nextState;
 
   useEffect(() => {
     if (layers.length <= 1) return;
     const timer = setTimeout(() => {
-      setLayers((ls) => (ls.length > 1 ? ls.slice(-1) : ls));
+      setCgState((s) => (s.layers.length > 1 ? { ...s, layers: s.layers.slice(-1), leavingStaleUrl: null } : s));
     }, 1000);
     return () => clearTimeout(timer);
   }, [layers]);
@@ -284,6 +368,7 @@ function CgLayers({ url, zoom, animating }: { url: string | null | undefined; zo
     return o === 'landscape' || o === 'square';
   });
 
+  const isTopStale = staleUrl === topUrl || leavingStaleUrl === topUrl;
   const isZoomed = zoom.scale > 1.02;
   const hasTransform = isZoomed || zoom.tx !== 0 || zoom.ty !== 0;
 
@@ -299,17 +384,20 @@ function CgLayers({ url, zoom, animating }: { url: string | null | undefined; zo
       <div
         className={'gg-cg-viewport' + (animating ? ' is-animating' : '') + (isZoomed ? ' is-zoomed' : '')}
         data-testid="gg-cg-viewport"
+        data-cg-transitioning={isTopStale ? 'true' : 'false'}
         data-scale={zoom.scale.toFixed(2)}
         style={hasTransform ? { transform: `translate3d(${zoom.tx}px, ${zoom.ty}px, 0) scale(${zoom.scale})` } : undefined}
       >
         {layers.map((u, i) => {
           const isTop = i === layers.length - 1;
           const isLeaving = !isTop && layers.length > 1;
+          const isStale = staleUrl === u || leavingStaleUrl === u;
           const o = orientOf(u);
           const cls = [
             'gg-cg',
             isTop ? 'is-top' : '',
             isLeaving && topFramed ? 'is-leaving' : '',
+            isStale ? 'is-stale' : '',
             o === 'landscape' ? 'is-landscape' : o === 'square' ? 'is-square' : '',
           ]
             .filter(Boolean)
@@ -327,9 +415,12 @@ function CgLayers({ url, zoom, animating }: { url: string | null | undefined; zo
               className={cls}
               data-testid="gg-cg"
               data-orient={o ?? undefined}
+              data-stale={isStale ? 'true' : undefined}
               onLoad={(e) => recordImgOrientation(u, e.currentTarget)}
               onAnimationEnd={(e) => {
-                if (e.animationName === 'gg-xfade' && layers.length > 1) setLayers((ls) => ls.slice(-1));
+                if (e.animationName === 'gg-xfade' && layers.length > 1) {
+                  setCgState((s) => (s.layers.length > 1 ? { ...s, layers: s.layers.slice(-1), leavingStaleUrl: null } : s));
+                }
               }}
             />
           );
@@ -510,6 +601,16 @@ function isInlineChoicesLayout(stageEl: HTMLElement | null): boolean {
   return w >= 760 || h >= 860;
 }
 
+/** True while the user's latest turn is still uploading/dispatching before the engine preview arrives. */
+function hasSendingUserTurn(items: ChatItem[]): boolean {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === 'assistant') return false;
+    if (it.kind === 'user') return it.status === 'sending';
+  }
+  return false;
+}
+
 /** Last narration paragraph of a markdown block (blank-line separated). */
 function lastParagraph(md: string): string {
   const paras = md
@@ -605,6 +706,9 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   const streaming = !!streamText;
   const isWaiting = !!preview && !preview.interrupted && !streamText;
   const busy = !!preview && !preview.interrupted;
+  const cgPending = cgStatus === 'pending';
+  const cgTransitioning = busy || hasSendingUserTurn(items);
+  const cgResolving = !!cgRef && cgUrl === undefined;
   useLexicalPrefetch(ctx.sessionId, items, busy);
 
   // Which story belongs to the open question: a question-only turn never shows an older, stale story.
@@ -1096,7 +1200,14 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
         onClick={onCgClick}
         {...cgZoom.handlers}
       >
-        <CgLayers url={cgUrl} zoom={cgZoom.zoom} animating={cgZoom.animating} />
+        <CgLayers
+          url={cgUrl}
+          zoom={cgZoom.zoom}
+          animating={cgZoom.animating}
+          transitioning={cgTransitioning}
+          pendingCg={cgPending}
+          resolving={cgResolving}
+        />
         <div className="gg-vignette" />
       </div>
 
