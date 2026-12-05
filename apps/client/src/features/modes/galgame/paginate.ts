@@ -1,9 +1,23 @@
 import type { BilingualSegment, FileSegment, Segment } from '@kesoku/protocol';
+import { stripRubyNotation } from '@kesoku/ui';
 import type { ChatItem } from '../../../lib/types';
+import { parseStreaming } from '../../stream/streamParser';
 
 export type StoryPage =
-  | { id: string; segIndex: number; kind: 'narration'; markdown: string; speaker: string }
+  | { id: string; segIndex: number; kind: 'narration'; markdown: string; speaker: string; streaming?: boolean }
   | { id: string; segIndex: number; kind: 'speech'; seg: BilingualSegment; speaker: string; speechIndex: number; showSpeaker: boolean; showVoice: boolean }
+  | {
+      id: string;
+      segIndex: number;
+      kind: 'streaming-speech';
+      jaSource: string;
+      jaPlain: string;
+      zh?: string;
+      closed: boolean;
+      speaker: string;
+      speechIndex: number;
+      showSpeaker: boolean;
+    }
   | { id: string; segIndex: number; kind: 'sticker'; seg: FileSegment; speaker: string };
 
 /** Default weight when container geometry is not yet measured (initial mount / jsdom). */
@@ -294,6 +308,88 @@ export function buildStoryPages(
         segIndex: i,
         kind: 'sticker',
         seg: s,
+        speaker: opts.defaultSpeaker,
+      });
+    }
+  }
+  return pages;
+}
+
+export function stripQuotes(s: string): string {
+  return s.replace(/^[「『"']+/, '').replace(/[」』"']+$/, '');
+}
+
+/** Strip an incomplete trailing `<ruby>` / `<rt>` / HTML tag so raw markup never flashes mid-stream. */
+export function sanitizeStreamingRuby(s: string): string {
+  const cleaned = s.replace(/<[^>]*$/, '');
+  const lastOpen = cleaned.toLowerCase().lastIndexOf('<ruby>');
+  if (lastOpen >= 0 && !cleaned.slice(lastOpen).toLowerCase().includes('</ruby>')) {
+    const tail = cleaned
+      .slice(lastOpen + 6)
+      .replace(/<rp>[^<]*<\/rp>/gi, '')
+      .replace(/<rt>[\s\S]*$/i, '');
+    return cleaned.slice(0, lastOpen) + tail.replace(/<[^>]*$/, '');
+  }
+  return cleaned;
+}
+
+export interface BuildStreamingPagesOpts {
+  personaName?: string;
+  defaultSpeaker: string;
+  maxWeight: number;
+  resolveSpeaker: (segSpeaker: unknown, item: ChatItem | undefined, personaName?: string) => string;
+  isSticker?: (ref: string) => boolean;
+}
+
+/** Flatten an in-progress stream directly into ordered visual-novel pages without waiting for `message.final`. */
+export function buildStreamingStoryPages(streamText: string, opts: BuildStreamingPagesOpts): StoryPage[] {
+  if (!streamText) return [];
+  const blocks = parseStreaming(streamText);
+  const pages: StoryPage[] = [];
+  let speechIdx = 0;
+  let prevSpeaker = opts.defaultSpeaker;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]!;
+    if (b.kind === 'text') {
+      if (!b.text.trim()) continue;
+      const chunks = splitNarrationMarkdown(b.text, opts.maxWeight);
+      chunks.forEach((markdown, ci) => {
+        pages.push({
+          id: `st-${i}-${ci}`,
+          segIndex: i,
+          kind: 'narration',
+          markdown,
+          speaker: opts.defaultSpeaker,
+          streaming: true,
+        });
+      });
+    } else if (b.kind === 'bilingual') {
+      const rawJa = stripQuotes((b.ruby && b.ruby.trim()) || b.ja || '');
+      const safeJa = b.closed ? rawJa : sanitizeStreamingRuby(rawJa);
+      if (!safeJa.trim()) continue;
+      const spIdx = speechIdx;
+      const segSpeaker = opts.resolveSpeaker(b.speaker, undefined, opts.personaName);
+      const showSpeaker = spIdx > 0 && segSpeaker !== prevSpeaker;
+      prevSpeaker = segSpeaker;
+      speechIdx++;
+      pages.push({
+        id: `sb-${i}`,
+        segIndex: i,
+        kind: 'streaming-speech',
+        jaSource: safeJa,
+        jaPlain: stripRubyNotation(safeJa),
+        ...(b.zh && b.zh.trim() ? { zh: b.zh } : {}),
+        closed: b.closed,
+        speaker: segSpeaker,
+        speechIndex: spIdx,
+        showSpeaker,
+      });
+    } else if (b.kind === 'media' && b.media === 'file' && opts.isSticker?.(b.ref)) {
+      pages.push({
+        id: `sf-${i}`,
+        segIndex: i,
+        kind: 'sticker',
+        seg: { type: 'file', ref: b.ref },
         speaker: opts.defaultSpeaker,
       });
     }

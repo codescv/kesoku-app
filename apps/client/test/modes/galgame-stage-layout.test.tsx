@@ -58,10 +58,32 @@ function stage(over: Partial<StageProps> = {}) {
 }
 
 const box = () => screen.getByTestId('gg-box');
-const cta = () => document.querySelector<HTMLButtonElement>('.gg-cta');
 const stageEl = () => screen.getByTestId('galgame-stage');
 const cgWrap = () => document.querySelector<HTMLElement>('.gg-cg-wrap')!;
 const preview = (text: string): StreamPreview => ({ turn_id: 't', round_id: 0, text, thought: '', startedAt: 0 });
+
+function tapBodyHalf(side: 'left' | 'right', bodyEl = screen.getByTestId('gg-box-body')) {
+  if (bodyEl.getBoundingClientRect().width <= 0) {
+    vi.spyOn(bodyEl, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 340,
+      width: 340,
+      top: 0,
+      bottom: 160,
+      height: 160,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    } as DOMRect);
+  }
+  const r = bodyEl.getBoundingClientRect();
+  const clientX = side === 'left' ? r.left + r.width * 0.2 : r.left + r.width * 0.8;
+  fireEvent.click(bodyEl, { clientX, clientY: r.top + r.height * 0.5 });
+}
+
+function openChoicesByPaging(pageClicks = 2) {
+  for (let i = 0; i < pageClicks; i++) tapBodyHalf('right');
+}
 
 function key(k: string, init: KeyboardEventInit = {}) {
   act(() => {
@@ -139,14 +161,16 @@ describe('GalgameStage · no chrome glyphs', () => {
     useStore.setState({ media: { 'cg-1': { status: 'failed' } } as never });
     stage({ items: [turnWithQuestion(FIVE, { multi: true, max: 2 })] });
     await act(async () => {});
-    fireEvent.click(cta()!);
-    const glyphs = /[\p{Extended_Pictographic}←▾▴▸✦]/u;
-    expect(stageEl().textContent).not.toMatch(glyphs);
-    // Chinese translation is always shown and never collapses on click; clicking it bubbles to flip pages.
+    // Advance to page 2 (speech) to check Chinese translation stays visible and does not collapse on click.
+    tapBodyHalf('right');
     const zh = screen.getByText('可以再陪我一会儿吗？', { selector: '.gg-zh' });
-    fireEvent.click(zh);
+    const body = screen.getByTestId('gg-box-body');
+    vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 340, width: 340, top: 0, bottom: 160, height: 160, x: 0, y: 0, toJSON: () => {} } as DOMRect);
+    fireEvent.click(zh, { clientX: 60, clientY: 60 });
     expect(document.querySelector('.gg-zh.is-collapsed')).toBeNull();
     expect(screen.getByText('可以再陪我一会儿吗？', { selector: '.gg-zh' })).toBeTruthy();
+    openChoicesByPaging(2);
+    const glyphs = /[\p{Extended_Pictographic}←▾▴▸✦]/u;
     expect(stageEl().textContent).not.toMatch(glyphs);
   });
 
@@ -168,12 +192,12 @@ describe('GalgameStage · no chrome glyphs', () => {
         ]),
       ],
     });
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 3');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/3');
     // Speech page has real <ruby>/<rt> from seg.ruby even when ruby_parts lacked rt, and clicking .gg-zh bubbles to turn pages.
-    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 3');
-    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3 / 3');
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/3');
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3/3');
     const speechRts = [...document.querySelectorAll('.gg-page.is-active .gg-speech rt')].map((n) => n.textContent);
     expect(speechRts).toEqual(['やま', 'うえ', 'さむ']);
     const zh = document.querySelector<HTMLElement>('.gg-page.is-active .gg-zh')!;
@@ -181,41 +205,46 @@ describe('GalgameStage · no chrome glyphs', () => {
     vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 300, width: 300, top: 0, bottom: 160, height: 160, x: 0, y: 0, toJSON: () => {} });
     fireEvent.click(zh, { clientX: 60 });
     expect(document.querySelector('.gg-zh.is-collapsed')).toBeNull();
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 3');
-    // Choice Recap also preserves furigana.
-    fireEvent.click(cta()!);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/3');
+    // Flip to last page and forward once more to open choices; Choice Recap preserves furigana.
+    openChoicesByPaging(2);
+    expect(box().getAttribute('data-view')).toBe('choices');
     const recapRts = [...document.querySelectorAll('.gg-recap-ja rt')].map((n) => n.textContent);
     expect(recapRts).toEqual(['やま', 'うえ', 'さむ']);
   });
 });
 
 describe('GalgameStage · flip dock', () => {
-  it('3. five choices: story face with a bar; tap → choices face; back → story', () => {
+  it('3. five choices: no reply button; minimal 1/2 badge + side hints; last page forward tap opens choices; back → story', () => {
     stage();
     expect(box().getAttribute('data-view')).toBe('story');
     expect(box().classList.contains('has-q')).toBe(true);
-    const bar = cta()!;
-    expect(bar.getAttribute('aria-expanded')).toBe('false');
-    expect(bar.getAttribute('aria-controls')).toBe('gg-face');
-    expect(bar.textContent).toContain('选择回应');
-    expect(bar.querySelector('.gg-cta-count')?.textContent).toBe('5');
-    expect(bar.classList.contains('has-pick')).toBe(false);
-    expect(bar.querySelector('[data-ui-icon="spark"]')).toBeTruthy();
+    expect(document.querySelector('.gg-cta')).toBeNull();
+    expect(document.querySelector('[data-testid="gg-pager"]')).toBeNull();
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
+    expect(screen.queryByTestId('gg-page-hint-prev')).toBeNull();
+    expect(screen.getByTestId('gg-page-hint-next').classList.contains('is-to-choices')).toBe(false);
     // Both faces stay mounted (CSS decides visibility).
     expect(document.getElementById('gg-face')).toBeTruthy();
     expect(document.querySelectorAll('.gg-face .gg-choice')).toHaveLength(5);
-    fireEvent.click(bar);
+    // Flip to last page -> both < and > (styled as .is-to-choices) appear.
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
+    expect(screen.getByTestId('gg-page-hint-prev')).toBeTruthy();
+    expect(screen.getByTestId('gg-page-hint-next').classList.contains('is-to-choices')).toBe(true);
+    // Tapping right on the last page pops open choices.
+    tapBodyHalf('right');
     expect(box().getAttribute('data-view')).toBe('choices');
-    expect(bar.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
     expect(box().getAttribute('data-view')).toBe('story');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
   });
 
   it('4a. recap = the current turn’s last bilingual line (JP + ZH), never an older turn; tap → story', () => {
     const older = assistant('m0', [line('昔のセリフ', '旧台词')]);
     stage({ items: [older, { key: 'u0', kind: 'user', ts: 1, text: '嗯' }, turnWithQuestion()] });
     expect(screen.queryByTestId('gg-recap')).toBeNull(); // only mounted in the choices view
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     const recap = screen.getByTestId('gg-recap');
     expect(recap.querySelector('.gg-recap-ja')?.textContent).toBe('もう少しだけ、一緒にいてもいい？');
     expect(recap.querySelector('.gg-recap-zh')?.textContent).toBe('可以再陪我一会儿吗？');
@@ -232,14 +261,14 @@ describe('GalgameStage · flip dock', () => {
     const { rerender } = stage({
       items: [assistant('n1', [narration('第一段。\n\n她看着你，等你回答。'), question(['A', 'B'], { prompt: '要怎么回应她？' })])],
     });
-    fireEvent.click(cta()!);
+    openChoicesByPaging(1);
     expect(screen.getByTestId('gg-recap').textContent).toBe('要怎么回应她？');
     rerender({ items: [assistant('n2', [narration('第一段。\n\n她看着你，等你回答。'), question(['A', 'B'])])] });
-    fireEvent.click(cta()!);
+    openChoicesByPaging(1);
     expect(screen.getByTestId('gg-recap').textContent).toBe('她看着你，等你回答。');
   });
 
-  it('5. question-only turn: choices face only, no back / recap / bar, stale older story hidden', () => {
+  it('5. question-only turn: choices face only, no back / recap / pager, stale older story hidden', () => {
     const older = assistant('m1', [narration('很久以前的旧故事。'), line('古い台詞', '旧的台词')]);
     const qOnly = assistant('m2', [question(['海', '山'], { prompt: '去哪里？', question_message_id: 'q2' })]);
     stage({ items: [older, qOnly] });
@@ -249,7 +278,7 @@ describe('GalgameStage · flip dock', () => {
     expect(b.classList.contains('is-q-only')).toBe(true);
     expect(screen.queryByRole('button', { name: '返回台词' })).toBeNull();
     expect(screen.queryByTestId('gg-recap')).toBeNull();
-    expect(cta()).toBeNull();
+    expect(document.querySelector('.gg-cta')).toBeNull();
     expect(stageEl().textContent).not.toContain('很久以前的旧故事');
     expect(stageEl().textContent).not.toContain('旧的台词');
     expect(screen.getByRole('button', { name: /海/ })).toBeTruthy();
@@ -258,7 +287,7 @@ describe('GalgameStage · flip dock', () => {
     expect(box().getAttribute('data-view')).toBe('choices');
   });
 
-  it('6. staged count turns the bar solid ("1 selected · Change"); selection survives a flip; Composer chip removal un-presses', () => {
+  it('6. staged selection survives story/choices flip; Composer chip removal un-presses', () => {
     const items = [turnWithQuestion()];
     render(
       <>
@@ -266,26 +295,23 @@ describe('GalgameStage · flip dock', () => {
         <Composer sessionId="s1" modeId="galgame" roleName="美绪" />
       </>,
     );
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     const s = within(stageEl());
     fireEvent.click(s.getByRole('button', { name: '回家' }));
-    expect(cta()!.classList.contains('has-pick')).toBe(true);
-    expect(cta()!.textContent).toContain('已选 1 项 · 更改');
-    expect(cta()!.querySelector('.gg-cta-count')).toBeNull();
     // The face never auto-closes after a pick.
     expect(box().getAttribute('data-view')).toBe('choices');
     expect(document.querySelector('.gg-face-status')?.textContent).toBe('已选 1/1');
     fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
-    fireEvent.click(cta()!);
+    expect(box().getAttribute('data-view')).toBe('story');
+    openChoicesByPaging(1);
     expect(s.getByRole('button', { name: '回家' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '移除选项 回家' }));
     expect(s.getByRole('button', { name: '回家' }).getAttribute('aria-pressed')).toBe('false');
-    expect(cta()!.classList.contains('has-pick')).toBe(false);
   });
 
-  it('7. exactly one plain choice: inline row instead of the bar; it stages the pick', () => {
+  it('7. exactly one plain choice: inline row instead of choices face; it stages the pick', () => {
     stage({ items: [turnWithQuestion(['好的'])] });
-    expect(cta()).toBeNull();
+    expect(document.querySelector('.gg-cta')).toBeNull();
     expect(document.getElementById('gg-face')).toBeNull();
     expect(box().classList.contains('has-q')).toBe(false);
     const inline = document.querySelector('.gg-choices.is-inline')!;
@@ -296,15 +322,14 @@ describe('GalgameStage · flip dock', () => {
 
   it('8. view resets to story when the question id changes and when it is answered', () => {
     const { rerender } = stage();
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     expect(box().getAttribute('data-view')).toBe('choices');
     rerender({ items: [turnWithQuestion(['甲', '乙'], {}, 'm3')] });
     expect(box().getAttribute('data-view')).toBe('story');
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     expect(box().getAttribute('data-view')).toBe('choices');
     rerender({ items: [{ ...turnWithQuestion(['甲', '乙'], {}, 'm3'), picked: ['甲'] }] });
     expect(box().getAttribute('data-view')).toBe('story');
-    expect(cta()).toBeNull();
     expect(document.getElementById('gg-face')).toBeNull();
   });
 
@@ -339,7 +364,6 @@ describe('GalgameStage · flip dock', () => {
     expect(f.getByRole('button', { name: /牵手/ }).getAttribute('aria-pressed')).toBe('false');
     expect(f.getByRole('button', { name: /递饮料/ }).getAttribute('aria-pressed')).toBe('true');
     expect(face.querySelector('.gg-face-status')?.textContent).toBe('已选 2/2');
-    expect(cta()!.textContent).toContain('已选 2 项 · 更改');
   });
 
   it('9b. single-select without a prompt marks the face head plain (hidden on tall stages)', () => {
@@ -350,19 +374,19 @@ describe('GalgameStage · flip dock', () => {
 });
 
 describe('GalgameStage · focus & Escape', () => {
-  it('10. opening focuses the first row (or the selected row); back and Escape return focus to the bar', () => {
+  it('10. opening focuses the first row (or the selected row); back and Escape return focus to the story body', () => {
     stage();
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     const rows = document.querySelectorAll<HTMLElement>('.gg-face .gg-choice');
     expect(document.activeElement).toBe(rows[0]);
     fireEvent.click(rows[2]);
     fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
-    expect(document.activeElement).toBe(cta());
-    fireEvent.click(cta()!);
+    expect(document.activeElement).toBe(screen.getByTestId('gg-box-body'));
+    openChoicesByPaging(1);
     expect(document.activeElement).toBe(document.querySelectorAll('.gg-face .gg-choice')[2]);
     key('Escape');
     expect(box().getAttribute('data-view')).toBe('story');
-    expect(document.activeElement).toBe(cta());
+    expect(document.activeElement).toBe(screen.getByTestId('gg-box-body'));
   });
 
   it('10b. an automatic reset never steals focus from the Composer textarea, but rescues focus that was inside the face', () => {
@@ -375,23 +399,23 @@ describe('GalgameStage · focus & Escape', () => {
       </>
     );
     const r = render(view([turnWithQuestion()]));
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     const ta = screen.getByTestId('ta');
     act(() => ta.focus());
     r.rerender(view([turnWithQuestion(['甲', '乙'], {}, 'm3')]));
     expect(box().getAttribute('data-view')).toBe('story');
     expect(document.activeElement).toBe(ta);
-    // Focus inside the face → an automatic reset moves it to the bar.
-    fireEvent.click(cta()!);
+    // Focus inside the face → an automatic reset moves it to the story body.
+    openChoicesByPaging(2);
     expect(document.getElementById('gg-face')!.contains(document.activeElement)).toBe(true);
     r.rerender(view([turnWithQuestion(['丙', '丁'], {}, 'm4')]));
     expect(box().getAttribute('data-view')).toBe('story');
-    expect(document.activeElement).toBe(cta());
+    expect(document.activeElement).toBe(screen.getByTestId('gg-box-body'));
   });
 
   it('11. Escape order: pure-CG → reading mode → choices; ignored when defaultPrevented', () => {
     stage();
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     fireEvent.click(document.querySelector('.gg-expand-btn')!);
     fireEvent.click(screen.getByRole('button', { name: '隐藏界面' }));
     expect(stageEl().classList.contains('is-ui-hidden')).toBe(true);
@@ -415,7 +439,7 @@ describe('GalgameStage · focus & Escape', () => {
 
   it('11b. Escape is left to an open policy popover or sheet', () => {
     stage();
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     fireEvent.click(screen.getByRole('button', { name: '记忆：确认' }));
     expect(document.querySelector('.gg-stage .k-hud-policy-pop')).toBeTruthy();
     key('Escape');
@@ -423,7 +447,7 @@ describe('GalgameStage · focus & Escape', () => {
   });
   it('11c. Escape owned by the mobile drawer / a sheet / a modal never reaches the stage, even if the owner closes first', () => {
     stage();
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     for (const cls of ['k-drawer-root is-open', 'k-sheet-root', 'k-modal-backdrop', 'k-imgview']) {
       const overlay = document.createElement('div');
       overlay.className = cls;
@@ -566,7 +590,8 @@ describe('GalgameStage · portrait picker', () => {
     expect(head.classList.contains('is-back-only')).toBe(true);
     expect(head.querySelector('.gg-face-title')).toBeNull();
     expect(within(head as HTMLElement).getByRole('button', { name: '返回台词' })).toBeTruthy();
-    expect(cta()!.querySelector('.gg-cta-count')?.textContent).toBe('2');
+    openChoicesByPaging(2);
+    expect(b.getAttribute('data-view')).toBe('choices');
   });
 });
 
@@ -668,29 +693,29 @@ describe('GalgameStage · dock scroll rules', () => {
     expect(body().scrollTop).toBe(800);
   });
 
-  it('17b. settle after streaming resets cleanly to Page 1 with scrollTop 0', () => {
+  it('17b. settle after streaming resets scrollTop to 0 and keeps user page', () => {
     const items = [assistant('m1', [narration('上一轮。')])];
     const { rerender } = stage({ items, preview: preview('海风') });
     expect(body().scrollTop).toBe(800);
     metrics.scrollHeight = 1400;
     rerender({ items: [...items, { key: 'u', kind: 'user', ts: 2, text: '嗯' }, turnWithQuestion()], preview: null });
     expect(body().scrollTop).toBe(0);
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
     metrics.scrollHeight = 1000;
   });
 
   it('17c. a turn that was not streamed (or when switching turns) starts at Page 1 and scrollTop 0', () => {
     const { rerender } = stage({ items: [turnWithQuestion()] });
     expect(body().scrollTop).toBe(0);
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
-    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
     rerender({ preview: preview('新的一段') });
     expect(body().scrollTop).toBe(800);
     userScroll(100);
     rerender({ items: [turnWithQuestion(FIVE, {}, 'm9')], preview: null });
     expect(body().scrollTop).toBe(0);
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
   });
 
   it('17d. edge fades follow the scroll position: bottom fade + chevron when more is below, top fade only once scrolled', () => {
@@ -708,49 +733,56 @@ describe('GalgameStage · dock scroll rules', () => {
     expect(body().classList.contains('has-top')).toBe(false);
   });
 
-  it('17e. tap right half advances page, tap left half goes back; drags, buttons, and LexCard dismiss do not flip page', () => {
+  it('17e. tap right half advances page (and opens choices from last page), tap left half goes back; drags, buttons, and LexCard dismiss do not flip page', () => {
     stage({ items: [turnWithQuestion()] });
     const b = body();
     vi.spyOn(b, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 340, top: 0, bottom: 130, width: 340, height: 130, x: 0, y: 0, toJSON() {} } as DOMRect);
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
     // Left tap on page 1 stays at page 1.
     fireEvent.click(b, { clientX: 60, clientY: 60 });
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
     // Dragging >10px on body suppresses page turn.
     ptr(b, 'pointerdown', 280, 60);
     ptr(b, 'pointermove', 250, 60);
     ptr(b, 'pointerup', 250, 60);
     fireEvent.click(b, { clientX: 250, clientY: 60 });
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
     // Tap right half advances to page 2 (speech).
     ptr(b, 'pointerdown', 260, 60);
     ptr(b, 'pointerup', 260, 60);
     fireEvent.click(b, { clientX: 260, clientY: 60 });
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
     // Opening and dismissing LexCard via body tap dismisses the card without flipping page back.
     const word = document.querySelector<HTMLElement>('.gg-line [role="button"]')!;
     fireEvent.click(word);
     expect(document.querySelector('.gg-lex')).toBeTruthy();
     fireEvent.click(b, { clientX: 60, clientY: 60 });
     expect(document.querySelector('.gg-lex')).toBeNull();
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
     // Tap left half returns to page 1.
     fireEvent.click(b, { clientX: 60, clientY: 60 });
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
+    // Advance to last page and tap right once more -> opens choices.
+    fireEvent.click(b, { clientX: 260, clientY: 60 });
+    fireEvent.click(b, { clientX: 260, clientY: 60 });
+    expect(box().getAttribute('data-view')).toBe('choices');
   });
 
-  it('17f. ArrowLeft / ArrowRight flip pages on stage while ignoring text inputs', () => {
+  it('17f. ArrowLeft / ArrowRight flip pages (and open choices on last page) while ignoring text inputs', () => {
     const r = stage({ items: [turnWithQuestion()] });
     const ta = document.createElement('textarea');
     r.container.appendChild(ta);
     act(() => ta.focus());
     key('ArrowRight');
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
     act(() => ta.blur());
     key('ArrowRight');
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
     key('ArrowLeft');
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1 / 2');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
+    key('ArrowRight');
+    key('ArrowRight');
+    expect(box().getAttribute('data-view')).toBe('choices');
   });
 
   it('17g. nameplate tracks the active page speaker and manual expand shows full-scene without pager', () => {
@@ -761,17 +793,17 @@ describe('GalgameStage · dock scroll rules', () => {
     ]);
     const { container } = stage({ items: [multiSpeaker], personaName: '美绪' });
     expect(container.querySelector('.gg-nameplate')?.textContent).toBe('美绪');
-    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3 / 3');
+    tapBodyHalf('right');
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3/3');
     expect(container.querySelector('.gg-nameplate')?.textContent).toBe('凛');
-    // Manual expand opens full-scene and hides the pager; collapse restores paged mode on page 3.
+    // Manual expand opens full-scene and hides page indicator; collapse restores paged mode on page 3.
     fireEvent.click(screen.getByRole('button', { name: '展开' }));
     expect(box().classList.contains('is-full-scene')).toBe(true);
-    expect(screen.queryByTestId('gg-pager')).toBeNull();
+    expect(screen.queryByTestId('gg-page-indicator')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '收起' }));
     expect(box().classList.contains('is-full-scene')).toBe(false);
-    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3 / 3');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3/3');
   });
 });
 
@@ -803,9 +835,10 @@ describe('GalgameStage · pick-shift freeze', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains('gg-box')) return { top: boxTop, bottom: 600, left: 0, right: 390, width: 390, height: 300, x: 0, y: boxTop, toJSON() {} } as DOMRect;
       if (this.classList.contains('gg-stage')) return { top: 0, bottom: stageH, left: 0, right: 390, width: 390, height: stageH, x: 0, y: 0, toJSON() {} } as DOMRect;
+      if (this.classList.contains('gg-box-body')) return { top: 0, bottom: 160, left: 0, right: 340, width: 340, height: 160, x: 0, y: 0, toJSON() {} } as DOMRect;
       return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} } as DOMRect;
     });
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.classList?.contains('gg-box') ? 335 : this.classList?.contains('gg-box-body') ? 120 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.classList?.contains('gg-box') ? 335 : this.classList?.contains('gg-body-wrap') ? 120 : 0; } });
   });
   afterEach(() => {
     globalThis.ResizeObserver = RealRO;
@@ -819,7 +852,7 @@ describe('GalgameStage · pick-shift freeze', () => {
 
   it('18a. the first pick freezes rows in place when the dock moves up; clearing the pick unfreezes', () => {
     stage({ items: [turnWithQuestion(FIVE, { multi: true })] });
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     const row = document.querySelectorAll<HTMLElement>('.gg-face .gg-choice')[0]!;
     // The face records the dock top (300) in the capture phase; the pick bar then shrinks the stage during the
     // commit, so the bottom-anchored dock's top lands 34px higher.
@@ -834,7 +867,7 @@ describe('GalgameStage · pick-shift freeze', () => {
     fireEvent.click(row);
     expect(box().style.maxHeight).toBe(`${335 - 34}px`);
     expect(box().style.transition).toBe('none'); // the lock never animates (S1 with motion on)
-    expect(screen.getByTestId('gg-box-body').style.flex).toBe('0 0 120px');
+    expect(screen.getByTestId('gg-body-wrap').style.flex).toBe('0 0 120px');
     // A click that does not change the pick never re-freezes from a stale record.
     boxTop = 266;
     fireEvent.click(row);
@@ -860,7 +893,7 @@ describe('GalgameStage · pick-shift freeze', () => {
     act(() => actions.setUi({ composerPick: null }));
     expect(box().style.maxHeight).toBe('');
     expect(box().style.transition).toBe('');
-    expect(screen.getByTestId('gg-box-body').style.flex).toBe('');
+    expect(screen.getByTestId('gg-body-wrap').style.flex).toBe('');
   });
 
   it('18d. unrelated re-renders do not re-create scroll observers or listeners', () => {
@@ -884,7 +917,7 @@ describe('GalgameStage · pick-shift freeze', () => {
 
   it('18b. N3: any other stage resize (keyboard, rotation) clears the freeze; so do view changes and reading mode', () => {
     stage({ items: [turnWithQuestion(FIVE, { multi: true })] });
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     const freezeOnce = () => {
       const row = document.querySelectorAll<HTMLElement>('.gg-face .gg-choice:not(.is-on)')[0]!;
       boxTop = 300;
@@ -906,7 +939,7 @@ describe('GalgameStage · pick-shift freeze', () => {
     freezeOnce();
     fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
     expect(box().style.maxHeight).toBe('');
-    fireEvent.click(cta()!);
+    openChoicesByPaging(1);
     freezeOnce();
     fireEvent.click(document.querySelector('.gg-expand-btn')!);
     expect(box().style.maxHeight).toBe('');
@@ -914,7 +947,7 @@ describe('GalgameStage · pick-shift freeze', () => {
 
   it('18c. when the dock moves down instead (a chip was removed), inline styles are cleared', () => {
     stage({ items: [turnWithQuestion(FIVE, { multi: true })] });
-    fireEvent.click(cta()!);
+    openChoicesByPaging(2);
     const rows = () => document.querySelectorAll<HTMLElement>('.gg-face .gg-choice');
     rows()[0].addEventListener('click', () => (boxTop = 266), { once: true });
     fireEvent.click(rows()[0]);
@@ -947,9 +980,15 @@ describe('GalgameStage · CSS contract', () => {
     expect(gg).toContain('@container gg (min-height: 860px) and (max-width: 759px)');
     expect(gg).toContain('@container gg (min-width: 520px)');
     expect(gg).toContain('height: var(--gg-body-h);');
+    expect(gg).toContain('.gg-body-wrap {');
+    expect(gg).toContain('.gg-box.is-auto-height > .gg-body-wrap {');
     expect(gg).toContain('.gg-page.is-active, .gg-box.is-full-scene .gg-page { display: flex; }');
-    expect(gg).toContain('.gg-pager {');
-    expect(gg).toMatch(/\.gg-cta\.has-pick \{[^}]*background: color-mix\(in srgb, var\(--m-galgame\) 78%/);
+    expect(gg).toContain('.gg-page-hint {');
+    expect(gg).toContain('.gg-page-num {');
+    expect(gg).toMatch(/\.gg-sticker \.k-media\.is-sticker,\s*\.gg-sticker \.k-media\.is-sticker img \{[^}]*max-width:\s*128px;[^}]*max-height:\s*128px;/);
+    expect(gg).not.toContain('.gg-pager');
+    expect(gg).not.toContain('.gg-cta');
+    expect(gg.match(/\.gg-page-hint\.is-to-choices/g)?.length).toBe(2);
     // Per-choice blur is gone (rows carry no backdrop-filter of their own).
     expect(gg).not.toMatch(/\.gg-choice \{[^}]*backdrop-filter/);
     // Policy overrides are stage-scoped (0,4,0) and hud.css is not touched by the stage.
@@ -1377,5 +1416,115 @@ describe('GalgameStage · pure-CG zoom & pan gestures', () => {
     expect(tx).toBeGreaterThan(250);
     expect(tx).toBeLessThanOrEqual(317);
     expect(ty).toBeLessThanOrEqual(25);
+  });
+});
+
+describe('GalgameStage · v0.1.57 auto-height, hints & immediate streaming pagination', () => {
+  it('24. settings.galgameAutoHeight toggles .is-auto-height and reads wrap maxHeight so page splitting does not oscillate', () => {
+    act(() => actions.setSettings({ galgameAutoHeight: false }));
+    stage({ items: [assistant('a-auto', [narration('第一句。\n\n第二句。'), line('おはよう', '早上好')])] });
+    expect(box().classList.contains('is-auto-height')).toBe(false);
+
+    const wrap = screen.getByTestId('gg-body-wrap');
+    const body = screen.getByTestId('gg-box-body');
+    Object.defineProperty(body, 'clientWidth', { configurable: true, value: 340 });
+    Object.defineProperty(body, 'clientHeight', { configurable: true, value: 64 });
+    wrap.style.maxHeight = '178px';
+
+    act(() => actions.setSettings({ galgameAutoHeight: true }));
+    expect(box().classList.contains('is-auto-height')).toBe(true);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
+    // Flipping to page 2 preserves the deterministic 2-page split (does not collapse/re-split).
+    tapBodyHalf('right', body);
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
+
+    act(() => actions.setSettings({ galgameAutoHeight: false }));
+    expect(box().classList.contains('is-auto-height')).toBe(false);
+  });
+
+  it('25. side < > hints, minimal n/N indicator, and 1-page turn opening choices on forward tap / ArrowRight', () => {
+    // 1-page turn with choices: hides n/N and <, shows > (.is-to-choices), tap/ArrowRight opens choices.
+    const { rerender } = stage({ items: [assistant('one', [narration('就这一句话。'), question(['选一', '选二'])])] });
+    expect(screen.queryByTestId('gg-page-indicator')).toBeNull();
+    expect(screen.queryByTestId('gg-page-hint-prev')).toBeNull();
+    const nextHint = screen.getByTestId('gg-page-hint-next');
+    expect(nextHint.classList.contains('is-to-choices')).toBe(true);
+    key('ArrowRight');
+    expect(box().getAttribute('data-view')).toBe('choices');
+    key('Escape');
+    expect(box().getAttribute('data-view')).toBe('story');
+
+    // 3-page turn without question: Page 1 (>), Page 2 (< >), Page 3 (< only).
+    rerender({
+      items: [assistant('three', [narration('第一页。'), line('おはよう', '早上好'), line('またね', '再见')])],
+    });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/3');
+    expect(screen.queryByTestId('gg-page-hint-prev')).toBeNull();
+    expect(screen.getByTestId('gg-page-hint-next').classList.contains('is-to-choices')).toBe(false);
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/3');
+    expect(screen.getByTestId('gg-page-hint-prev')).toBeTruthy();
+    expect(screen.getByTestId('gg-page-hint-next')).toBeTruthy();
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('3/3');
+    expect(screen.getByTestId('gg-page-hint-prev')).toBeTruthy();
+    expect(screen.queryByTestId('gg-page-hint-next')).toBeNull();
+  });
+
+  it('26. streaming immediately enters paginated mode, allows paging mid-stream, updates nameplate, and preserves page on settle', () => {
+    const streamRaw =
+      '傍晚的风轻轻吹过站台。\n\n' +
+      '```bilingual\nspeaker: 凛\nruby: 「<ruby>今日<rt>きょう</rt></ruby>は<ruby>海<rt>う';
+    const { rerender } = stage({
+      items: [assistant('prev-turn', [narration('上一轮内容。')])],
+      preview: preview(streamRaw),
+      personaName: '美绪',
+    });
+    // Immediately paginated into 2 pages while still streaming (no waiting for message.final).
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
+    expect(screen.queryByTestId('gg-page-hint-prev')).toBeNull();
+    expect(screen.getByTestId('gg-page-hint-next')).toBeTruthy();
+    expect(document.querySelector('.gg-nameplate')?.textContent).toBe('美绪');
+
+    // User flips to page 2 mid-stream; nameplate updates to Rin and partial <ruby> is sanitized.
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
+    expect(document.querySelector('.gg-nameplate')?.textContent).toBe('凛');
+    expect(document.querySelector('.gg-line.is-typing')?.textContent).not.toContain('<ruby');
+
+    // Bilingual closes and zh streams in: keeps page 2, renders completed furigana and zh.
+    rerender({
+      preview: preview(
+        '傍晚的风轻轻吹过站台。\n\n```bilingual\nspeaker: 凛\nruby: <ruby>今日<rt>きょう</rt></ruby>は<ruby>海<rt>うみ</rt></ruby>\nzh: 今天去海边\n```\n',
+      ),
+    });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
+    expect(screen.getByText('今天去海边')).toBeTruthy();
+
+    // Streaming settles into message.final: user stays on page 2 seamlessly (no jump back to page 1!).
+    const finalizedTurn = assistant('final-turn', [
+      narration('傍晚的风轻轻吹过站台。'),
+      line('今日は海', '今天去海边', {
+        speaker: '凛',
+        ruby: '<ruby>今日<rt>きょう</rt></ruby>は<ruby>海<rt>うみ</rt></ruby>',
+      }),
+    ]);
+    rerender({ items: [assistant('prev-turn', [narration('上一轮内容。')]), finalizedTurn], preview: null });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
+    expect(document.querySelector('.gg-nameplate')?.textContent).toBe('凛');
+
+    // Starting the next turn resets cleanly to page 1.
+    rerender({ preview: preview('新回合第一页。\n\n```bilingual\nja: 「またね」\n') });
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
+  });
+
+  it('27. partial fence opener with no rendered blocks yet falls back to typing indicator during stream', () => {
+    stage({
+      items: [assistant('prev-turn', [narration('上一轮。')])],
+      preview: preview('```bilingual\nspeaker: 美绪\n'),
+      personaName: '美绪',
+    });
+    expect(screen.getByTestId('gg-typing')).toBeTruthy();
+    expect(screen.queryByTestId('gg-page-indicator')).toBeNull();
   });
 });

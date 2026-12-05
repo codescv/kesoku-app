@@ -709,6 +709,19 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               ]}
             />
           </div>
+          <div className="k-kv" data-testid="settings-galgame-height-row">
+            <span>{tr('settings.galgameBoxHeight')}</span>
+            <Segmented<'fixed' | 'auto'>
+              ariaLabel={tr('settings.galgameBoxHeight')}
+              size="sm"
+              value={settings.galgameAutoHeight ? 'auto' : 'fixed'}
+              onChange={(v) => save({ galgameAutoHeight: v === 'auto' })}
+              options={[
+                { value: 'fixed', label: tr('settings.galgameHeightFixed') },
+                { value: 'auto', label: tr('settings.galgameHeightAuto') },
+              ]}
+            />
+          </div>
         </section>
 
         <MemoryPolicyCard />
