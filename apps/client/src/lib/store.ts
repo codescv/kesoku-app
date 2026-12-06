@@ -901,10 +901,12 @@ export const actions = {
         v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
       const ledger = asObj(files['game/ledger.json']);
       const global = asObj(ledger?.global);
-      if (ledger && global && 'gold' in global) {
+      const party = asObj(files['game/party.json']);
+      // The ledger wins unless it has no gold yet while party.json already tracks it.
+      if (ledger && global && ('gold' in global || !party || !('gold' in party))) {
         files['game/ledger.json'] = { ...ledger, global: { ...global, gold } };
       } else {
-        files['game/party.json'] = { ...(asObj(files['game/party.json']) ?? {}), gold };
+        files['game/party.json'] = { ...(party ?? {}), gold };
       }
       return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
     });

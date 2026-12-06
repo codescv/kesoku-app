@@ -1564,5 +1564,18 @@ describe('ModePanel', () => {
     expect(screen.queryByRole('button', { name: /^解散 / })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '换人' }));
     expect(within(screen.getByTestId('party-swap-sheet')).queryByRole('button', { name: /^解散 / })).toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // An idle, open dismiss confirmation closes when the session enters combat.
+    rerender(view('camp', members));
+    fireEvent.click(screen.getByRole('button', { name: '解散 丙' }));
+    expect(screen.getByTestId('party-dismiss-sheet')).toBeTruthy();
+    rerender(view('combat', members, { enemies: { 敌一: { hp: 30, max_hp: 30 } } }));
+    expect(screen.queryByTestId('party-dismiss-sheet')).toBeNull();
+
+    // Read-only views never expose dismiss (or lineup management).
+    rerender(<ModePanel panel="party" stateFiles={{ 'game/games.json': games('camp'), 'game/party.json': { members } }} modePrefs={{}} ctx={ctx} readOnly />);
+    expect(screen.queryByRole('button', { name: /^解散 / })).toBeNull();
+    expect(screen.queryByRole('button', { name: '换人' })).toBeNull();
   });
 });

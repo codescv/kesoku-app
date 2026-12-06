@@ -765,8 +765,7 @@
 @media (pointer: coarse) {
   .km-party-manage-btn,
   .km-fighter-actions .km-btn-sm,
-  .km-swap-body .km-btn-sm,
-  .km-dismiss-actions .km-btn {
+  .km-swap-body .km-btn-sm {
     min-height: 32px;
   }
 }

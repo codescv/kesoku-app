@@ -328,6 +328,17 @@ describe('client API', () => {
     actions.setPartyGold('sess0002', Number.NaN);
     expect(useStore.getState().stateFiles.sess0002['game/party.json']).toEqual({ gold: 42 });
 
+    // A ledger without a gold key yet still wins over a party.json that does not track gold.
+    useStore.setState((st) => ({ stateFiles: { ...st.stateFiles, sess0003: { 'game/ledger.json': { global: {} }, 'game/party.json': { members: {} } } } }));
+    actions.setPartyGold('sess0003', 7);
+    expect(useStore.getState().stateFiles.sess0003['game/ledger.json']).toEqual({ global: { gold: 7 } });
+    expect(useStore.getState().stateFiles.sess0003['game/party.json']).toEqual({ members: {} });
+    // …but party.json gold wins when only it tracks gold.
+    useStore.setState((st) => ({ stateFiles: { ...st.stateFiles, sess0004: { 'game/ledger.json': { global: {} }, 'game/party.json': { gold: 3 } } } }));
+    actions.setPartyGold('sess0004', 9);
+    expect(useStore.getState().stateFiles.sess0004['game/party.json']).toEqual({ gold: 9 });
+    expect(useStore.getState().stateFiles.sess0004['game/ledger.json']).toEqual({ global: {} });
+
     // Older engines (no sale fields) and other currencies leave gold untouched.
     rpc.mockResolvedValueOnce(makeEnvelope('party.update.result', { ok: true, session_id: S, members: { 主角: { role: 'player' } } }));
     await kesoku.updateParty(S, { action: 'dismiss', member: '丙' });

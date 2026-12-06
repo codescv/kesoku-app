@@ -1959,7 +1959,7 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
   const combatCount = combatMembers.length;
   const slotsFull = combatCount >= MAX_COMBATANTS;
   const hasJoinCandidates = reserveMembers.length > 0 || supportMembers.length > 0;
-  const canManage = Boolean(ctx.updateParty) && (swappableActive.length > 0 || supportMembers.length > 0 || reserveMembers.length > 0);
+  const canManage = !readOnly && Boolean(ctx.updateParty) && (swappableActive.length > 0 || supportMembers.length > 0 || reserveMembers.length > 0);
 
   const memberByKey = new Map(allMembers);
   useEffect(() => {
@@ -2058,6 +2058,13 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
   const phase = trpgPhase(stateFiles);
   const inCamp = phase === 'camp';
   const inCombat = !inCamp && (phase === 'combat' || enemies.length > 0);
+  // Entering combat (e.g. a live state.sync) withdraws an open, idle dismiss confirmation.
+  useEffect(() => {
+    if (inCombat && dismissKey && !busyRef.current) {
+      setDismissKey(null);
+      setError(null);
+    }
+  }, [inCombat, dismissKey]);
   const showEnemies = inCombat && enemies.length > 0;
   const showReserve = inCamp && reserveMembers.length > 0;
   const shared = itemEntries(party.inventory ?? party.bag ?? party.loot);
