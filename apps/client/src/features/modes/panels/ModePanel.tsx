@@ -1493,6 +1493,8 @@ interface PartySwapSheetProps {
   error: string | null;
   displayNameOf: (k: string) => string;
   onAction: (patch: PartyUpdatePatch) => Promise<boolean>;
+  /** Opens the dismiss confirmation for an off-field teammate (omitted when dismissal is unavailable). */
+  onDismiss?: (k: string) => void;
 }
 
 function PartySwapSheet({
@@ -1513,6 +1515,7 @@ function PartySwapSheet({
   error,
   displayNameOf,
   onAction,
+  onDismiss,
 }: PartySwapSheetProps) {
   const t = useT();
   const onCloseRef = useRef(onClose);
@@ -1535,6 +1538,10 @@ function PartySwapSheet({
   const hasJoinCandidates = reserveMembers.length > 0 || supportMembers.length > 0;
   const hasSwappableActive = combatMembers.some(([, m]) => str(m.role).toLowerCase() === 'active');
   const activeHeading = t('panel.partyActiveHeading', { count: combatCount, max: maxCombatants });
+  const dismissFor = (k: string, m: Dict): ReactNode =>
+    onDismiss && !inCombat && !pendingJoin && !pendingLeave && isDismissible(m) ? (
+      <DismissButton memberKey={k} rec={m} busy={busy} onDismiss={onDismiss} />
+    ) : null;
 
   const sheetNode = (
     <div className="km-party-sheet-portal">
@@ -1722,6 +1729,7 @@ function PartySwapSheet({
                               >
                                 <UiIcon name="arrow-down" size={12} /> {t('panel.partyBenchBtn')}
                               </button>
+                              {dismissFor(k, m)}
                             </>
                           )
                         }
@@ -1762,36 +1770,147 @@ function PartySwapSheet({
                           >
                             <UiIcon name="swap" size={12} /> {t('panel.partySwapInBtn')}
                           </button>
-                        ) : !slotsFull ? (
-                          <button
-                            type="button"
-                            className="km-btn km-btn-sm km-btn-primary"
-                            disabled={busy}
-                            aria-label={`${t('panel.partyDeployBtn')} ${disp}`}
-                            onClick={() => void onAction({ action: 'deploy', member: k })}
-                          >
-                            <UiIcon name="arrow-up" size={12} /> {t('panel.partyDeployBtn')}
-                          </button>
-                        ) : hasSwappableActive ? (
-                          <button
-                            type="button"
-                            className={'km-btn km-btn-sm ' + (isSelectedJoin ? 'km-btn-primary' : 'km-btn-ghost')}
-                            disabled={busy}
-                            aria-label={`${t('panel.partyReplaceInBtn')} ${disp}`}
-                            onClick={() => {
-                              setPendingLeave(null);
-                              setPendingJoin(isSelectedJoin ? null : k);
-                            }}
-                          >
-                            <UiIcon name="swap" size={12} /> {t('panel.partyReplaceInBtn')}
-                          </button>
-                        ) : null
+                        ) : (
+                          <>
+                            {!slotsFull ? (
+                              <button
+                                type="button"
+                                className="km-btn km-btn-sm km-btn-primary"
+                                disabled={busy}
+                                aria-label={`${t('panel.partyDeployBtn')} ${disp}`}
+                                onClick={() => void onAction({ action: 'deploy', member: k })}
+                              >
+                                <UiIcon name="arrow-up" size={12} /> {t('panel.partyDeployBtn')}
+                              </button>
+                            ) : hasSwappableActive ? (
+                              <button
+                                type="button"
+                                className={'km-btn km-btn-sm ' + (isSelectedJoin ? 'km-btn-primary' : 'km-btn-ghost')}
+                                disabled={busy}
+                                aria-label={`${t('panel.partyReplaceInBtn')} ${disp}`}
+                                onClick={() => {
+                                  setPendingLeave(null);
+                                  setPendingJoin(isSelectedJoin ? null : k);
+                                }}
+                              >
+                                <UiIcon name="swap" size={12} /> {t('panel.partyReplaceInBtn')}
+                              </button>
+                            ) : null}
+                            {dismissFor(k, m)}
+                          </>
+                        )
                       }
                     />
                   );
                 })}
               </ul>
             )}
+          </div>
+        )}
+      </Sheet>
+    </div>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(sheetNode, document.body) : sheetNode;
+}
+
+/** Off-field teammates (reserve / support, never the protagonist) can be dismissed outside combat. */
+function isDismissible(rec: Dict | undefined): boolean {
+  if (!rec || rec.protagonist === true) return false;
+  const role = str(rec.role).toLowerCase();
+  return role === 'reserve' || role === 'support';
+}
+
+function DismissButton({ memberKey, rec, busy, onDismiss }: { memberKey: string; rec: Dict; busy: boolean; onDismiss: (k: string) => void }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      className="km-btn km-btn-sm km-btn-ghost km-btn-dismiss"
+      disabled={busy}
+      aria-label={`${t('panel.partyDismissBtn')} ${memberDisplayName(memberKey, rec)}`}
+      onClick={() => onDismiss(memberKey)}
+    >
+      <UiIcon name="graduate" size={12} /> {t('panel.partyDismissBtn')}
+    </button>
+  );
+}
+
+interface PartyDismissSheetProps {
+  target: { key: string; rec: Dict } | null;
+  busy: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: (key: string) => void;
+}
+
+/** Confirmation sheet for dismissing an off-field teammate: lists the gear that is sold on the spot. */
+function PartyDismissSheet({ target, busy, error, onCancel, onConfirm }: PartyDismissSheetProps) {
+  const t = useT();
+  const open = target !== null;
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!busyRef.current) cancelRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
+
+  const name = target ? memberDisplayName(target.key, target.rec) : '';
+  const gear = target ? equipRows(target.rec.equip) : [];
+  const close = () => {
+    if (!busyRef.current) onCancel();
+  };
+
+  const sheetNode = (
+    <div className="km-party-sheet-portal">
+      <Sheet open={open} onClose={close} className="km-party-sheet km-dismiss-sheet" title={t('panel.partyDismissTitle', { name })}>
+        {open && target && (
+          <div className="km-dismiss-body" data-testid="party-dismiss-sheet" role="alertdialog" aria-label={t('panel.partyDismissTitle', { name })}>
+            <div className="km-dismiss-lead">
+              <span className="km-dismiss-icon" aria-hidden="true">
+                <UiIcon name="graduate" size={20} />
+              </span>
+              <p>{t('panel.partyDismissBody', { name })}</p>
+            </div>
+            <div className="km-sub">{t('panel.partyDismissGearHeading')}</div>
+            {gear.length > 0 ? (
+              <ul className="km-dismiss-gear" aria-label={t('panel.partyDismissGearHeading')}>
+                {gear.map((e) => (
+                  <li key={e.slot} className="km-equip-row">
+                    <span className="km-equip-slot">{e.slot}</span>
+                    <b className="km-equip-name">{e.name}</b>
+                    {e.bonuses.length > 0 && <span className="km-equip-bonus">{e.bonuses.join(' · ')}</span>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="km-inline-msg km-dismiss-nogear">{t('panel.partyDismissNoGear')}</div>
+            )}
+            <div className="km-inline-msg km-inline-warn">{t('panel.partyDismissWarn')}</div>
+            {error && (
+              <div className="km-inline-msg is-err" role="alert">
+                {error}
+              </div>
+            )}
+            <div className="km-dismiss-actions">
+              <button type="button" className="km-btn km-btn-ghost" disabled={busy} onClick={onCancel}>
+                {t('panel.partyDismissCancel')}
+              </button>
+              <button type="button" className="km-btn km-btn-danger" disabled={busy} onClick={() => onConfirm(target.key)}>
+                <UiIcon name="graduate" size={14} /> {busy ? t('panel.partyDismissing') : t('panel.partyDismissConfirm')}
+              </button>
+            </div>
           </div>
         )}
       </Sheet>
@@ -1808,9 +1927,10 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
   const [pendingLeave, setPendingLeave] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dismissKey, setDismissKey] = useState<string | null>(null);
   const busyRef = useRef(false);
   const sheetOpenRef = useRef(false);
-  sheetOpenRef.current = sheetOpen;
+  sheetOpenRef.current = sheetOpen || dismissKey !== null;
 
   const party = file(stateFiles, 'game/party.json');
   const ledger = file(stateFiles, 'game/ledger.json');
@@ -1853,6 +1973,8 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
       const role = rec ? str(rec.role).toLowerCase() : '';
       if (role !== 'active') setPendingLeave(null);
     }
+    // A teammate that left the bench (deployed, or already dismissed elsewhere) can no longer be dismissed here.
+    if (dismissKey && !busyRef.current && !isDismissible(memberByKey.get(dismissKey))) setDismissKey(null);
   });
 
   const displayNameOf = (k: string) => memberDisplayName(k, memberByKey.get(k));
@@ -1862,9 +1984,17 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
     busyRef.current = true;
     setBusy(true);
     setError(null);
+    const memberName = displayNameOf(patch.member);
     try {
-      await ctx.updateParty(patch);
-      if (patch.action === 'deploy') {
+      const res = await ctx.updateParty(patch);
+      if (patch.action === 'dismiss') {
+        const gained = num(obj(res).gold_gained);
+        ctx.toast(
+          gained !== null && gained > 0
+            ? t('panel.partyDismissedGoldToast', { name: memberName, gold: gained })
+            : t('panel.partyDismissedToast', { name: memberName }),
+        );
+      } else if (patch.action === 'deploy') {
         ctx.toast(t('panel.partyDeployedToast', { name: displayNameOf(patch.member) }));
       } else if (patch.action === 'bench') {
         ctx.toast(t('panel.partyBenchedToast', { name: displayNameOf(patch.member) }));
@@ -1901,6 +2031,27 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
     setPendingJoin(null);
     setPendingLeave(null);
     setError(null);
+  };
+
+  const openDismiss = (k: string) => {
+    if (busyRef.current) return;
+    setSheetOpen(false);
+    setPendingJoin(null);
+    setPendingLeave(null);
+    setError(null);
+    setDismissKey(k);
+  };
+
+  const closeDismiss = () => {
+    if (busyRef.current) return;
+    setDismissKey(null);
+    setError(null);
+  };
+
+  const confirmDismiss = (k: string) => {
+    void runPartyAction({ action: 'dismiss', member: k }).then((ok) => {
+      if (ok) setDismissKey(null);
+    });
   };
 
   const enemies = Object.entries(obj(party.enemies)).filter(([, v]) => isObj(v)) as Array<[string, Dict]>;
@@ -1999,23 +2150,27 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
           >
             <UiIcon name="arrow-down" size={12} /> {t('panel.partyBenchBtn')}
           </button>
+          {isDismissible(m) && <DismissButton memberKey={k} rec={m} busy={busy} onDismiss={openDismiss} />}
         </>
       );
     }
     if (role === 'reserve') {
       return (
-        <button
-          type="button"
-          className="km-btn km-btn-sm km-btn-ghost"
-          disabled={busy}
-          aria-label={`${t('panel.partyDeployBtn')} ${disp}`}
-          onClick={() => {
-            if (!slotsFull) void runPartyAction({ action: 'deploy', member: k });
-            else openManageSheet({ join: swappableActive.length > 0 ? k : null });
-          }}
-        >
-          <UiIcon name="arrow-up" size={12} /> {t('panel.partyDeployBtn')}
-        </button>
+        <>
+          <button
+            type="button"
+            className="km-btn km-btn-sm km-btn-ghost"
+            disabled={busy}
+            aria-label={`${t('panel.partyDeployBtn')} ${disp}`}
+            onClick={() => {
+              if (!slotsFull) void runPartyAction({ action: 'deploy', member: k });
+              else openManageSheet({ join: swappableActive.length > 0 ? k : null });
+            }}
+          >
+            <UiIcon name="arrow-up" size={12} /> {t('panel.partyDeployBtn')}
+          </button>
+          {isDismissible(m) && <DismissButton memberKey={k} rec={m} busy={busy} onDismiss={openDismiss} />}
+        </>
       );
     }
     return null;
@@ -2188,6 +2343,16 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
           error={error}
           displayNameOf={displayNameOf}
           onAction={runPartyAction}
+          onDismiss={openDismiss}
+        />
+      )}
+      {canManage && (
+        <PartyDismissSheet
+          target={dismissKey && memberByKey.get(dismissKey) ? { key: dismissKey, rec: memberByKey.get(dismissKey)! } : null}
+          busy={busy}
+          error={dismissKey ? error : null}
+          onCancel={closeDismiss}
+          onConfirm={confirmDismiss}
         />
       )}
     </Panel>

@@ -29,6 +29,10 @@ import { ERROR_CODES } from './constants';
 const sid = z.string().min(1).max(64);
 const empty = z.object({}).passthrough();
 const ok = z.object({ ok: z.literal(true) }).passthrough();
+/** One equipped item sold when an off-field party member is dismissed (`party.update` `dismiss`). */
+const PartySoldItemSchema = z
+  .object({ slot: z.string().max(32).optional(), name: z.string().max(120), price: z.number().int().nonnegative() })
+  .passthrough();
 /** Result of `session.notes.get` / `session.notes.put` (the session's pinned `notes.md`). */
 const SessionNotesResultSchema = z
   .object({ session_id: z.string(), content: z.string(), bytes: z.number().nonnegative(), updated_at: z.number().nullable().optional() })
@@ -104,13 +108,16 @@ export const ClientToEngine = {
   'party.update': z
     .object({
       session_id: sid,
-      action: z.enum(['deploy', 'bench', 'swap']),
+      action: z.enum(['deploy', 'bench', 'swap', 'dismiss']),
       member: z.string().min(1).max(120),
       replace_member: z.string().min(1).max(120).optional(),
       to_role: z.enum(['reserve', 'support']).optional(),
     })
     .refine((v) => v.action !== 'swap' || Boolean(v.replace_member && v.replace_member !== v.member), {
       message: 'swap requires distinct replace_member',
+    })
+    .refine((v) => v.action === 'swap' || v.replace_member === undefined, {
+      message: 'replace_member is only valid for swap',
     }),
   'model.set': z.object({ session_id: sid, llm_override: LlmOverrideSchema.nullable() }),
   'role.set': z.object({ session_id: sid, role: z.string().min(1).max(32) }),
@@ -369,6 +376,10 @@ export const EngineToClient = {
       active_party: z.array(z.string()).optional(),
       reserve_party: z.array(z.string()).optional(),
       support_party: z.array(z.string()).optional(),
+      /** `dismiss` only (newer engines): gear sold on the spot and the resulting gold. */
+      sold_items: z.array(PartySoldItemSchema).optional(),
+      gold_gained: z.number().int().nonnegative().optional(),
+      gold_total: z.number().int().nullable().optional(),
     })
     .passthrough(),
   'model.set.result': z.object({ ok: z.literal(true), llm_override: LlmOverrideSchema.nullable() }).passthrough(),

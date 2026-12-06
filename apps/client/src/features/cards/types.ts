@@ -10,7 +10,8 @@ export interface RosterUpdatePatch {
 }
 
 export interface PartyUpdatePatch {
-  action: 'deploy' | 'bench' | 'swap';
+  /** `dismiss` removes an off-field (reserve / support) teammate and sells their equipped gear on the spot. */
+  action: 'deploy' | 'bench' | 'swap' | 'dismiss';
   member: string;
   replace_member?: string;
   to_role?: 'reserve' | 'support';
@@ -72,7 +73,7 @@ export interface CardContext {
   listCharacters?: () => Promise<RegisteredCharacter[]>;
   /** Update a character entry in the current session's roster (`roster.update`). */
   updateRoster?: (patch: RosterUpdatePatch) => Promise<unknown>;
-  /** Deploy, bench, or swap teammates in the current session's party (`party.update`). */
+  /** Deploy, bench, swap, or dismiss teammates in the current session's party (`party.update`); resolves to the result payload. */
   updateParty?: (patch: PartyUpdatePatch) => Promise<unknown>;
   /** Native / browser TTS — only call from a user tap. */
   speak: (text: string, lang: string) => void;

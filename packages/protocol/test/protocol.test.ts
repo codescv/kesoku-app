@@ -502,6 +502,32 @@ describe('roster editor & mode defaults frames', () => {
       })?.ok,
     ).toBe(true);
   });
+
+  it('validates party.update dismiss requests and sale receipts', () => {
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'dismiss', member: '替补甲' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'dismiss', member: '' })?.ok).toBe(false);
+    expect(
+      validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'dismiss', member: '替补甲', replace_member: '队友甲' })?.ok,
+    ).toBe(false);
+
+    const base = { ok: true, session_id: 's1', members: { 主角: { role: 'player' } }, reserve_party: [], support_party: [] };
+    // Older engines omit the sale fields entirely.
+    expect(validatePayload(EngineToClient, 'party.update.result', { ...base, action: 'dismiss', member: '替补甲' })?.ok).toBe(true);
+    expect(
+      validatePayload(EngineToClient, 'party.update.result', {
+        ...base,
+        action: 'dismiss',
+        member: '替补甲',
+        sold_items: [{ slot: 'weapon', name: '木杖', price: 60 }],
+        gold_gained: 60,
+        gold_total: 560,
+        currency: 'gold',
+      })?.ok,
+    ).toBe(true);
+    expect(validatePayload(EngineToClient, 'party.update.result', { ...base, sold_items: [], gold_gained: 0, gold_total: null })?.ok).toBe(true);
+    expect(validatePayload(EngineToClient, 'party.update.result', { ...base, gold_gained: -5 })?.ok).toBe(false);
+    expect(validatePayload(EngineToClient, 'party.update.result', { ...base, sold_items: [{ name: '木杖', price: 1.5 }] })?.ok).toBe(false);
+  });
 });
 
 describe('lexical.explain prefetch & sense-group frames', () => {

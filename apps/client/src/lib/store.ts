@@ -892,6 +892,23 @@ export const actions = {
       return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
     });
   },
+  /** Write the shared party gold where the party panel reads it (`ledger.json` `global.gold`, else `party.json` `gold`). */
+  setPartyGold(sessionId: string, gold: number) {
+    if (!Number.isFinite(gold)) return;
+    set((s) => {
+      const files = { ...(s.stateFiles[sessionId] ?? {}) };
+      const asObj = (v: unknown): Record<string, unknown> | null =>
+        v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+      const ledger = asObj(files['game/ledger.json']);
+      const global = asObj(ledger?.global);
+      if (ledger && global && 'gold' in global) {
+        files['game/ledger.json'] = { ...ledger, global: { ...global, gold } };
+      } else {
+        files['game/party.json'] = { ...(asObj(files['game/party.json']) ?? {}), gold };
+      }
+      return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
+    });
+  },
   setLlmOverride(sid: string, o: LlmOverride | null) {
     set((s) => ({ llmOverride: { ...s.llmOverride, [sid]: o } }));
   },

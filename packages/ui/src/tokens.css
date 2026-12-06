@@ -26,6 +26,7 @@
   --danger: #dc2626;
   --danger-soft: #fef2f2;
   --danger-border: #fecaca;
+  --danger-ink: #ffffff;
   --scrim: rgba(20, 22, 26, 0.38);
   --shadow: 0 3px 10px rgba(20, 22, 26, 0.04);
   --shadow-lg: 0 20px 44px rgba(20, 22, 26, 0.12);
@@ -59,6 +60,7 @@
   --danger: #f87171;
   --danger-soft: #3a1d22;
   --danger-border: #7f2d36;
+  --danger-ink: #2a0d12;
   --scrim: rgba(0, 0, 0, 0.55);
   --shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
   --shadow-lg: 0 22px 48px rgba(0, 0, 0, 0.45);
@@ -92,6 +94,7 @@
     --danger: #f87171;
     --danger-soft: #3a1d22;
     --danger-border: #7f2d36;
+    --danger-ink: #2a0d12;
     --scrim: rgba(0, 0, 0, 0.55);
     --shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
     --shadow-lg: 0 22px 48px rgba(0, 0, 0, 0.45);

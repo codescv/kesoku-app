@@ -743,10 +743,30 @@
 .km-swap-row-hp { font: 700 12.5px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .km-swap-row-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 
+/* Dismiss (off-field teammate graduates to a camp post; gear sold on the spot). */
+.km-btn-dismiss { color: var(--danger); border-color: var(--danger-border); }
+.km-btn-dismiss:hover:not(:disabled) { background: var(--danger-soft); }
+.km-btn-danger { background: var(--danger); border-color: var(--danger); color: var(--danger-ink, #fff); }
+.km-dismiss-body { display: flex; flex-direction: column; gap: 10px; }
+.km-dismiss-lead {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: 12px; background: var(--subcard); border: 1.5px solid var(--line);
+}
+.km-dismiss-lead p { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.5; color: var(--ink); }
+.km-dismiss-icon {
+  flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
+}
+.km-dismiss-gear { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.km-dismiss-nogear { background: var(--subcard); border: 1px solid var(--line); color: var(--ink-2); }
+.km-dismiss-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
+.km-dismiss-actions .km-btn { min-height: 40px; }
+
 @media (pointer: coarse) {
   .km-party-manage-btn,
   .km-fighter-actions .km-btn-sm,
-  .km-swap-body .km-btn-sm {
+  .km-swap-body .km-btn-sm,
+  .km-dismiss-actions .km-btn {
     min-height: 32px;
   }
 }

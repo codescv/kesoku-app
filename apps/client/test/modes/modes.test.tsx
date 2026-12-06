@@ -1467,4 +1467,102 @@ describe('ModePanel', () => {
     );
     expect(within(screen.getByTestId('party-swap-sheet')).queryByTestId('party-swap-banner')).toBeNull();
   });
+
+  it('party panel dismisses off-field teammates via a confirmation sheet with gear sale, busy lock, and toast', async () => {
+    let resolvePending!: (v: unknown) => void;
+    const updateParty = vi.fn(
+      (_patch: unknown) =>
+        new Promise((r) => {
+          resolvePending = r;
+        }),
+    );
+    const toast = vi.fn();
+    const ctx = makeCtx({ updateParty, toast });
+    const games = (phase: string) => ({ instances: [{ game: 'trpg', active: true, slots: { phase: { value: phase } } }] });
+    const members = {
+      主角: { hp: 24, max_hp: 24, role: 'player' },
+      乙: { hp: 18, max_hp: 18, role: 'active', equip: { weapon: { name: '短剑', hit: 1 } } },
+      丙: { hp: 20, max_hp: 20, role: 'reserve', equip: { weapon: { name: '木杖', dmg: '1d6+1' }, armor: { name: '布袍', ac: 1 } } },
+      丁: { hp: 15, max_hp: 15, role: 'support' },
+      戊: { hp: 16, max_hp: 16, role: 'reserve', protagonist: true },
+    };
+    const view = (phase: string, m: Record<string, unknown>, extra: Record<string, unknown> = {}) => (
+      <ModePanel panel="party" stateFiles={{ 'game/games.json': games(phase), 'game/party.json': { members: m, ...extra } }} modePrefs={{}} ctx={ctx} />
+    );
+    const { rerender } = render(view('camp', members));
+
+    // Only off-field, non-protagonist teammates get a dismiss button.
+    expect(screen.getByRole('button', { name: '解散 丙' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '解散 丁' })).toBeTruthy();
+    for (const k of ['主角', '乙', '戊']) expect(screen.queryByRole('button', { name: `解散 ${k}` })).toBeNull();
+
+    // Confirmation lists the gear sold on the spot.
+    fireEvent.click(screen.getByRole('button', { name: '解散 丙' }));
+    const sheet = screen.getByTestId('party-dismiss-sheet');
+    expect(sheet.getAttribute('role')).toBe('alertdialog');
+    expect(sheet.textContent).toContain('丙 将光荣毕业，转任营地运营职务');
+    expect(within(sheet).getByText('木杖')).toBeTruthy();
+    expect(within(sheet).getByText('布袍')).toBeTruthy();
+    expect(updateParty).not.toHaveBeenCalled();
+
+    // Busy lock: double confirm sends one RPC; Escape is swallowed (parent never sees it) and keeps the sheet open.
+    fireEvent.click(within(sheet).getByRole('button', { name: /确认解散/ }));
+    fireEvent.click(within(sheet).getByRole('button', { name: /解散中/ }));
+    expect(updateParty).toHaveBeenCalledTimes(1);
+    expect(updateParty).toHaveBeenCalledWith({ action: 'dismiss', member: '丙' });
+    const parentEsc = vi.fn();
+    window.addEventListener('keydown', parentEsc);
+    try {
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(parentEsc).not.toHaveBeenCalled();
+      expect(screen.getByTestId('party-dismiss-sheet')).toBeTruthy();
+    } finally {
+      window.removeEventListener('keydown', parentEsc);
+    }
+
+    const { 丙: _gone, ...afterMembers } = members;
+    await act(async () => {
+      resolvePending({ ok: true, session_id: 's1', members: afterMembers, sold_items: [], gold_gained: 45, gold_total: 145 });
+    });
+    expect(toast).toHaveBeenCalledWith('丙 光荣毕业，装备变卖 +45 金币');
+    rerender(view('camp', afterMembers));
+    expect(screen.queryByTestId('party-dismiss-sheet')).toBeNull();
+    expect(screen.queryByRole('button', { name: '解散 丙' })).toBeNull();
+
+    // No gear: the sheet says so; a failed RPC shows an alert and keeps the sheet; Cancel closes it.
+    fireEvent.click(screen.getByRole('button', { name: '解散 丁' }));
+    const sheet2 = screen.getByTestId('party-dismiss-sheet');
+    expect(within(sheet2).getByText('当前没有可变卖的装备')).toBeTruthy();
+    updateParty.mockRejectedValueOnce(new Error('模拟解散失败'));
+    await act(async () => {
+      fireEvent.click(within(sheet2).getByRole('button', { name: /确认解散/ }));
+    });
+    expect(within(screen.getByTestId('party-dismiss-sheet')).getByRole('alert').textContent).toContain('模拟解散失败');
+    fireEvent.click(within(screen.getByTestId('party-dismiss-sheet')).getByRole('button', { name: '取消' }));
+    expect(screen.queryByTestId('party-dismiss-sheet')).toBeNull();
+
+    // Gear-less success toasts without gold.
+    fireEvent.click(screen.getByRole('button', { name: '解散 丁' }));
+    updateParty.mockResolvedValueOnce({ ok: true, session_id: 's1', members: {}, sold_items: [], gold_gained: 0 });
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId('party-dismiss-sheet')).getByRole('button', { name: /确认解散/ }));
+    });
+    expect(toast).toHaveBeenCalledWith('丁 光荣毕业，转任营地运营');
+
+    // Expedition: reserve cards are hidden, but the lineup sheet offers dismiss and hands off to the confirmation.
+    rerender(view('expedition', members));
+    fireEvent.click(screen.getByRole('button', { name: '换人' }));
+    const swapSheet = screen.getByTestId('party-swap-sheet');
+    fireEvent.click(within(swapSheet).getByRole('button', { name: '解散 丙' }));
+    expect(screen.queryByTestId('party-swap-sheet')).toBeNull();
+    expect(screen.getByTestId('party-dismiss-sheet').textContent).toContain('丙');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('party-dismiss-sheet')).toBeNull();
+
+    // Combat: no dismiss anywhere (cards or lineup sheet).
+    rerender(view('combat', members, { enemies: { 敌一: { hp: 30, max_hp: 30 } } }));
+    expect(screen.queryByRole('button', { name: /^解散 / })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '换人' }));
+    expect(within(screen.getByTestId('party-swap-sheet')).queryByRole('button', { name: /^解散 / })).toBeNull();
+  });
 });

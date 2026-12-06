@@ -689,6 +689,11 @@ export const kesoku = {
     if (res?.members && typeof res.members === 'object') {
       actions.setPartyMembers(sessionId, res.members);
     }
+    // `dismiss` sells gear on the spot: show the new balance before the next state.sync lands.
+    const currency = (res as { currency?: unknown } | undefined)?.currency;
+    if (typeof res?.gold_total === 'number' && Number.isFinite(res.gold_total) && (currency === undefined || currency === 'gold')) {
+      actions.setPartyGold(sessionId, res.gold_total);
+    }
     return res;
   },
 

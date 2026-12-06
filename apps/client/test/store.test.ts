@@ -290,6 +290,54 @@ describe('client API', () => {
     expect(partyAfter.members).toEqual(nextMembers);
   });
 
+  it('updateParty dismiss removes the member and updates gold immediately (ledger first, party fallback)', async () => {
+    const { sock, rpc } = fakeSocket();
+    __test.setSocket(sock);
+    useStore.setState({
+      stateFiles: {
+        [S]: {
+          'game/party.json': { members: { 主角: { role: 'player' }, 丙: { role: 'reserve' } } },
+          'game/ledger.json': { global: { gold: 100 }, entities: {} },
+        },
+      },
+    });
+    rpc.mockResolvedValueOnce(
+      makeEnvelope('party.update.result', {
+        ok: true,
+        session_id: S,
+        action: 'dismiss',
+        member: '丙',
+        members: { 主角: { role: 'player' } },
+        reserve_party: [],
+        sold_items: [{ slot: 'weapon', name: '木杖', price: 60 }],
+        gold_gained: 60,
+        gold_total: 160,
+        currency: 'gold',
+      }),
+    );
+    const res = await kesoku.updateParty(S, { action: 'dismiss', member: '丙' });
+    expect(res.gold_gained).toBe(60);
+    expect(rpc).toHaveBeenLastCalledWith('party.update', { session_id: S, action: 'dismiss', member: '丙' }, { session_id: S });
+    const files = useStore.getState().stateFiles[S];
+    expect((files['game/party.json'] as { members: Record<string, unknown> }).members).toEqual({ 主角: { role: 'player' } });
+    expect(files['game/ledger.json']).toEqual({ global: { gold: 160 }, entities: {} });
+
+    // No ledger gold account: the party.json gold field is updated instead.
+    actions.setPartyGold('sess0002', 42);
+    expect(useStore.getState().stateFiles.sess0002['game/party.json']).toEqual({ gold: 42 });
+    actions.setPartyGold('sess0002', Number.NaN);
+    expect(useStore.getState().stateFiles.sess0002['game/party.json']).toEqual({ gold: 42 });
+
+    // Older engines (no sale fields) and other currencies leave gold untouched.
+    rpc.mockResolvedValueOnce(makeEnvelope('party.update.result', { ok: true, session_id: S, members: { 主角: { role: 'player' } } }));
+    await kesoku.updateParty(S, { action: 'dismiss', member: '丙' });
+    rpc.mockResolvedValueOnce(
+      makeEnvelope('party.update.result', { ok: true, session_id: S, members: {}, gold_total: 5, currency: 'credits' }),
+    );
+    await kesoku.updateParty(S, { action: 'dismiss', member: '丙' });
+    expect(useStore.getState().stateFiles[S]['game/ledger.json']).toEqual({ global: { gold: 160 }, entities: {} });
+  });
+
   it('refreshAll fetches mode.defaults.get and ignores failures on older engines', async () => {
     const { sock, rpc } = fakeSocket();
     __test.setSocket(sock);
