@@ -82,8 +82,13 @@ export function useDockScroll(
 
 /**
  * Measure `.gg-box-body` inner content dimensions & active font size for pagination (frozen while expanded).
- * When `autoHeight` is enabled, uses computed `maxHeight` on `wrapRef` (if bounded) instead of live `clientHeight`
+ * When `autoHeight` is enabled, uses computed `maxHeight` on `wrapRef` (if bounded) instead of the live box height
  * so page breaks stay deterministic across page flips without oscillation.
+ *
+ * The box is measured from its border box (`offsetWidth` / `offsetHeight` minus borders), never `clientWidth` /
+ * `clientHeight`: those shrink when the *active page* overflows and a classic scrollbar appears. Feeding that back
+ * into the budget re-splits the turn, the same page index then holds a short page, the scrollbar disappears, the
+ * budget grows back, and the textbox flip-flops forever (e.g. `8/9` tall <-> `8/10` short).
  */
 export function useBodyBudget(
   ref: RefObject<HTMLElement | null>,
@@ -99,12 +104,15 @@ export function useBodyBudget(
     if (!el || !active) return;
     const wrap = wrapRef?.current;
     const measure = () => {
-      const w = el.clientWidth;
-      if (w <= 0) return;
       const cs = getComputedStyle(el);
+      const borderX = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+      const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+      // Scrollbar-agnostic: content-independent box size (a scrollbar only eats into client*, not offset*).
+      const w = el.offsetWidth - borderX;
+      if (w <= 0) return;
       const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
       const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-      let outerH = el.clientHeight;
+      let outerH = el.offsetHeight - borderY;
       if (autoHeight) {
         const maxH = parseFloat(getComputedStyle(wrap ?? el).maxHeight);
         if (Number.isFinite(maxH) && maxH > 0) outerH = maxH;
