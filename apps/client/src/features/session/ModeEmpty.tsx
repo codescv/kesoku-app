@@ -1,9 +1,8 @@
 import type { ModeId } from '@kesoku/protocol';
 import { ModeIcon, UiIcon, modeMeta, useLocale, useT, type MessageKey, type UiIconName } from '@kesoku/ui';
-import { kesoku } from '../../lib/client';
 import { actions, useStore } from '../../lib/store';
 
-export type StarterActionKind = 'send' | 'prefill' | 'media' | 'voice';
+export type StarterActionKind = 'prefill' | 'media' | 'voice';
 
 interface StarterBase {
   icon: UiIconName;
@@ -12,13 +11,11 @@ interface StarterBase {
 }
 
 export type StarterItem =
-  | (StarterBase & { kind: 'send'; promptKey: MessageKey })
   | (StarterBase & { kind: 'prefill'; prefillKey: MessageKey })
   | (StarterBase & { kind: 'media'; captionKey?: MessageKey })
   | (StarterBase & { kind: 'voice' });
 
 const ACTION_CUE_ICON: Readonly<Record<StarterActionKind, UiIconName>> = Object.freeze({
-  send: 'send',
   prefill: 'edit',
   media: 'camera',
   voice: 'mic',
@@ -26,28 +23,28 @@ const ACTION_CUE_ICON: Readonly<Record<StarterActionKind, UiIconName>> = Object.
 
 export const MODE_STARTERS: Readonly<Record<ModeId, readonly StarterItem[]>> = Object.freeze({
   galgame: [
-    { kind: 'send', icon: 'heart', titleKey: 'starter.galgame.0.title', subKey: 'starter.galgame.0.sub', promptKey: 'starter.galgame.0.prompt' },
-    { kind: 'send', icon: 'users', titleKey: 'starter.galgame.1.title', subKey: 'starter.galgame.1.sub', promptKey: 'starter.galgame.1.prompt' },
-    { kind: 'send', icon: 'apps', titleKey: 'starter.galgame.2.title', subKey: 'starter.galgame.2.sub', promptKey: 'starter.galgame.2.prompt' },
+    { kind: 'prefill', icon: 'heart', titleKey: 'starter.galgame.0.title', subKey: 'starter.galgame.0.sub', prefillKey: 'starter.galgame.0.prompt' },
+    { kind: 'prefill', icon: 'users', titleKey: 'starter.galgame.1.title', subKey: 'starter.galgame.1.sub', prefillKey: 'starter.galgame.1.prompt' },
+    { kind: 'prefill', icon: 'apps', titleKey: 'starter.galgame.2.title', subKey: 'starter.galgame.2.sub', prefillKey: 'starter.galgame.2.prompt' },
     { kind: 'prefill', icon: 'location', titleKey: 'starter.galgame.3.title', subKey: 'starter.galgame.3.sub', prefillKey: 'starter.galgame.3.prefill' },
     { kind: 'prefill', icon: 'palette', titleKey: 'starter.galgame.4.title', subKey: 'starter.galgame.4.sub', prefillKey: 'starter.galgame.4.prefill' },
-    { kind: 'send', icon: 'spark', titleKey: 'starter.galgame.5.title', subKey: 'starter.galgame.5.sub', promptKey: 'starter.galgame.5.prompt' },
+    { kind: 'prefill', icon: 'spark', titleKey: 'starter.galgame.5.title', subKey: 'starter.galgame.5.sub', prefillKey: 'starter.galgame.5.prompt' },
   ],
   trpg: [
-    { kind: 'send', icon: 'spark', titleKey: 'starter.trpg.0.title', subKey: 'starter.trpg.0.sub', promptKey: 'starter.trpg.0.prompt' },
-    { kind: 'send', icon: 'sticker', titleKey: 'starter.trpg.1.title', subKey: 'starter.trpg.1.sub', promptKey: 'starter.trpg.1.prompt' },
-    { kind: 'send', icon: 'target', titleKey: 'starter.trpg.2.title', subKey: 'starter.trpg.2.sub', promptKey: 'starter.trpg.2.prompt' },
-    { kind: 'send', icon: 'search', titleKey: 'starter.trpg.3.title', subKey: 'starter.trpg.3.sub', promptKey: 'starter.trpg.3.prompt' },
+    { kind: 'prefill', icon: 'spark', titleKey: 'starter.trpg.0.title', subKey: 'starter.trpg.0.sub', prefillKey: 'starter.trpg.0.prompt' },
+    { kind: 'prefill', icon: 'sticker', titleKey: 'starter.trpg.1.title', subKey: 'starter.trpg.1.sub', prefillKey: 'starter.trpg.1.prompt' },
+    { kind: 'prefill', icon: 'target', titleKey: 'starter.trpg.2.title', subKey: 'starter.trpg.2.sub', prefillKey: 'starter.trpg.2.prompt' },
+    { kind: 'prefill', icon: 'search', titleKey: 'starter.trpg.3.title', subKey: 'starter.trpg.3.sub', prefillKey: 'starter.trpg.3.prompt' },
     { kind: 'prefill', icon: 'edit', titleKey: 'starter.trpg.4.title', subKey: 'starter.trpg.4.sub', prefillKey: 'starter.trpg.4.prefill' },
     { kind: 'prefill', icon: 'users', titleKey: 'starter.trpg.5.title', subKey: 'starter.trpg.5.sub', prefillKey: 'starter.trpg.5.prefill' },
   ],
   story_theater: [
     { kind: 'prefill', icon: 'book', titleKey: 'starter.story_theater.0.title', subKey: 'starter.story_theater.0.sub', prefillKey: 'starter.story_theater.0.prefill' },
     { kind: 'prefill', icon: 'play', titleKey: 'starter.story_theater.1.title', subKey: 'starter.story_theater.1.sub', prefillKey: 'starter.story_theater.1.prefill' },
-    { kind: 'send', icon: 'spark', titleKey: 'starter.story_theater.2.title', subKey: 'starter.story_theater.2.sub', promptKey: 'starter.story_theater.2.prompt' },
+    { kind: 'prefill', icon: 'spark', titleKey: 'starter.story_theater.2.title', subKey: 'starter.story_theater.2.sub', prefillKey: 'starter.story_theater.2.prompt' },
     { kind: 'prefill', icon: 'users', titleKey: 'starter.story_theater.3.title', subKey: 'starter.story_theater.3.sub', prefillKey: 'starter.story_theater.3.prefill' },
     { kind: 'prefill', icon: 'note', titleKey: 'starter.story_theater.4.title', subKey: 'starter.story_theater.4.sub', prefillKey: 'starter.story_theater.4.prefill' },
-    { kind: 'send', icon: 'folder-open', titleKey: 'starter.story_theater.5.title', subKey: 'starter.story_theater.5.sub', promptKey: 'starter.story_theater.5.prompt' },
+    { kind: 'prefill', icon: 'folder-open', titleKey: 'starter.story_theater.5.title', subKey: 'starter.story_theater.5.sub', prefillKey: 'starter.story_theater.5.prompt' },
   ],
   pokemon_assistant: [
     { kind: 'media', icon: 'camera', titleKey: 'starter.pokemon_assistant.0.title', subKey: 'starter.pokemon_assistant.0.sub' },
@@ -74,16 +71,16 @@ export const MODE_STARTERS: Readonly<Record<ModeId, readonly StarterItem[]>> = O
     { kind: 'prefill', icon: 'globe', titleKey: 'starter.translator.5.title', subKey: 'starter.translator.5.sub', prefillKey: 'starter.translator.5.prefill' },
   ],
   jp_classroom: [
-    { kind: 'send', icon: 'play', titleKey: 'starter.jp_classroom.0.title', subKey: 'starter.jp_classroom.0.sub', promptKey: 'starter.jp_classroom.0.prompt' },
-    { kind: 'send', icon: 'refresh', titleKey: 'starter.jp_classroom.1.title', subKey: 'starter.jp_classroom.1.sub', promptKey: 'starter.jp_classroom.1.prompt' },
+    { kind: 'prefill', icon: 'play', titleKey: 'starter.jp_classroom.0.title', subKey: 'starter.jp_classroom.0.sub', prefillKey: 'starter.jp_classroom.0.prompt' },
+    { kind: 'prefill', icon: 'refresh', titleKey: 'starter.jp_classroom.1.title', subKey: 'starter.jp_classroom.1.sub', prefillKey: 'starter.jp_classroom.1.prompt' },
     { kind: 'prefill', icon: 'book', titleKey: 'starter.jp_classroom.2.title', subKey: 'starter.jp_classroom.2.sub', prefillKey: 'starter.jp_classroom.2.prefill' },
     { kind: 'prefill', icon: 'volume', titleKey: 'starter.jp_classroom.3.title', subKey: 'starter.jp_classroom.3.sub', prefillKey: 'starter.jp_classroom.3.prefill' },
     { kind: 'prefill', icon: 'search', titleKey: 'starter.jp_classroom.4.title', subKey: 'starter.jp_classroom.4.sub', prefillKey: 'starter.jp_classroom.4.prefill' },
-    { kind: 'send', icon: 'log', titleKey: 'starter.jp_classroom.5.title', subKey: 'starter.jp_classroom.5.sub', promptKey: 'starter.jp_classroom.5.prompt' },
+    { kind: 'prefill', icon: 'log', titleKey: 'starter.jp_classroom.5.title', subKey: 'starter.jp_classroom.5.sub', prefillKey: 'starter.jp_classroom.5.prompt' },
   ],
   chat: [
-    { kind: 'send', icon: 'spark', titleKey: 'starter.chat.0.title', subKey: 'starter.chat.0.sub', promptKey: 'starter.chat.0.prompt' },
-    { kind: 'send', icon: 'book', titleKey: 'starter.chat.1.title', subKey: 'starter.chat.1.sub', promptKey: 'starter.chat.1.prompt' },
+    { kind: 'prefill', icon: 'spark', titleKey: 'starter.chat.0.title', subKey: 'starter.chat.0.sub', prefillKey: 'starter.chat.0.prompt' },
+    { kind: 'prefill', icon: 'book', titleKey: 'starter.chat.1.title', subKey: 'starter.chat.1.sub', prefillKey: 'starter.chat.1.prompt' },
     { kind: 'prefill', icon: 'note', titleKey: 'starter.chat.2.title', subKey: 'starter.chat.2.sub', prefillKey: 'starter.chat.2.prefill' },
     { kind: 'prefill', icon: 'brain', titleKey: 'starter.chat.3.title', subKey: 'starter.chat.3.sub', prefillKey: 'starter.chat.3.prefill' },
     { kind: 'media', icon: 'image', titleKey: 'starter.chat.4.title', subKey: 'starter.chat.4.sub' },
@@ -121,14 +118,10 @@ export function ModeEmpty({
   const starters = getModeStarters(m.id);
   const roleParams = { role: roleName };
 
-  const isCardDisabled = (item: StarterItem) => !online && (item.kind === 'send' || item.kind === 'voice');
+  const isCardDisabled = (item: StarterItem) => !online && item.kind === 'voice';
 
   const handleSelect = (item: StarterItem) => {
     if (readOnly || isCardDisabled(item)) return;
-    if (item.kind === 'send') {
-      void kesoku.sendMessage(sessionId, t(item.promptKey, roleParams));
-      return;
-    }
     if (item.kind === 'prefill') {
       const prevN = useStore.getState().ui.composerInsert?.n;
       actions.setUi({
