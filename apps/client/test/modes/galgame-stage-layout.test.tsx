@@ -1427,7 +1427,10 @@ describe('GalgameStage · v0.1.57 auto-height, hints & immediate streaming pagin
 
     const wrap = screen.getByTestId('gg-body-wrap');
     const body = screen.getByTestId('gg-box-body');
-    Object.defineProperty(body, 'clientWidth', { configurable: true, value: 340 });
+    // The budget reads the border box (offset*), which a scrollbar never narrows; client* mirrors a 4px scrollbar.
+    Object.defineProperty(body, 'offsetWidth', { configurable: true, value: 340 });
+    Object.defineProperty(body, 'offsetHeight', { configurable: true, value: 64 });
+    Object.defineProperty(body, 'clientWidth', { configurable: true, value: 336 });
     Object.defineProperty(body, 'clientHeight', { configurable: true, value: 64 });
     wrap.style.maxHeight = '178px';
 
