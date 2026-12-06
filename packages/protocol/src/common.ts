@@ -106,6 +106,18 @@ export const ChoiceItemSchema = z.object({
   avatar: z.string().optional(),
   avatar_rev: z.string().optional(),
   group: z.string().optional(),
+  /** Optional short tag rendered as a compact pill on the option (e.g. "recommended", "risky"). */
+  badge: z.string().optional(),
+  /**
+   * Optional tone hint for `badge` (`accent|warn|danger|primary|muted`). Kept as a free string on purpose:
+   * clients fall back to a default tone so an unknown value never fails parsing the whole question.
+   */
+  badge_tone: z.string().optional(),
+  /**
+   * Optional cross-group mutual-exclusion key. In multi-select questions, picking an option deselects any
+   * other picked option sharing the same `mutex_group` (in addition to same-`group` exclusivity).
+   */
+  mutex_group: z.string().optional(),
 });
 export type ChoiceItem = z.infer<typeof ChoiceItemSchema>;
 

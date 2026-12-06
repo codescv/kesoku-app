@@ -766,6 +766,192 @@ describe('ModePanel', () => {
     expect(container.textContent).not.toContain('金币');
   });
 
+  describe('party panel: combat intel, battlefield banner & one-tap tactical inserts', () => {
+    const games = (phase: string) => ({ instances: [{ game: 'trpg', active: true, slots: { phase: { value: phase } } }] });
+    const combatParty = () => ({
+      combo: 3,
+      combo_max: 3,
+      members: {
+        甲: {
+          display_name: '队长甲',
+          hp: 24,
+          max_hp: 24,
+          role: 'player',
+          skills: [{ name: '突刺', type: 'attack', dmg: '1d8' }],
+          form_skills: { 绒毛偶: [{ name: '弹射' }] },
+        },
+        乙: { hp: 0, max_hp: 20, role: 'active', skills: [{ name: '倒地技', type: 'attack' }] },
+        丁: { hp: 16, max_hp: 16, role: 'support', skills: [{ name: '后勤支援', type: 'buff', buff: true }] },
+      },
+      combos: [
+        { name: '双重斩', members: ['甲', '丁'], type: 'attack', cost: 2, dmg: '2d8' },
+        { name: '远程合击', members: ['甲', '乙'], type: 'attack', cost: 9, dmg: '3d8' },
+      ],
+      inventory: [
+        { name: '药水', qty: 2, kind: 'consumable' },
+        { name: '空瓶', qty: 0, kind: 'consumable' },
+        { name: '古钥匙', kind: 'key' },
+        '绳子',
+      ],
+      arena: { name: '摇晃吊灯', effect: 'blast', dmg: '2d6+4', dc: 13, uses: 1 },
+      objective: { title: '撬开闸门', progress: 2, segments: 4, dc: 12 },
+      enemies: {
+        机甲: {
+          hp: 45,
+          max_hp: 80,
+          intents: [{ kind: 'strike' }, { kind: 'aoe', label: '' }, { kind: 'heavy', label: '碾压' }],
+          intent_idx: 5,
+          aoe_dmg: '2d6+3',
+          locked_target: '甲',
+          next_target: '丁',
+          poise_until: 3,
+          weakness: '雷',
+        },
+        杂兵: { hp: 10, max_hp: 10, intents: [{ kind: 'mark' }], intent_idx: 0, next_target: '丁' },
+        木桩: { hp: 5, max_hp: 5 },
+      },
+    });
+
+    it('enemyIntel reads the upcoming intent cycle, targets, AOE, poise and weakness straight from party.json', async () => {
+      const { enemyIntel } = await import('../../src/features/modes/panels/ModePanel');
+      expect(enemyIntel(combatParty().enemies.机甲)).toEqual({
+        intentKind: 'heavy',
+        intentLabel: '碾压',
+        target: '甲',
+        locked: true,
+        aoeDmg: '2d6+3',
+        poiseUntil: 3,
+        weakness: '雷',
+      });
+      // Blank label falls back to the localized kind; next_target is used when nothing is locked.
+      expect(enemyIntel({ intents: [{ kind: 'strike' }, { kind: 'aoe', label: '' }], intent_idx: 1, next_target: '丁' })).toMatchObject({
+        intentKind: 'aoe',
+        intentLabel: 'AOE 大招',
+        target: '丁',
+        locked: false,
+      });
+      // Negative / junk idx and unknown kinds degrade safely.
+      expect(enemyIntel({ intents: [{ kind: 'strike' }, { kind: 'dance' }], intent_idx: -1 })?.intentLabel).toBe('dance');
+      expect(enemyIntel({ intents: 'nope', intent_idx: 'x', poise_until: 0 })).toBeNull();
+      expect(enemyIntel({ hp: 5 })).toBeNull();
+      expect(enemyIntel(null)).toBeNull();
+    });
+
+    it('renders enemy intel pills under the HP bar with member display names, using only UiIcon glyphs', () => {
+      const ctx = makeCtx();
+      const { container } = render(
+        <ModePanel panel="party" stateFiles={{ 'game/games.json': games('combat'), 'game/party.json': combatParty() }} modePrefs={{}} ctx={ctx} />,
+      );
+      const enemyList = screen.getByRole('list', { name: '敌方' });
+      const [boss, minion, dummy] = [...enemyList.querySelectorAll('.km-fighter')] as HTMLElement[];
+      const intel = within(boss!).getByLabelText('敌方情报');
+      // Intel sits right after the HP bar.
+      expect(intel.previousElementSibling?.classList.contains('k-hp')).toBe(true);
+      expect(within(intel).getByText(/下一招：碾压/).className).toContain('kc-badge-danger-soft');
+      expect(within(intel).getByText(/锁定 → 队长甲/)).toBeTruthy();
+      expect(within(intel).getByText('全体 2d6+3')).toBeTruthy();
+      expect(within(intel).getByText(/失衡免疫至第 3 轮/)).toBeTruthy();
+      expect(within(intel).getByText(/弱点：雷/)).toBeTruthy();
+      const glyphs = [...intel.querySelectorAll('svg[data-ui-icon]')].map((s) => s.getAttribute('data-ui-icon'));
+      expect(glyphs).toEqual(['spark', 'target', 'shield', 'target']);
+
+      const minionIntel = within(minion!).getByLabelText('敌方情报');
+      expect(within(minionIntel).getByText(/下一招：锁定目标/).className).toContain('kc-badge-warn');
+      expect(within(minionIntel).getByText(/目标 → 丁/)).toBeTruthy();
+      // An enemy without any intel fields renders no intel row.
+      expect(within(dummy!).queryByLabelText('敌方情报')).toBeNull();
+      // Allies never render enemy intel.
+      expect(screen.getByRole('list', { name: '上场队友' }).querySelector('.km-enemy-intel')).toBeNull();
+      expect(container.querySelector('.km-battlefield')).not.toBeNull();
+    });
+
+    it('shows the arena + objective battlefield banner and taps insert into the composer with a toast', () => {
+      const toast = vi.fn();
+      const insertComposer = vi.fn();
+      const ctx = makeCtx({ toast, insertComposer });
+      render(<ModePanel panel="party" stateFiles={{ 'game/games.json': games('combat'), 'game/party.json': combatParty() }} modePrefs={{}} ctx={ctx} />);
+      const bf = screen.getByRole('group', { name: '战场态势' });
+      const arena = bf.querySelector('.km-bf-arena') as HTMLElement;
+      expect(within(arena).getByText('摇晃吊灯')).toBeTruthy();
+      expect(within(arena).getByText('全体爆伤 2d6+4')).toBeTruthy();
+      expect(within(arena).getByText('DC 13')).toBeTruthy();
+      expect(within(arena).getByText('剩 1 次')).toBeTruthy();
+      const objective = bf.querySelector('.km-bf-objective') as HTMLElement;
+      expect(within(objective).getByText('撬开闸门')).toBeTruthy();
+      expect(within(objective).getByText('2/4')).toBeTruthy();
+      expect(within(objective).getByText('DC 12')).toBeTruthy();
+      expect(objective.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('2');
+      expect(objective.querySelector('[role="progressbar"]')?.getAttribute('aria-valuemax')).toBe('4');
+
+      fireEvent.click(screen.getByRole('button', { name: '加入输入框：触发场地机关【摇晃吊灯】。' }));
+      expect(insertComposer).toHaveBeenLastCalledWith('触发场地机关【摇晃吊灯】。');
+      expect(toast).toHaveBeenLastCalledWith('已加入输入框：触发场地机关【摇晃吊灯】。');
+      fireEvent.click(screen.getByRole('button', { name: '加入输入框：推进目标【撬开闸门】。' }));
+      expect(insertComposer).toHaveBeenLastCalledWith('推进目标【撬开闸门】。');
+      // Banner and tactical buttons never touch staged question picks.
+      expect(useStore.getState().ui.composerPick).toBeNull();
+    });
+
+    it('one-tap inserts: living combatant skills & available forms, ready combos, and in-stock consumables only', () => {
+      const insertComposer = vi.fn();
+      const ctx = makeCtx({ insertComposer });
+      const pick = { sessionId: 's1', questionMessageId: 'q1', items: [{ value: 'a', label: 'A', key: '0' }], multi: true };
+      actions.setUi({ composerPick: pick });
+      const { container } = render(
+        <ModePanel panel="party" stateFiles={{ 'game/games.json': games('combat'), 'game/party.json': combatParty() }} modePrefs={{}} ctx={ctx} />,
+      );
+      const names = (sel: string) => [...container.querySelectorAll(sel)].map((b) => b.getAttribute('aria-label'));
+      expect(names('.km-tactic-skill')).toEqual(['加入输入框：队长甲使用【突刺】。']);
+      expect(names('.km-tactic-form')).toEqual(['加入输入框：队长甲变身为【绒毛偶】。']);
+      expect(names('.km-tactic-combo')).toEqual(['加入输入框：发动合体技【双重斩】。']);
+      expect(names('.km-tactic-item')).toEqual(['加入输入框：使用道具【药水】。']);
+      // Downed ally (hp 0) and support member skills stay plain text.
+      expect(screen.getByText('倒地技').closest('button')).toBeNull();
+      expect(screen.getByText('后勤支援').closest('button')).toBeNull();
+      // Out-of-stock / non-consumable / plain-string bag items stay plain badges.
+      for (const label of ['空瓶', '古钥匙', '绳子']) expect(screen.getByText(label).closest('button')).toBeNull();
+      // Combo that is not ready stays plain.
+      expect(screen.getByText('远程合击').closest('button')).toBeNull();
+
+      fireEvent.click(container.querySelector('.km-tactic-skill')!);
+      fireEvent.click(container.querySelector('.km-tactic-item')!);
+      fireEvent.click(container.querySelector('.km-tactic-combo')!);
+      fireEvent.click(container.querySelector('.km-tactic-form')!);
+      expect(insertComposer.mock.calls.map((c) => c[0])).toEqual([
+        '队长甲使用【突刺】。',
+        '使用道具【药水】。',
+        '发动合体技【双重斩】。',
+        '队长甲变身为【绒毛偶】。',
+      ]);
+      expect(useStore.getState().ui.composerPick).toEqual(pick);
+      actions.setUi({ composerPick: null });
+    });
+
+    it('no tactical buttons or battlefield banner outside combat or when read-only; legacy forms pill stays', () => {
+      const ctx = makeCtx();
+      const party = combatParty();
+      const { container, rerender } = render(
+        <ModePanel panel="party" stateFiles={{ 'game/games.json': games('combat'), 'game/party.json': party }} modePrefs={{}} ctx={ctx} readOnly />,
+      );
+      expect(container.querySelector('.km-tactic-btn')).toBeNull();
+      // Read-only still shows intel + banner (info only), without insert buttons.
+      expect(screen.getByRole('group', { name: '战场态势' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /触发场地机关/ })).toBeNull();
+      expect(within(screen.getByLabelText('可整活变身')).getByText('可整活变身：绒毛偶')).toBeTruthy();
+
+      rerender(<ModePanel panel="party" stateFiles={{ 'game/games.json': games('camp'), 'game/party.json': party }} modePrefs={{}} ctx={ctx} />);
+      expect(container.querySelector('.km-tactic-btn')).toBeNull();
+      expect(container.querySelector('.km-battlefield')).toBeNull();
+      expect(container.querySelector('.km-enemy-intel')).toBeNull();
+
+      // Spent arena (uses 0) and missing objective title hide the banner even in combat.
+      const quiet = { ...party, arena: { name: '摇晃吊灯', uses: 0 }, objective: { progress: 1, segments: 3 } };
+      rerender(<ModePanel panel="party" stateFiles={{ 'game/games.json': games('combat'), 'game/party.json': quiet }} modePrefs={{}} ctx={ctx} />);
+      expect(container.querySelector('.km-battlefield')).toBeNull();
+      expect(container.querySelector('.km-tactic-skill')).not.toBeNull();
+    });
+  });
+
   it('roster renders prompt descriptions, fusion/transformed badges, and edits ref/prompt/fusion via sheet & character picker', async () => {
     const listCharacters = vi.fn(async () => [
       { name: '林霜', ref: 'lin_shuang', aliases: ['霜儿', '雪狐'], group: '奇幻组', avatar: 'characters/fantasy/lin.png' },

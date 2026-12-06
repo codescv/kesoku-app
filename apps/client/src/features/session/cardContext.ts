@@ -17,7 +17,7 @@ export function makeCardContext(sessionId: string, messageId: string, modeId: st
     resolveMedia: (ref, opts) => kesoku.resolveMedia(ref, { sessionId, messageId, ...opts }),
     openPeek: (entry, glossary) => overlays.peek(entry, glossary),
     openFullscreen: (node) => overlays.fullscreen(node),
-    insertComposer: (text) => actions.setUi({ composerInsert: { text, n: Date.now() } }),
+    insertComposer: (text) => actions.appendComposer(text, sessionId),
     setModePrefs: (prefs) => kesoku.setModePrefs(sessionId, prefs, { throwOnError: true }),
     modeDefaults: useStore.getState().modeDefaults,
     characters: useStore.getState().characters,

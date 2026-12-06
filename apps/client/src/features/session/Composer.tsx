@@ -3,7 +3,7 @@ import { UiIcon, modeMeta, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { isImageMedia, putCachedImage } from '../../lib/mediaCache';
 import { formatPickedMessage } from '../../lib/pick';
-import { actions, useStore, type ComposerAction, type ComposerInsert } from '../../lib/store';
+import { actions, appendDraftSnippets, useStore, type ComposerAction, type ComposerInsert } from '../../lib/store';
 import { compressImage, HoldRecorder } from '../../lib/files';
 import { MediaPickerSheet, type StagedPhoto } from './MediaPickerSheet';
 import { formatQuotedMessage } from './SelectionQuote';
@@ -74,13 +74,12 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     if (readOnly) return;
     if (insert.sessionId && insert.sessionId !== sessionId) return;
     setText((cur) => {
+      // Appends skip snippets already in the draft (double taps / repeated panel chips never duplicate text).
       const next = insert.replace
         ? cur.startsWith(insert.text)
           ? cur
           : insert.text
-        : cur
-          ? `${cur} ${insert.text}`
-          : insert.text;
+        : appendDraftSnippets(cur, insert.parts?.length ? insert.parts : [insert.text]);
       if (next !== cur) caretEndRef.current = true;
       return next;
     });

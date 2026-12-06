@@ -165,6 +165,28 @@ describe('engine → client payloads', () => {
   it('rejects unknown segment types', () => {
     expect(SegmentSchema.safeParse({ type: 'html', html: '<b>' }).success).toBe(false);
   });
+  it('question choice_items accept optional badge / badge_tone / mutex_group, and unknown tones never fail parsing', () => {
+    const seg = {
+      type: 'question',
+      prompt: 'plan',
+      multi: true,
+      choices: ['a', 'b', 'c'],
+      choice_items: [
+        { value: 'a', badge: 'Recommended', badge_tone: 'primary', mutex_group: 'stance' },
+        { value: 'b', badge: 'Risky', badge_tone: 'sparkly-unknown-tone', mutex_group: 'stance', group: 'G' },
+        { value: 'c' },
+      ],
+    };
+    const r = SegmentSchema.safeParse(seg);
+    expect(r.success).toBe(true);
+    const items = r.success ? (r.data as { choice_items?: Array<Record<string, unknown>> }).choice_items : undefined;
+    expect(items?.[0]).toMatchObject({ badge: 'Recommended', badge_tone: 'primary', mutex_group: 'stance' });
+    expect(items?.[1]).toMatchObject({ badge_tone: 'sparkly-unknown-tone', mutex_group: 'stance', group: 'G' });
+    expect(items?.[2]).toEqual({ value: 'c' });
+    // Wrong types are still rejected (the fields are optional strings, not free-form).
+    expect(SegmentSchema.safeParse({ ...seg, choice_items: [{ value: 'a', badge: 3 }] }).success).toBe(false);
+    expect(SegmentSchema.safeParse({ ...seg, choice_items: [{ value: 'a', mutex_group: ['x'] }] }).success).toBe(false);
+  });
   it('validates stream.delta offsets as non-negative ints', () => {
     expect(validatePayload(EngineToClient, 'stream.delta', { turn_id: 't', round_id: 1, offset: 5, delta: 'x' })?.ok).toBe(true);
     expect(validatePayload(EngineToClient, 'stream.delta', { turn_id: 't', round_id: 1, offset: -1, delta: 'x' })?.ok).toBe(false);

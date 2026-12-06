@@ -72,7 +72,40 @@ export interface ComposerInsert {
   replace?: boolean;
   /** Optional target session id; stale inserts for another session are dropped cleanly. */
   sessionId?: string | null;
+  /**
+   * Individual append snippets coalesced into this insert (rapid taps queued before Composer consumed the
+   * previous one). Composer appends each snippet that is not already in the draft; `text` mirrors them joined.
+   */
+  parts?: string[];
 }
+
+/** True when `snippet` already appears in `draft` as a whole whitespace-delimited run (not as a substring of a word). */
+export function draftHasSnippet(draft: string, snippet: string): boolean {
+  const needle = snippet.trim();
+  if (!needle) return true;
+  let from = 0;
+  for (;;) {
+    const at = draft.indexOf(needle, from);
+    if (at < 0) return false;
+    const before = at === 0 ? '' : draft[at - 1]!;
+    const after = draft[at + needle.length] ?? '';
+    if ((before === '' || /\s/.test(before)) && (after === '' || /\s/.test(after))) return true;
+    from = at + 1;
+  }
+}
+
+/** Append `snippets` to `draft` (space-separated), skipping blanks and snippets already present. */
+export function appendDraftSnippets(draft: string, snippets: readonly string[]): string {
+  let next = draft;
+  for (const raw of snippets) {
+    const snippet = raw.trim();
+    if (!snippet || draftHasSnippet(next, snippet)) continue;
+    next = next ? (/\s$/.test(next) ? `${next}${snippet}` : `${next} ${snippet}`) : snippet;
+  }
+  return next;
+}
+
+let composerInsertSeq = 0;
 
 export type ComposerAction =
   | { kind: 'media'; caption?: string; sessionId?: string | null; n: number }
@@ -347,6 +380,28 @@ export const actions = {
   },
   setUi(patch: Partial<KesokuState['ui']>) {
     set((s) => ({ ui: { ...s.ui, ...patch } }));
+  },
+  /**
+   * Queue an append-insert into Composer. Rapid taps that land before Composer consumes the pending insert are
+   * coalesced (never silently overwritten), and a snippet already pending is not queued twice.
+   */
+  appendComposer(text: string, sessionId?: string | null) {
+    const snippet = text.trim();
+    if (!snippet) return;
+    set((s) => {
+      const pending = s.ui.composerInsert;
+      const n = (composerInsertSeq = Math.max(Date.now(), composerInsertSeq + 1, (pending?.n ?? 0) + 1));
+      const target = sessionId || null;
+      const sameTarget = !!pending && (pending.sessionId || null) === target;
+      if (pending && sameTarget && pending.replace) {
+        // A pending prefill (replace) is kept and the snippet rides along after it.
+        return { ui: { ...s.ui, composerInsert: { ...pending, text: appendDraftSnippets(pending.text, [snippet]), n } } };
+      }
+      const prevParts = pending && sameTarget ? (pending.parts?.length ? pending.parts : [pending.text]) : [];
+      const parts = prevParts.includes(snippet) ? prevParts : [...prevParts, snippet];
+      const insert: ComposerInsert = { text: parts.join(' '), n, parts, ...(target ? { sessionId: target } : {}) };
+      return { ui: { ...s.ui, composerInsert: insert } };
+    });
   },
   /** Mirror the session's pinned notes into `stateFiles[sid]['notes.md']` (blank content removes the entry). */
   setSessionNotes(sessionId: string, content: string) {

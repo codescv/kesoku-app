@@ -39,6 +39,20 @@ export function isStickerMedia(media: { mime?: unknown; name?: unknown; ref?: un
   return false;
 }
 
+const CHOICE_BADGE_TONE_CLASS: Record<string, string> = {
+  accent: 'kc-badge-accent',
+  warn: 'kc-badge-warn',
+  danger: 'kc-badge-danger-soft',
+  primary: 'kc-badge-primary',
+  muted: 'kc-badge-neutral',
+};
+
+/** Map a server `badge_tone` hint onto a whitelisted badge class; unknown / missing tones fall back to `accent`. */
+export function choiceBadgeToneClass(tone: unknown): string {
+  const key = typeof tone === 'string' ? tone.trim().toLowerCase() : '';
+  return CHOICE_BADGE_TONE_CLASS[key] ?? CHOICE_BADGE_TONE_CLASS.accent!;
+}
+
 function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) {
   const picked = env.picked;
   const qid = seg.question_message_id ?? env.ctx.messageId;
@@ -74,6 +88,9 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
       label: item?.name || value,
       subtitle: item?.subtitle?.trim() || '',
       group: (item?.group ?? '').trim(),
+      badge: typeof item?.badge === 'string' ? item.badge.trim() : '',
+      badgeClass: choiceBadgeToneClass(item?.badge_tone),
+      mutexGroup: typeof item?.mutex_group === 'string' ? item.mutex_group.trim() : '',
     };
   });
 
@@ -143,11 +160,16 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
     let next: number[];
     if (sel.includes(idx)) {
       next = sel.filter((x) => x !== idx);
-    } else if (entry.group) {
-      const withoutGroup = sel.filter((x) => entries[x]?.group !== entry.group);
-      next = withoutGroup.length < max ? [...withoutGroup, idx] : sel;
     } else {
-      next = sel.length < max ? [...sel, idx] : sel;
+      // Same `group` and same cross-group `mutex_group` are mutually exclusive: picking replaces the rival.
+      const filtered = sel.filter((x) => {
+        const other = entries[x];
+        if (!other) return false;
+        if (entry.group && other.group === entry.group) return false;
+        if (entry.mutexGroup && other.mutexGroup === entry.mutexGroup) return false;
+        return true;
+      });
+      next = filtered.length < max ? [...filtered, idx] : sel;
     }
     if (next === sel) return;
     stageIndices(next, e);
@@ -155,6 +177,11 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
 
   function renderChoiceButton(entry: (typeof entries)[number]) {
     const on = sel.includes(entry.idx);
+    const badge = entry.badge ? (
+      <span className={'kc-badge k-choice-badge ' + entry.badgeClass} data-testid="k-choice-badge">
+        {entry.badge}
+      </span>
+    ) : null;
     return (
       <button
         key={entry.idx}
@@ -171,8 +198,16 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
         )}
         {entry.subtitle ? (
           <span className="k-choice-body">
-            <span className="k-choice-title">{renderInline(entry.label, `qc-${entry.idx}`)}</span>
+            <span className={'k-choice-title' + (badge ? ' has-badge' : '')}>
+              {renderInline(entry.label, `qc-${entry.idx}`)}
+              {badge}
+            </span>
             <span className="k-choice-sub">{renderInline(entry.subtitle, `qcs-${entry.idx}`)}</span>
+          </span>
+        ) : badge ? (
+          <span className="k-choice-title has-badge">
+            {renderInline(entry.label, `qc-${entry.idx}`)}
+            {badge}
           </span>
         ) : (
           renderInline(entry.label, `qc-${entry.idx}`)

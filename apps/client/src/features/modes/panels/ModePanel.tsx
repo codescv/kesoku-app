@@ -17,7 +17,16 @@ export interface ModePanelProps {
   modePrefs: Record<string, unknown>;
   modeDefaults?: Record<string, Record<string, unknown>>;
   ctx: CardContext;
+  /** Read-only session view: disables one-tap composer inserts (default false). */
+  readOnly?: boolean;
 }
+
+const ARENA_EFFECT_KEYS: Record<string, MessageKey> = {
+  stagger: 'trpg.arenaEffect.stagger',
+  expose: 'trpg.arenaEffect.expose',
+  blast: 'trpg.arenaEffect.blast',
+  weaken: 'trpg.arenaEffect.weaken',
+};
 
 function file(stateFiles: Record<string, unknown> | undefined, name: string): Dict {
   return obj(stateFiles?.[name]);
@@ -834,17 +843,33 @@ const ATTR_KEYS: ReadonlyArray<readonly [string, MessageKey]> = [
   ['gold', 'trpg.attr.gold'],
 ];
 
-function itemsList(v: unknown): string[] {
+export interface ItemEntry {
+  /** Display label (`name×qty` when qty ≠ 1). */
+  label: string;
+  /** Bare item name (used in tactical inserts). */
+  name: string;
+  /** `kind === 'consumable'` with stock left (qty missing or > 0). */
+  consumable: boolean;
+}
+
+/** Inventory entries (`[{ name, qty, kind }]` or plain strings); blanks dropped. */
+export function itemEntries(v: unknown): ItemEntry[] {
   return arr(v)
-    .map((x) => {
+    .map((x): ItemEntry => {
       if (isObj(x)) {
         const n = pick(x, 'name', 'label', 'item');
         const q = num(x.qty ?? x.count);
-        return n ? (q && q !== 1 ? `${n}×${q}` : n) : '';
+        const consumable = str(x.kind).toLowerCase() === 'consumable' && (q === null || q > 0);
+        return { label: n ? (q && q !== 1 ? `${n}×${q}` : n) : '', name: n, consumable: !!n && consumable };
       }
-      return str(x);
+      const s = str(x);
+      return { label: s, name: s, consumable: false };
     })
-    .filter(Boolean);
+    .filter((e) => e.label);
+}
+
+function itemsList(v: unknown): string[] {
+  return itemEntries(v).map((e) => e.label);
 }
 
 const EQUIP_SLOTS: ReadonlyArray<readonly [string, MessageKey]> = [
@@ -1099,7 +1124,132 @@ const EQUIP_TAG_STYLE: Record<EquipTag['kind'], readonly [string, MessageKey]> =
   combo: ['kc-badge-mode', 'trpg.equipTag.combo'],
 };
 
-function Fighter({ name, rec, enemy, actions }: { name: string; rec: Dict; enemy?: boolean; actions?: ReactNode }) {
+const INTENT_KIND_KEYS: Record<string, MessageKey> = {
+  strike: 'trpg.intent.strike',
+  aoe: 'trpg.intent.aoe',
+  heavy: 'trpg.intent.heavy',
+  guard: 'trpg.intent.guard',
+  mark: 'trpg.intent.mark',
+  ambush: 'trpg.intent.ambush',
+  aim: 'trpg.intent.aim',
+  shot: 'trpg.intent.shot',
+  heal: 'trpg.intent.heal',
+};
+/** Upcoming intents that hit hard / single out a member: rendered with the danger tone. */
+const DANGER_INTENTS = new Set(['aoe', 'heavy', 'ambush', 'shot']);
+
+export interface EnemyIntel {
+  /** Upcoming intent kind (`intents[intent_idx % len].kind`), or `''` when the enemy has no intent cycle. */
+  intentKind: string;
+  /** Upcoming intent display label (server `label`, else localized kind name, else raw kind). */
+  intentLabel: string;
+  /** Member key the enemy is going after (`locked_target` wins over `next_target`). */
+  target: string;
+  /** True when `target` comes from `locked_target`. */
+  locked: boolean;
+  aoeDmg: string;
+  /** Last round of stagger immunity (`poise_until`), or null. */
+  poiseUntil: number | null;
+  weakness: string;
+}
+
+/** Enemy combat intel read straight from `party.json` enemies; null when the enemy exposes none of it. */
+export function enemyIntel(rec: unknown): EnemyIntel | null {
+  if (!isObj(rec)) return null;
+  const intents = arr(rec.intents).filter((it): it is Dict => isObj(it) && !!pick(it, 'kind', 'label'));
+  let intentKind = '';
+  let intentLabel = '';
+  if (intents.length) {
+    const rawIdx = num(rec.intent_idx);
+    const idx = rawIdx !== null && Number.isFinite(rawIdx) ? Math.floor(rawIdx) : 0;
+    const cur = intents[((idx % intents.length) + intents.length) % intents.length]!;
+    intentKind = pick(cur, 'kind').toLowerCase();
+    const kindKey = INTENT_KIND_KEYS[intentKind];
+    intentLabel = pick(cur, 'label') || (kindKey ? tGlobal(kindKey) : intentKind);
+  }
+  const lockedTarget = pick(rec, 'locked_target');
+  const target = lockedTarget || pick(rec, 'next_target');
+  const poise = num(rec.poise_until);
+  const intel: EnemyIntel = {
+    intentKind,
+    intentLabel,
+    target,
+    locked: !!lockedTarget,
+    aoeDmg: pick(rec, 'aoe_dmg'),
+    poiseUntil: poise !== null && poise > 0 ? Math.floor(poise) : null,
+    weakness: pick(rec, 'weakness'),
+  };
+  return intel.intentLabel || intel.target || intel.aoeDmg || intel.poiseUntil !== null || intel.weakness ? intel : null;
+}
+
+function EnemyIntelRow({ intel, nameOf }: { intel: EnemyIntel; nameOf?: (key: string) => string }) {
+  const t = useT();
+  const danger = DANGER_INTENTS.has(intel.intentKind);
+  const targetName = intel.target ? (nameOf ? nameOf(intel.target) : intel.target) : '';
+  return (
+    <div className="km-enemy-intel" aria-label={t('panel.enemyIntelAria')}>
+      {intel.intentLabel && (
+        <span className={'kc-badge km-intel-intent ' + (danger ? 'kc-badge-danger-soft' : 'kc-badge-warn')} data-intent={intel.intentKind || undefined}>
+          <UiIcon name="spark" size={12} /> {t('panel.intentNext', { intent: intel.intentLabel })}
+        </span>
+      )}
+      {targetName && (
+        <span className={'kc-badge km-intel-target ' + (intel.locked ? 'kc-badge-danger-soft' : 'kc-badge-tag')}>
+          <UiIcon name={intel.locked ? 'target' : 'eye'} size={12} />{' '}
+          {t(intel.locked ? 'panel.intentTargetLocked' : 'panel.intentTarget', { name: targetName })}
+        </span>
+      )}
+      {intel.aoeDmg && (
+        <span className={'kc-badge km-intel-aoe ' + (intel.intentKind === 'aoe' ? 'kc-badge-danger-soft' : 'kc-badge-tag')}>
+          {t('panel.intentAoe', { dmg: intel.aoeDmg })}
+        </span>
+      )}
+      {intel.poiseUntil !== null && (
+        <span className="kc-badge kc-badge-primary km-intel-poise">
+          <UiIcon name="shield" size={12} /> {t('panel.poiseUntil', { round: intel.poiseUntil })}
+        </span>
+      )}
+      {intel.weakness && (
+        <span className="kc-badge kc-badge-accent km-intel-weak">
+          <UiIcon name="target" size={12} /> {t('panel.weakness', { tag: intel.weakness })}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function TacticButton({ text, className, onInsert, children }: { text: string; className?: string; onInsert: (text: string) => void; children: ReactNode }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      className={['km-tactic-btn', className].filter(Boolean).join(' ')}
+      aria-label={t('panel.tacticTapAria', { text })}
+      title={t('panel.tacticTapAria', { text })}
+      onClick={() => onInsert(text)}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Fighter({
+  name,
+  rec,
+  enemy,
+  actions,
+  onTactic,
+  nameOf,
+}: {
+  name: string;
+  rec: Dict;
+  enemy?: boolean;
+  actions?: ReactNode;
+  /** In-combat one-tap tactical insert (skills / available forms); omitted when not tappable. */
+  onTactic?: (text: string) => void;
+  /** Resolve a member key (enemy `next_target` / `locked_target`) to its display name. */
+  nameOf?: (key: string) => string;
+}) {
   const t = useT();
   const locale = useLocale();
   const listSep = locale === 'en' ? ', ' : '、';
@@ -1123,10 +1273,12 @@ function Fighter({ name, rec, enemy, actions }: { name: string; rec: Dict; enemy
   const formStripText = form?.transformed ? form.passive || form.appearanceSnippet : '';
   const formStripTitle = form?.transformed ? form.passive || form.appearance : '';
   const roleKey = role ? ROLE_KEYS[role] : undefined;
+  const intel = enemy ? enemyIntel(rec) : null;
+  const displayName = pick(rec, 'display_name', 'name') || name;
   return (
     <li className={'km-fighter' + (enemy ? ' is-enemy' : '') + (form?.transformed ? ' is-transformed' : '')}>
       <div className="km-fighter-head">
-        <b>{enemy ? '👹 ' : ''}{pick(rec, 'display_name', 'name') || name}</b>
+        <b>{enemy ? '👹 ' : ''}{displayName}</b>
         {roleKey && <span className="kc-badge kc-badge-tag">{t(roleKey)}</span>}
         {cls && <span className="kc-badge kc-badge-tag">{cls}</span>}
         {level !== null && <span className="kc-badge kc-badge-primary">Lv {level}</span>}
@@ -1148,6 +1300,7 @@ function Fighter({ name, rec, enemy, actions }: { name: string; rec: Dict; enemy
         )}
       </div>
       {hp !== null && max ? <HpBar hp={hp} max={max} /> : null}
+      {intel && <EnemyIntelRow intel={intel} nameOf={nameOf} />}
       {form?.transformed && (form.range || formStripText) && (
         <div className="km-form-strip" aria-label={t('panel.formStripAria')}>
           {form.range && <span className="kc-badge kc-badge-tag km-form-range">{form.range}</span>}
@@ -1160,7 +1313,18 @@ function Fighter({ name, rec, enemy, actions }: { name: string; rec: Dict; enemy
       )}
       {form && !form.transformed && form.availableForms.length > 0 && (
         <div className="km-form-avail" aria-label={t('panel.availFormsAria')}>
-          <span className="kc-badge kc-badge-tag km-form-pill">{t('panel.availFormsLabel', { forms: form.availableForms.join(listSep) })}</span>
+          {onTactic ? (
+            <>
+              <span className="kc-chip-k km-form-pill">{t('panel.availFormsShort')}</span>
+              {form.availableForms.map((f) => (
+                <TacticButton key={f} text={t('trpg.insert.form', { name: displayName, form: f })} className="kc-badge kc-badge-accent km-tactic-form" onInsert={onTactic}>
+                  <UiIcon name="swap" size={11} /> {f}
+                </TacticButton>
+              ))}
+            </>
+          ) : (
+            <span className="kc-badge kc-badge-tag km-form-pill">{t('panel.availFormsLabel', { forms: form.availableForms.join(listSep) })}</span>
+          )}
         </div>
       )}
       {attrRows.length > 0 && (
@@ -1202,7 +1366,14 @@ function Fighter({ name, rec, enemy, actions }: { name: string; rec: Dict; enemy
         <ul className="km-skills" aria-label={t('panel.skillsAria')}>
           {skills.map((s, i) => (
             <li key={i} title={s.derivedFrom ? t('panel.derivedFromTitle', { name: s.derivedFrom }) : undefined}>
-              <b>{s.name}</b>
+              {onTactic ? (
+                <TacticButton text={t('trpg.insert.skill', { name: displayName, skill: s.name })} className="km-tactic-skill" onInsert={onTactic}>
+                  <UiIcon name="spark" size={11} />
+                  <b>{s.name}</b>
+                </TacticButton>
+              ) : (
+                <b>{s.name}</b>
+              )}
               {s.type && <span className="kc-badge kc-badge-tag km-skill-type">{s.type}</span>}
               {s.derivedFrom && (
                 <span className="kc-badge kc-badge-accent km-skill-derived" title={t('panel.derivedFromTitle', { name: s.derivedFrom })}>
@@ -1630,7 +1801,7 @@ function PartySwapSheet({
   return typeof document !== 'undefined' ? createPortal(sheetNode, document.body) : sheetNode;
 }
 
-function PartyPanel({ stateFiles, ctx }: { stateFiles: Record<string, unknown>; ctx: CardContext }) {
+function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, unknown>; ctx: CardContext; readOnly?: boolean }) {
   const t = useT();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [pendingJoin, setPendingJoin] = useState<string | null>(null);
@@ -1738,10 +1909,41 @@ function PartyPanel({ stateFiles, ctx }: { stateFiles: Record<string, unknown>; 
   const inCombat = !inCamp && (phase === 'combat' || enemies.length > 0);
   const showEnemies = inCombat && enemies.length > 0;
   const showReserve = inCamp && reserveMembers.length > 0;
-  const shared = itemsList(party.inventory ?? party.bag ?? party.loot);
+  const shared = itemEntries(party.inventory ?? party.bag ?? party.loot);
   const gold = num(obj(ledger.global).gold ?? party.gold);
   const combos = partyCombos(party);
   const gauge = comboGauge(party);
+
+  // One-tap tactical inserts: in combat and writable only; never touches staged question picks.
+  const tactical = inCombat && !readOnly;
+  const insertTactic = (text: string) => {
+    ctx.insertComposer(text);
+    ctx.toast(t('panel.tacticInserted', { text }));
+  };
+  const combatKeys = new Set(combatMembers.map(([k]) => k));
+  const canAct = (k: string, m: Dict): boolean => {
+    if (!tactical || !combatKeys.has(k)) return false;
+    const hp = num(m.hp);
+    return hp === null || hp > 0;
+  };
+
+  const arena = obj(party.arena);
+  const arenaName = pick(arena, 'name');
+  const arenaUses = num(arena.uses) ?? 0;
+  const showArena = showEnemies && !!arenaName && arenaUses > 0;
+  const arenaEffectRaw = pick(arena, 'effect');
+  const arenaEffectKey = ARENA_EFFECT_KEYS[arenaEffectRaw.toLowerCase()];
+  const arenaEffect = (arenaEffectKey ? t(arenaEffectKey, { dmg: pick(arena, 'dmg') }) : arenaEffectRaw).trim();
+  const arenaDc = num(arena.dc);
+
+  const objective = obj(party.objective);
+  const objTitle = pick(objective, 'title', 'name', 'label');
+  const objDesc = pick(objective, 'desc', 'effect');
+  const objSegmentsRaw = num(objective.segments);
+  const objSegments = objSegmentsRaw !== null && objSegmentsRaw > 0 ? Math.floor(objSegmentsRaw) : null;
+  const objProgress = Math.max(0, Math.floor(num(objective.progress) ?? 0));
+  const objDc = num(objective.dc);
+  const showObjective = showEnemies && !!objTitle;
 
   const inlineActions = (k: string, m: Dict): ReactNode => {
     if (!canManage || inCombat) return null;
@@ -1841,16 +2043,67 @@ function PartyPanel({ stateFiles, ctx }: { stateFiles: Record<string, unknown>; 
       {activeMembers.length > 0 && (
         <ul className="km-list" aria-label={t('panel.activeMembersAria')}>
           {activeMembers.map(([k, m]) => (
-            <Fighter key={k} name={k} rec={m} actions={inlineActions(k, m)} />
+            <Fighter key={k} name={k} rec={m} actions={inlineActions(k, m)} onTactic={canAct(k, m) ? insertTactic : undefined} />
           ))}
         </ul>
+      )}
+      {(showArena || showObjective) && (
+        <div className="km-battlefield" role="group" aria-label={t('panel.battlefieldAria')}>
+          {showArena && (
+            <div className="km-bf-row km-bf-arena">
+              <div className="km-bf-head">
+                <span className="kc-badge kc-badge-mode km-bf-kind">
+                  <UiIcon name="location" size={12} /> {t('panel.arenaLabel')}
+                </span>
+                <b className="km-bf-name">{arenaName}</b>
+                {tactical && (
+                  <TacticButton text={t('trpg.insert.arena', { name: arenaName })} className="km-btn km-btn-sm km-btn-ghost km-bf-btn" onInsert={insertTactic}>
+                    <UiIcon name="plus" size={12} /> {t('panel.tacticUseBtn')}
+                  </TacticButton>
+                )}
+              </div>
+              <div className="km-bf-meta">
+                {arenaEffect && <span className="km-bf-effect">{arenaEffect}</span>}
+                {arenaDc !== null && <span className="kc-badge kc-badge-tag">{t('panel.dcLabel', { dc: arenaDc })}</span>}
+                <span className="kc-badge kc-badge-warn">{t('panel.arenaUsesLeft', { uses: arenaUses })}</span>
+              </div>
+            </div>
+          )}
+          {showObjective && (
+            <div className="km-bf-row km-bf-objective">
+              <div className="km-bf-head">
+                <span className="kc-badge kc-badge-primary km-bf-kind">
+                  <UiIcon name="target" size={12} /> {t('panel.objectiveLabel')}
+                </span>
+                <b className="km-bf-name">{objTitle}</b>
+                {tactical && (
+                  <TacticButton text={t('trpg.insert.objective', { title: objTitle })} className="km-btn km-btn-sm km-btn-ghost km-bf-btn" onInsert={insertTactic}>
+                    <UiIcon name="plus" size={12} /> {t('panel.tacticPushBtn')}
+                  </TacticButton>
+                )}
+              </div>
+              {(objDesc || objDc !== null || objSegments !== null) && (
+                <div className="km-bf-meta">
+                  {objDesc && <span className="km-bf-effect">{objDesc}</span>}
+                  {objSegments !== null && (
+                    <span className="kc-badge kc-badge-tag km-bf-progress-num">
+                      {Math.min(objProgress, objSegments)}/{objSegments}
+                    </span>
+                  )}
+                  {objDc !== null && <span className="kc-badge kc-badge-tag">{t('panel.dcLabel', { dc: objDc })}</span>}
+                </div>
+              )}
+              {objSegments !== null && <ProgressBar value={Math.min(objProgress, objSegments)} max={objSegments} />}
+            </div>
+          )}
+        </div>
       )}
       {showEnemies && (
         <>
           <div className="km-sub">{t('panel.enemies')}</div>
           <ul className="km-list" aria-label={t('panel.enemies')}>
             {enemies.map(([k, e]) => (
-              <Fighter key={k} name={k} rec={e} enemy />
+              <Fighter key={k} name={k} rec={e} enemy nameOf={displayNameOf} />
             ))}
           </ul>
         </>
@@ -1878,7 +2131,14 @@ function PartyPanel({ stateFiles, ctx }: { stateFiles: Record<string, unknown>; 
               const typeLabel = SKILL_TYPE_KEYS[c.type] ? t(SKILL_TYPE_KEYS[c.type]) : c.type;
               return (
                 <li key={`${c.name}#${i}`} className="km-combo-row" title={c.fx}>
-                  <b>{c.name}</b>
+                  {tactical && c.state === 'ready' ? (
+                    <TacticButton text={t('trpg.insert.combo', { combo: c.name })} className="km-tactic-combo" onInsert={insertTactic}>
+                      <UiIcon name="spark" size={11} />
+                      <b>{c.name}</b>
+                    </TacticButton>
+                  ) : (
+                    <b>{c.name}</b>
+                  )}
                   <span>· {c.members.join('×')}</span>
                   <span>· {t('panel.comboCost', { cost: c.cost })}</span>
                   {typeLabel && <span className="kc-badge kc-badge-tag">{typeLabel}</span>}
@@ -1896,11 +2156,17 @@ function PartyPanel({ stateFiles, ctx }: { stateFiles: Record<string, unknown>; 
         <div className="kc-chips">
           <span className="kc-chip-k">{t('panel.sharedBag')}</span>
           {gold !== null && <span className="kc-badge kc-badge-warn">💰 {gold}</span>}
-          {shared.map((x) => (
-            <span key={x} className="kc-badge kc-badge-tag">
-              {x}
-            </span>
-          ))}
+          {shared.map((x, i) =>
+            tactical && x.consumable ? (
+              <TacticButton key={`${x.label}#${i}`} text={t('trpg.insert.item', { item: x.name })} className="kc-badge kc-badge-tag km-tactic-item" onInsert={insertTactic}>
+                <UiIcon name="plus" size={11} /> {x.label}
+              </TacticButton>
+            ) : (
+              <span key={`${x.label}#${i}`} className="kc-badge kc-badge-tag">
+                {x.label}
+              </span>
+            ),
+          )}
         </div>
       )}
       {canManage && (
@@ -2093,7 +2359,7 @@ export function ModePanel(props: ModePanelProps) {
   );
 }
 
-function ModePanelInner({ panel, stateFiles, modePrefs, modeDefaults, ctx }: ModePanelProps) {
+function ModePanelInner({ panel, stateFiles, modePrefs, modeDefaults, ctx, readOnly }: ModePanelProps) {
   const sf = stateFiles ?? {};
   const prefs = modePrefs ?? {};
   switch (panel) {
@@ -2102,7 +2368,7 @@ function ModePanelInner({ panel, stateFiles, modePrefs, modeDefaults, ctx }: Mod
     case 'roster':
       return <RosterPanel stateFiles={sf} modePrefs={prefs} modeDefaults={modeDefaults} ctx={ctx} />;
     case 'party':
-      return <PartyPanel stateFiles={sf} ctx={ctx} />;
+      return <PartyPanel stateFiles={sf} ctx={ctx} readOnly={readOnly} />;
     case 'dex':
       return <DexPanel stateFiles={sf} modePrefs={prefs} ctx={ctx} />;
     case 'lesson':

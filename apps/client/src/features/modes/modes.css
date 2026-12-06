@@ -670,6 +670,49 @@
 .km-combo-row { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 13px; }
 .km-combo-row b { min-width: 0; overflow-wrap: anywhere; }
 
+/* Enemy combat intel (upcoming intent, target, AOE, poise, weakness) under the enemy HP bar. */
+.km-enemy-intel { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.km-enemy-intel .kc-badge { font-size: 11.5px; padding: 1px 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.km-intel-poise, .km-intel-aoe { font-variant-numeric: tabular-nums; }
+
+/* Battlefield banner: arena feature + objective clock (combat only). */
+.km-battlefield { display: flex; flex-direction: column; gap: 6px; }
+.km-bf-row {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  padding: 8px 10px; border-radius: 12px; background: var(--subcard); border: 1.5px solid var(--line);
+}
+.km-bf-arena { border-color: color-mix(in srgb, var(--mode) 40%, var(--line)); }
+.km-bf-objective { border-color: var(--primary-border); }
+.km-bf-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 14px; }
+.km-bf-kind { flex-shrink: 0; font-size: 11.5px; }
+.km-bf-name { min-width: 0; overflow-wrap: anywhere; }
+.km-bf-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+.km-bf-meta { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-2); font-weight: 700; min-width: 0; }
+.km-bf-meta .kc-badge { font-size: 11.5px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+.km-bf-effect { min-width: 0; overflow-wrap: anywhere; }
+
+/* One-tap tactical inserts (skills / forms / ready combos / consumables). */
+.km-tactic-btn {
+  display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%;
+  font: inherit; color: inherit; cursor: pointer; text-align: left;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 120ms, border-color 120ms, transform 100ms;
+}
+.km-tactic-btn:active { transform: scale(0.97); }
+.km-tactic-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.km-tactic-skill, .km-tactic-combo {
+  padding: 1px 7px; margin-left: -7px; border-radius: 8px;
+  border: 1px dashed var(--primary-border); background: transparent; color: var(--primary-strong);
+}
+.km-tactic-skill b, .km-tactic-combo b { color: var(--ink); overflow-wrap: anywhere; }
+.km-tactic-skill:hover, .km-tactic-combo:hover { background: var(--primary-soft); }
+.km-tactic-form, .km-tactic-item { border-style: dashed; }
+.km-tactic-item { border-color: var(--primary-border); }
+@media (pointer: coarse) {
+  .km-tactic-skill, .km-tactic-combo, .km-tactic-form, .km-tactic-item { min-height: 30px; }
+  .km-bf-btn { min-height: 32px; }
+}
+
 .km-party-head-actions { display: inline-flex; align-items: center; gap: 6px; }
 .km-party-slots { font-variant-numeric: tabular-nums; font-weight: 800; }
 .km-party-manage-btn { display: inline-flex; align-items: center; gap: 4px; }
