@@ -397,7 +397,7 @@ describe('Composer wire sending · ui.pick vs message.send, rollback & auto-clea
     const input = screen.getByLabelText('消息输入框') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: '顺便带把伞' } });
     await act(async () => {
-      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     });
 
     expect(rpc).toHaveBeenCalledWith(
@@ -530,8 +530,8 @@ describe('Composer wire sending · ui.pick vs message.send, rollback & auto-clea
     render(<Composer sessionId="s1" modeId="chat" roleName="飞鸟" />);
 
     const input = screen.getByLabelText('消息输入框');
-    fireEvent.keyDown(input, { key: 'Enter' });
-    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
     expect(rpc).toHaveBeenCalledTimes(1);
 
     await act(async () => {

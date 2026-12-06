@@ -180,7 +180,7 @@ describe('Composer staging races and slot limits', () => {
 
     // Start sending a.jpg; upload stays pending.
     await act(async () => {
-      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     });
     await waitFor(() => expect(clientMock.upload).toHaveBeenCalledTimes(1));
 

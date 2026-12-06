@@ -157,7 +157,7 @@ describe('staged pick · adversarial edge cases', () => {
     expect(useStore.getState().ui.composerPick).toBeNull();
   });
 
-  it('offline: staged pick shows but Send is disabled and Enter does not send', async () => {
+  it('offline: staged pick shows but Send is disabled and Enter / Ctrl+Enter do not send', async () => {
     const rpc = fakeSocket();
     useStore.setState((s) => ({ conn: { ...s.conn, status: 'reconnecting' } }));
     actions.setUi({ composerPick: { sessionId: 's1', questionMessageId: 'q-off', items: [{ value: 'A', label: 'A' }], multi: false } });
@@ -166,6 +166,7 @@ describe('staged pick · adversarial edge cases', () => {
     expect((screen.getByRole('button', { name: '发送' }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => {
       fireEvent.keyDown(screen.getByLabelText('消息输入框'), { key: 'Enter' });
+      fireEvent.keyDown(screen.getByLabelText('消息输入框'), { key: 'Enter', ctrlKey: true });
     });
     expect(rpc).not.toHaveBeenCalled();
     expect(useStore.getState().ui.composerPick).not.toBeNull();

@@ -555,6 +555,9 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             rows={1}
             value={text}
             placeholder={placeholder}
+            // Enter inserts a newline (soft keyboards show a return key, not Send/Go);
+            // sending is via the Send button or the Ctrl/Cmd+Enter desktop shortcut.
+            enterKeyHint="enter"
             onChange={(e) => {
               caretEndRef.current = false;
               setText(e.target.value);
@@ -573,7 +576,8 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
                   return;
                 }
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              // Plain Enter / Shift+Enter keep the native textarea behavior (insert a newline).
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 if (canSend) void send();
               }
@@ -599,7 +603,14 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
           <button type="button" className="k-composer-btn k-composer-mic" aria-label={t('composer.startVoiceAria')} onClick={() => void startRecording()} disabled={busy || !online}>
             <UiIcon name="mic" size={22} />
           </button>
-          <button type="button" className="k-composer-send" aria-label={t('composer.sendAria')} disabled={!canSend} onClick={() => void send()}>
+          <button
+            type="button"
+            className="k-composer-send"
+            aria-label={t('composer.sendAria')}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            disabled={!canSend}
+            onClick={() => void send()}
+          >
             <UiIcon name="send" size={22} />
           </button>
         </div>
