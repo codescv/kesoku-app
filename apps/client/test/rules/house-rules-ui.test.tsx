@@ -422,7 +422,7 @@ describe('HouseRulesModal full interactive flows', () => {
     await waitFor(() => {
       expect(rpc).toHaveBeenLastCalledWith(
         'rules.update',
-        { session_id: 's1', action: 'update', rule_id: 'R1', text: '绝不剧透', scope: 'global', force_revive: true },
+        { session_id: 's1', action: 'update', rule_id: 'R1', text: '绝不剧透', force_revive: true },
         { session_id: 's1' },
       );
     });
@@ -493,5 +493,209 @@ describe('HouseRulesModal full interactive flows', () => {
     // Switch live to Japanese
     act(() => setUiLanguage('ja'));
     expect(modal.textContent).toContain('ハウスルール');
+  });
+
+  it('P1-1: resets draft/scope/busy on session switch and ignores stale in-flight responses from prior session', async () => {
+    const now = Date.now() / 1000;
+    useStore.setState({
+      ...initialState(),
+      conn: { status: 'online', engineOnline: true, latencyMs: 10, deviceId: 'dev_1' },
+      currentSessionId: 'sA',
+      sessions: {
+        sA: { session_id: 'sA', title: 'A', role: 'asuka', mode_id: 'trpg', chatbot_id: 'app', updated_at: now } as never,
+        sB: { session_id: 'sB', title: 'B', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now } as never,
+      },
+      stateFiles: {
+        sA: {
+          'game/games.json': [{ id: 'g1', game: 'trpg', active: true }],
+          'game/rules.json': { counter: 0, rules: [] },
+        },
+        sB: {
+          'game/games.json': [],
+          'game/rules.json': { counter: 0, rules: [] },
+        },
+      },
+    });
+
+    let rejectA!: (err: unknown) => void;
+    const rpc = vi.fn((_type: string, payload: Record<string, unknown>) => {
+      if (payload.session_id === 'sA') {
+        return new Promise((_res, rej) => {
+          rejectA = rej;
+        });
+      }
+      const added: RuleRecord = {
+        id: 'R1',
+        version: 1,
+        scope: String(payload.scope ?? 'global'),
+        status: 'active',
+        text: String(payload.text ?? ''),
+      };
+      return Promise.resolve(
+        makeEnvelope('rules.update.result', {
+          ok: true,
+          session_id: 'sB',
+          action: 'add',
+          rule: added,
+          rules: [added],
+          counter: 1,
+        }),
+      );
+    });
+    __test.setSocket({ send: vi.fn(), rpc } as unknown as KesokuSocket);
+
+    const { rerender } = render(<HouseRulesModal open sessionId="sA" modeId="trpg" onClose={() => {}} />);
+
+    // Pick trpg scope and start an in-flight add in session A
+    fireEvent.change(screen.getByTestId('rules-add-scope'), { target: { value: 'trpg' } });
+    expect(screen.getByTestId('rules-add-scope-hint')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('rules-add-textarea'), { target: { value: 'A的草稿' } });
+    fireEvent.click(screen.getByTestId('rules-add-submit'));
+
+    // Switch modal to session B while A's request is still in flight
+    rerender(<HouseRulesModal open sessionId="sB" modeId="chat" onClose={() => {}} />);
+
+    const taB = screen.getByTestId('rules-add-textarea') as HTMLTextAreaElement;
+    const scopeB = screen.getByTestId('rules-add-scope') as HTMLSelectElement;
+    expect(taB.value).toBe('');
+    expect(taB.disabled).toBe(false);
+    expect(scopeB.value).toBe('global');
+
+    // Type a draft in B, then settle A's stale request with RULE_TOMBSTONE_CONFLICT
+    fireEvent.change(taB, { target: { value: 'B的新规则' } });
+    await act(async () => {
+      rejectA(
+        new RpcError('RULE_TOMBSTONE_CONFLICT', 'stale A conflict', {
+          tombstone_id: 'R9',
+          tombstone_text: 'A的旧墓碑',
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    // B must NOT show A's conflict banner and must keep B's draft intact
+    expect(screen.queryByTestId('rules-add-conflict')).toBeNull();
+    expect(taB.value).toBe('B的新规则');
+
+    // Submitting in B sends scope:'global', NEVER leaked scope:'trpg'
+    fireEvent.click(screen.getByTestId('rules-add-submit'));
+    await waitFor(() => {
+      expect(rpc).toHaveBeenLastCalledWith(
+        'rules.update',
+        { session_id: 'sB', action: 'add', text: 'B的新规则', scope: 'global' },
+        { session_id: 'sB' },
+      );
+    });
+  });
+
+  it('P1-2: marks inactive-scope rules, excludes them from TopBar/Modal badge counts, and hides stopped game scopes', () => {
+    const now = Date.now() / 1000;
+    const rules: RuleRecord[] = [
+      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '通用规则' },
+      { id: 'R2', version: 1, scope: 'trpg', status: 'active', text: '已停止的跑团规则' },
+    ];
+    useStore.setState({
+      ...initialState(),
+      conn: { status: 'online', engineOnline: true, latencyMs: 10, deviceId: 'dev_1' },
+      currentSessionId: 's1',
+      sessions: {
+        s1: { session_id: 's1', title: '测试', role: 'asuka', mode_id: 'trpg', chatbot_id: 'app', updated_at: now } as never,
+      },
+      stateFiles: {
+        s1: {
+          // trpg instance stopped!
+          'game/games.json': [{ id: 'g1', game: 'trpg', active: false }],
+          'game/rules.json': { counter: 2, rules },
+        },
+      },
+      ui: { ...initialState().ui, launchpad: false, screen: 'chat' },
+    });
+
+    render(
+      <>
+        <TopBar sessionId="s1" modeId="trpg" onMenu={() => {}} showMenu={false} />
+        <HouseRulesSection sessionId="s1" modeId="trpg" />
+        <HouseRulesModal open sessionId="s1" modeId="trpg" onClose={() => {}} />
+      </>,
+    );
+
+    // Only R1 (global) is currently visible -> count is 1 across TopBar, Section, and Modal
+    expect(screen.getByTestId('topbar-rules-count').textContent).toBe('1');
+    expect(screen.getByTestId('house-rules-section-count').textContent).toBe('1');
+    expect(screen.getByTestId('house-rules-active-count').textContent).toBe('1 条生效');
+
+    // R2 is clearly marked inactive in both Section and Modal, yet still editable/retirable
+    expect(screen.getByTestId('house-rules-section-inactive-R2')).toBeTruthy();
+    expect(screen.getByTestId('rule-inactive-scope-R2')).toBeTruthy();
+    expect(screen.getByTestId('rule-edit-R2')).toBeTruthy();
+    expect(screen.getByTestId('rule-retire-R2')).toBeTruthy();
+
+    // Add scope dropdown must NOT offer stopped 'trpg'
+    const options = Array.from((screen.getByTestId('rules-add-scope') as HTMLSelectElement).options).map((o) => o.value);
+    expect(options).toEqual(['global']);
+  });
+
+  it('P2 #2 & #9: omits unchanged non-ASCII scope on inline edit and renders retire confirm box below rule text', async () => {
+    const r1: RuleRecord = { id: 'R1', version: 1, scope: '自定义范围', status: 'active', text: '旧文案' };
+    seedSession([r1], { modeId: 'chat' });
+    const updated: RuleRecord = { ...r1, version: 2, text: '新文案' };
+    const rpc = mockRpc(() => ({
+      ok: true,
+      session_id: 's1',
+      action: 'update',
+      rule: updated,
+      rules: [updated],
+      counter: 1,
+    }));
+
+    render(<HouseRulesModal open sessionId="s1" modeId="chat" onClose={() => {}} />);
+
+    // Verify retire confirm box renders AFTER rule text
+    fireEvent.click(screen.getByTestId('rule-retire-R1'));
+    const card = screen.getByTestId('rule-card-R1');
+    const ruleTextEl = card.querySelector('.kr-rule-text')!;
+    const retireBoxEl = screen.getByTestId('rule-retire-box-R1');
+    expect(Boolean(ruleTextEl.compareDocumentPosition(retireBoxEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    // Edit text only without changing non-ASCII scope -> payload must omit `scope`
+    fireEvent.click(screen.getByTestId('rule-edit-R1'));
+    fireEvent.change(screen.getByTestId('rule-edit-textarea-R1'), { target: { value: '新文案' } });
+    fireEvent.click(screen.getByTestId('rule-edit-save-R1'));
+
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith(
+        'rules.update',
+        { session_id: 's1', action: 'update', rule_id: 'R1', text: '新文案' },
+        { session_id: 's1' },
+      );
+    });
+  });
+
+  it('P2 #1: Shell closes HouseRulesModal when currentSessionId switches to another session', () => {
+    const now = Date.now() / 1000;
+    useStore.setState({
+      ...initialState(),
+      conn: { status: 'online', engineOnline: true, latencyMs: 10, deviceId: 'dev_1' },
+      personas: [{ role_id: 'asuka', display_name: '飞鸟', tagline: '同伴', builtin: true, avatar_rev: 0 }] as never,
+      currentSessionId: 's1',
+      sessions: {
+        s1: { session_id: 's1', title: 'S1', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now } as never,
+        s2: { session_id: 's2', title: 'S2', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now } as never,
+      },
+      stateFiles: {
+        s1: { 'game/rules.json': { counter: 0, rules: [] } },
+        s2: { 'game/rules.json': { counter: 0, rules: [] } },
+      },
+      ui: { ...initialState().ui, launchpad: false, screen: 'chat' },
+    });
+
+    render(<Shell />);
+    fireEvent.click(screen.getByTestId('topbar-rules-btn'));
+    expect(screen.getByTestId('house-rules-modal')).toBeTruthy();
+
+    act(() => {
+      useStore.setState({ currentSessionId: 's2' });
+    });
+    expect(screen.queryByTestId('house-rules-modal')).toBeNull();
   });
 });

@@ -18,6 +18,10 @@ export function utf8ByteLength(str: string): number {
   return encoder.encode(str).length;
 }
 
+export function isValidRuleScope(scope: string): boolean {
+  return SCOPE_RE.test(scope);
+}
+
 export interface ParsedHouseRules {
   counter: number;
   all: RuleRecord[];
@@ -148,10 +152,72 @@ function isInstanceActive(rec: Record<string, unknown>): boolean {
   return true;
 }
 
+/** True when `game/games.json` (or `game/instances.json`) has been materialized in `stateFiles`. */
+export function hasGamesManifest(stateFiles: Record<string, unknown> | undefined | null): boolean {
+  if (!stateFiles) return false;
+  return (
+    (GAMES_FILE in stateFiles && stateFiles[GAMES_FILE] !== undefined && stateFiles[GAMES_FILE] !== null) ||
+    (INSTANCES_FILE in stateFiles && stateFiles[INSTANCES_FILE] !== undefined && stateFiles[INSTANCES_FILE] !== null)
+  );
+}
+
+function getActiveInstances(stateFiles: Record<string, unknown> | undefined | null): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  // Read `game/games.json` first (engine truth), plus `game/instances.json` if present.
+  for (const key of [GAMES_FILE, INSTANCES_FILE]) {
+    const records = collectInstanceRecords(stateFiles?.[key]);
+    for (const rec of records) {
+      if (isInstanceActive(rec)) out.push(rec);
+    }
+  }
+  return out;
+}
+
 /**
- * Extract valid, deduplicated rule scopes for the session:
- * `'global'` first, followed by active instance game names (`game/instances.json` & `game/games.json`),
- * the current non-chat `modeId`, and any scopes already referenced by existing rules.
+ * Mirror `band`'s `active_scope_keys(staging_dir)` 1:1:
+ * `'global'` plus every active instance's `game`, `short`, and `id` from `game/games.json`.
+ * Falls back to `modeId` (when non-chat) ONLY when no games manifest exists yet (deferred start before turn 1).
+ */
+export function getVisibleScopeKeys(
+  stateFiles: Record<string, unknown> | undefined | null,
+  modeId?: ModeId | string | null,
+): Set<string> {
+  const keys = new Set<string>(['global']);
+  const manifestPresent = hasGamesManifest(stateFiles);
+  for (const rec of getActiveInstances(stateFiles)) {
+    for (const field of ['game', 'short', 'id'] as const) {
+      const val = typeof rec[field] === 'string' ? (rec[field] as string).trim() : '';
+      if (val) keys.add(val);
+    }
+  }
+  if (!manifestPresent && modeId && modeId !== 'chat' && SCOPE_RE.test(modeId)) {
+    keys.add(modeId);
+  }
+  return keys;
+}
+
+/** True when `rule.scope` is currently rendered into `context/50-rules.md` by the engine. */
+export function isRuleScopeVisible(rule: Pick<RuleRecord, 'scope'>, visibleScopes: ReadonlySet<string>): boolean {
+  const sc = (rule.scope || 'global').trim() || 'global';
+  return visibleScopes.has(sc);
+}
+
+/** Count active rules whose scope is currently visible (matches what the engine injects). */
+export function countVisibleActiveRules(
+  stateFiles: Record<string, unknown> | undefined | null,
+  modeId?: ModeId | string | null,
+): number {
+  const { active } = parseHouseRules(stateFiles);
+  if (!active.length) return 0;
+  const visible = getVisibleScopeKeys(stateFiles, modeId);
+  return active.filter((r) => isRuleScopeVisible(r, visible)).length;
+}
+
+/**
+ * Extract valid, deduplicated rule scopes for the dropdown:
+ * `'global'` first, followed by active instance game names (`game/games.json` & `game/instances.json`),
+ * falling back to `modeId` ONLY when no games manifest exists yet (so stopped games are never offered).
+ * When `existingRules` is supplied, valid scopes referenced by those rules are appended.
  */
 export function extractAvailableScopes(
   stateFiles: Record<string, unknown> | undefined | null,
@@ -169,15 +235,12 @@ export function extractAvailableScopes(
     out.push(s);
   };
 
-  for (const key of [INSTANCES_FILE, GAMES_FILE]) {
-    const records = collectInstanceRecords(stateFiles?.[key]);
-    for (const rec of records) {
-      if (!isInstanceActive(rec)) continue;
-      add(rec.game ?? rec.name ?? rec.short);
-    }
+  const manifestPresent = hasGamesManifest(stateFiles);
+  for (const rec of getActiveInstances(stateFiles)) {
+    add(rec.game ?? rec.short ?? rec.name);
   }
 
-  if (modeId && modeId !== 'chat') {
+  if (!manifestPresent && modeId && modeId !== 'chat') {
     add(modeId);
   }
 

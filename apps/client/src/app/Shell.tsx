@@ -68,14 +68,14 @@ function Inspector({ panel, sessionId, modeId, readOnly }: { panel: InspectorPan
   if (panel.kind === 'notes')
     return (
       <>
-        {sessionId && <HouseRulesSection sessionId={sessionId} stateFiles={stateFiles} readOnly={readOnly} embedded />}
+        {sessionId && <HouseRulesSection sessionId={sessionId} stateFiles={stateFiles} modeId={modeId} readOnly={readOnly} embedded />}
         <NotesPanel embedded />
       </>
     );
   if (panel.kind === 'memory' || panel.kind === 'persona')
     return (
       <>
-        {sessionId && <HouseRulesSection sessionId={sessionId} stateFiles={stateFiles} readOnly={readOnly} embedded />}
+        {sessionId && <HouseRulesSection sessionId={sessionId} stateFiles={stateFiles} modeId={modeId} readOnly={readOnly} embedded />}
         <MemoryPanel embedded />
       </>
     );
@@ -733,6 +733,14 @@ export function Shell() {
     actions.setUi({ inspector: null });
   }, [modeId, sid]);
 
+  // Close House Rules modal if the active session switches away from the modal's session.
+  useEffect(() => {
+    const curModal = useStore.getState().ui.houseRulesModal;
+    if (curModal && curModal.sessionId !== sid) {
+      actions.setUi({ houseRulesModal: null });
+    }
+  }, [sid]);
+
   // Expand the mobile ModeHud whenever session, mode, or a new streaming turn starts.
   useEffect(() => {
     setHudCollapsed(false);
@@ -873,6 +881,19 @@ export function Shell() {
 
   const inspectorPanel = ui.inspector ?? defaultInspector(modeId);
 
+  // Derive HouseRulesModal props strictly from the modal's own sessionId.
+  const modalSessionId = ui.houseRulesModal?.sessionId ?? null;
+  const modalSession = useStore((s) => (modalSessionId ? s.sessions[modalSessionId] : undefined));
+  const modalOrigin = useStore((s) => (modalSessionId ? s.origin[modalSessionId] : undefined));
+  const modalTakenOver = useStore((s) => (modalSessionId ? s.takenOver[modalSessionId] : false));
+  const modalStateFiles = useStore((s) => (modalSessionId ? s.stateFiles[modalSessionId] : undefined)) ?? EMPTY;
+  const modalForeign = !!modalOrigin && modalOrigin !== 'app' && (modalSession?.chatbot_id ?? 'app') !== 'app';
+  const modalReadOnly = modalForeign && !modalTakenOver;
+  const modalActive = useMemo(() => detectActiveMode(modalStateFiles), [modalStateFiles]);
+  const modalHasGames = 'game/games.json' in modalStateFiles;
+  const modalFallbackMode = normalizeModeId(modalSession?.mode_id) ?? 'chat';
+  const modalModeId: ModeId = modalForeign ? 'chat' : modalActive.modeId !== 'chat' || modalHasGames ? modalActive.modeId : modalFallbackMode;
+
   const hasActiveOverlay = Boolean(panelSheet || ui.sessionNotesId || ui.houseRulesModal || hasOverlay);
 
   return (
@@ -928,11 +949,11 @@ export function Shell() {
       </Sheet>
       <SessionNotesSheet sessionId={ui.sessionNotesId} onClose={() => actions.setUi({ sessionNotesId: null })} />
       <HouseRulesModal
-        open={Boolean(ui.houseRulesModal)}
-        sessionId={ui.houseRulesModal?.sessionId ?? null}
+        open={Boolean(modalSessionId)}
+        sessionId={modalSessionId}
         focusRuleId={ui.houseRulesModal?.focusRuleId}
-        modeId={modeId}
-        readOnly={sessionReadOnly}
+        modeId={modalModeId}
+        readOnly={modalReadOnly}
         onClose={() => actions.setUi({ houseRulesModal: null })}
       />
       <Overlays sessionId={sid} modeId={modeId} />

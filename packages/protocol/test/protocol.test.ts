@@ -648,6 +648,9 @@ describe('house rules frames (rules.update)', () => {
     expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'pin', rule_id: 'R1', pinned: true })?.ok).toBe(true);
     expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'pin', rule_id: 'R1', pinned: false })?.ok).toBe(true);
     expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'pin', pinned: true })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'pin', rule_id: 'R1', text: 'bad' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'retire', rule_id: 'R1', text: 'bad' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'revive', rule_id: 'R1', force_revive: true })?.ok).toBe(false);
   });
 
   it('validates RuleRecordSchema and rules.update.result payloads', () => {

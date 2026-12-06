@@ -1432,6 +1432,8 @@ export const en = {
   'rules.empty': 'No active house rules yet. Add one below to steer style, pacing, or table rules.',
   'rules.scopeLabel': 'Scope',
   'rules.scopeGlobal': 'Session-wide',
+  'rules.scopeInactive': 'Scope inactive',
+  'rules.gameScopeHint': 'Game-scoped rules apply only while this game is active and are cleared when it stops.',
   'rules.addTitle': 'Add Rule',
   'rules.addPlaceholder': 'e.g. Keep each reply under two paragraphs, or state difficulty before checks…',
   'rules.addSubmit': 'Add',

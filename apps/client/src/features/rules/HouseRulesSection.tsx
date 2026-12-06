@@ -1,13 +1,16 @@
 import { useMemo } from 'react';
+import type { ModeId } from '@kesoku/protocol';
 import { UiIcon, useLocale, useT } from '@kesoku/ui';
 import { actions, useStore } from '../../lib/store';
-import { formatScopeLabel, parseHouseRules } from './rulesModel';
+import { formatScopeLabel, getVisibleScopeKeys, isRuleScopeVisible, parseHouseRules } from './rulesModel';
 import './rules.css';
 
 export interface HouseRulesSectionProps {
   sessionId: string;
   /** Optional explicit state files (falls back to live store `stateFiles[sessionId]`). */
   stateFiles?: Record<string, unknown>;
+  /** Optional explicit mode id (falls back to store `sessions[sessionId]?.mode_id`). */
+  modeId?: ModeId | string | null;
   readOnly?: boolean;
   /** Extra outer margin when mounted directly in the desktop right workbench column. */
   embedded?: boolean;
@@ -22,6 +25,7 @@ export interface HouseRulesSectionProps {
 export function HouseRulesSection({
   sessionId,
   stateFiles: stateFilesProp,
+  modeId: modeIdProp,
   readOnly = false,
   embedded = false,
   onOpen,
@@ -29,9 +33,16 @@ export function HouseRulesSection({
   const tr = useT();
   const locale = useLocale();
   const storeFiles = useStore((s) => (stateFilesProp === undefined ? s.stateFiles[sessionId] : undefined));
+  const storeModeId = useStore((s) => (modeIdProp === undefined ? s.sessions[sessionId]?.mode_id : undefined));
   const files = stateFilesProp ?? storeFiles;
+  const effectiveModeId = modeIdProp ?? storeModeId ?? null;
 
   const { active, retired } = useMemo(() => parseHouseRules(files), [files]);
+  const visibleScopes = useMemo(() => getVisibleScopeKeys(files, effectiveModeId), [files, effectiveModeId]);
+  const visibleActiveCount = useMemo(
+    () => active.filter((r) => isRuleScopeVisible(r, visibleScopes)).length,
+    [active, visibleScopes],
+  );
 
   const handleOpen = (focusRuleId?: string) => {
     if (onOpen) {
@@ -52,9 +63,9 @@ export function HouseRulesSection({
           <UiIcon name="scroll" size={16} />
           <span>{tr('rules.title')}</span>
         </span>
-        {active.length > 0 && (
+        {visibleActiveCount > 0 && (
           <span className="kr-sec-cnt" data-testid="house-rules-section-count">
-            {active.length}
+            {visibleActiveCount}
           </span>
         )}
         {(active.length > 0 || retired.length > 0 || !readOnly) && (
@@ -72,29 +83,41 @@ export function HouseRulesSection({
 
       {active.length > 0 ? (
         <div className="kr-sec-list" data-testid="house-rules-section-list">
-          {active.map((rule) => (
-            <button
-              key={rule.id}
-              type="button"
-              className={'kr-sec-item' + (rule.pinned ? ' is-pinned' : '')}
-              data-testid={`house-rules-section-item-${rule.id}`}
-              aria-label={tr('rules.clickItemAria', { id: rule.id, text: rule.text })}
-              onClick={() => handleOpen(rule.id)}
-            >
-              <span className="kr-sec-meta">
-                {rule.pinned && (
-                  <span className="kr-sec-pin" aria-label={tr('rules.pinnedBadge')}>
-                    <UiIcon name="pin" size={12} />
-                  </span>
-                )}
-                <span className="kr-id-pill">{rule.id}</span>
-                {rule.scope && rule.scope !== 'global' && (
-                  <span className="kr-scope-pill">{formatScopeLabel(rule.scope, locale)}</span>
-                )}
-              </span>
-              <span className="kr-sec-txt">{rule.text}</span>
-            </button>
-          ))}
+          {active.map((rule) => {
+            const scopeVisible = isRuleScopeVisible(rule, visibleScopes);
+            return (
+              <button
+                key={rule.id}
+                type="button"
+                className={
+                  'kr-sec-item' +
+                  (rule.pinned ? ' is-pinned' : '') +
+                  (!scopeVisible ? ' is-inactive-scope' : '')
+                }
+                data-testid={`house-rules-section-item-${rule.id}`}
+                aria-label={tr('rules.clickItemAria', { id: rule.id, text: rule.text })}
+                onClick={() => handleOpen(rule.id)}
+              >
+                <span className="kr-sec-meta">
+                  {rule.pinned && (
+                    <span className="kr-sec-pin" aria-label={tr('rules.pinnedBadge')}>
+                      <UiIcon name="pin" size={12} />
+                    </span>
+                  )}
+                  <span className="kr-id-pill">{rule.id}</span>
+                  {rule.scope && rule.scope !== 'global' && (
+                    <span className="kr-scope-pill">{formatScopeLabel(rule.scope, locale)}</span>
+                  )}
+                  {!scopeVisible && (
+                    <span className="kr-inactive-pill" data-testid={`house-rules-section-inactive-${rule.id}`}>
+                      {tr('rules.scopeInactive')}
+                    </span>
+                  )}
+                </span>
+                <span className="kr-sec-txt">{rule.text}</span>
+              </button>
+            );
+          })}
         </div>
       ) : !readOnly ? (
         <button

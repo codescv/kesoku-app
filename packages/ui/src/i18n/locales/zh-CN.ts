@@ -1434,6 +1434,8 @@ export const zhCN = {
   'rules.empty': '当前还没有生效中的房规。在下方添加一条，即可约束叙事风格、节奏或玩法约定。',
   'rules.scopeLabel': '生效范围',
   'rules.scopeGlobal': '本局通用',
+  'rules.scopeInactive': '暂未生效',
+  'rules.gameScopeHint': '局内限定房规仅在对应玩法进行中生效，玩法结束时会自动清理。',
   'rules.addTitle': '添加房规',
   'rules.addPlaceholder': '例如：每次回复控制在两段以内、关键检定前先说明难度…',
   'rules.addSubmit': '添加',

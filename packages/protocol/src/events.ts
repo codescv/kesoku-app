@@ -190,6 +190,12 @@ export const ClientToEngine = {
       if (val.pinned !== undefined && val.action !== 'pin') {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['pinned'], message: 'pinned is only valid for pin' });
       }
+      if (val.text !== undefined && (val.action === 'retire' || val.action === 'pin')) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['text'], message: `text is not valid for ${val.action}` });
+      }
+      if (val.force_revive !== undefined && val.action !== 'add' && val.action !== 'update') {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['force_revive'], message: 'force_revive is only valid for add or update' });
+      }
     }),
   'model.set': z.object({ session_id: sid, llm_override: LlmOverrideSchema.nullable() }),
   'role.set': z.object({ session_id: sid, role: z.string().min(1).max(32) }),
@@ -464,6 +470,7 @@ export const EngineToClient = {
       counter: z.number().int().nonnegative(),
       duplicate: z.boolean().optional(),
       revived: z.boolean().optional(),
+      already_active: z.boolean().optional(),
       similar_tombstone: z.object({ id: z.string(), text: z.string() }).nullable().optional(),
     })
     .passthrough(),

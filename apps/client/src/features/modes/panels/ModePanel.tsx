@@ -2561,7 +2561,15 @@ function ModePanelInner({ panel, stateFiles, modePrefs, modeDefaults, ctx, readO
   return (
     <>
       {content}
-      {ctx.sessionId && <HouseRulesSection sessionId={ctx.sessionId} stateFiles={sf} readOnly={readOnly} embedded />}
+      {ctx.sessionId && (
+        <HouseRulesSection
+          sessionId={ctx.sessionId}
+          stateFiles={sf}
+          modeId={ctx.modeId}
+          readOnly={readOnly}
+          embedded
+        />
+      )}
     </>
   );
 }

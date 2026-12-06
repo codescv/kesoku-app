@@ -6,7 +6,7 @@ import { kvSet } from '../lib/db';
 import { actions, DEFAULT_SETTINGS, useStore } from '../lib/store';
 import { useAvatarUrl } from '../features/persona/avatar';
 import { fallbackRoleId, roleAvatarRef, roleFallbackName, sortRoles } from '../features/persona/model';
-import { parseHouseRules } from '../features/rules/rulesModel';
+import { countVisibleActiveRules } from '../features/rules/rulesModel';
 import { selectHasActiveWorkout, useWorkoutStore } from '../features/workout/store';
 import '../features/rules/rules.css';
 
@@ -198,7 +198,7 @@ export function TopBar({ sessionId, modeId, nestedTitle, onMenu, showMenu }: { s
   const screen = useStore((s) => s.ui.screen);
   const stateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined));
   const hasActiveWorkout = useWorkoutStore(selectHasActiveWorkout);
-  const activeRuleCount = sessionId ? parseHouseRules(stateFiles).active.length : 0;
+  const activeRuleCount = sessionId ? countVisibleActiveRules(stateFiles, modeId) : 0;
   return (
     <header className="k-topbar" style={{ ['--mode' as string]: modeMeta(modeId).color }}>
       {showMenu ? (

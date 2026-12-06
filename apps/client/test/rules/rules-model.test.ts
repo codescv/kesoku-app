@@ -6,9 +6,12 @@ import { actions, initialState, useStore } from '../../src/lib/store';
 import { KesokuSocket, RpcError } from '../../src/lib/ws';
 import {
   RULE_TEXT_MAX_BYTES,
+  countVisibleActiveRules,
   extractAvailableScopes,
   extractTombstoneConflict,
   formatScopeLabel,
+  getVisibleScopeKeys,
+  isRuleScopeVisible,
   parseHouseRules,
   utf8ByteLength,
 } from '../../src/features/rules';
@@ -77,12 +80,16 @@ describe('rulesModel', () => {
     expect(parsed.retired[0]?.retire_reason).toBe('不再适用');
   });
 
-  it('extracts available scopes from instances.json, games.json, modeId, and existing rules without duplicates', () => {
+  it('extracts available scopes strictly aligned with band active_scope_keys (no ghost modeId when games.json exists)', () => {
     const existing: RuleRecord[] = [
       { id: 'R1', version: 1, scope: 'custom_table', status: 'active', text: 'x' },
     ];
+    // When game/games.json or game/instances.json exists, modeId ('galgame') is NOT injected unless active in manifest.
     const scopes = extractAvailableScopes(
       {
+        'game/games.json': {
+          instances: [{ id: 'g1', game: 'story_theater', short: 'theater', active: true }],
+        },
         'game/instances.json': [
           { id: 'i1', game: 'trpg', active: true },
           { id: 'i2', game: 'retired_game', active: false },
@@ -90,22 +97,53 @@ describe('rulesModel', () => {
           { id: 'i4', game: 'stopped_game', status: 'stopped' },
           { id: 'i5', game: 'bad scope!', active: true },
         ],
-        'game/games.json': {
-          instances: [{ id: 'g1', game: 'story_theater', active: true }],
-        },
       },
       'galgame',
       existing,
     );
-    expect(scopes).toEqual(['global', 'trpg', 'story_theater', 'galgame', 'custom_table']);
+    expect(scopes).toEqual(['global', 'story_theater', 'trpg', 'custom_table']);
+
+    // Stopped game in games.json must NOT be offered even when modeId still reports 'trpg'
+    const stoppedFiles = {
+      'game/games.json': [{ id: 'g1', game: 'trpg', short: 'trpg', active: false }],
+      'game/rules.json': {
+        counter: 2,
+        rules: [
+          { id: 'R1', version: 1, scope: 'global', status: 'active', text: '全局' },
+          { id: 'R2', version: 1, scope: 'trpg', status: 'active', text: '已停止的跑团规则' },
+        ],
+      },
+    };
+    expect(extractAvailableScopes(stoppedFiles, 'trpg')).toEqual(['global']);
+    const visible = getVisibleScopeKeys(stoppedFiles, 'trpg');
+    expect(visible.has('global')).toBe(true);
+    expect(visible.has('trpg')).toBe(false);
+    expect(isRuleScopeVisible({ scope: 'trpg' }, visible)).toBe(false);
+    expect(countVisibleActiveRules(stoppedFiles, 'trpg')).toBe(1);
+
+    // Active instance exposes game, short, and id in getVisibleScopeKeys (1:1 with band active_scope_keys)
+    const activeFiles = {
+      'game/games.json': [{ id: 'inst_42', game: 'frontier_trpg', short: 'trpg', active: true }],
+    };
+    const activeVisible = getVisibleScopeKeys(activeFiles, 'trpg');
+    expect(activeVisible.has('frontier_trpg')).toBe(true);
+    expect(activeVisible.has('trpg')).toBe(true);
+    expect(activeVisible.has('inst_42')).toBe(true);
+
+    // Before games.json exists (deferred mode start), non-chat modeId is offered as fallback
+    expect(extractAvailableScopes({}, 'trpg')).toEqual(['global', 'trpg']);
+    expect(getVisibleScopeKeys({}, 'trpg').has('trpg')).toBe(true);
 
     // Map-shaped instances.json is also supported
-    const mapScopes = extractAvailableScopes({
-      'game/instances.json': {
-        a: { game: 'jp_classroom', status: 'active' },
-        b: { game: 'old_mode', status: 'ended' },
+    const mapScopes = extractAvailableScopes(
+      {
+        'game/instances.json': {
+          a: { game: 'jp_classroom', status: 'active' },
+          b: { game: 'old_mode', status: 'ended' },
+        },
       },
-    }, 'chat');
+      'chat',
+    );
     expect(mapScopes).toEqual(['global', 'jp_classroom']);
   });
 

@@ -1434,6 +1434,8 @@ export const ja = {
   'rules.empty': '有効なハウスルールはまだありません。下から追加して、語り口や進行、卓のルールを指定できます。',
   'rules.scopeLabel': '適用範囲',
   'rules.scopeGlobal': 'セッション共通',
+  'rules.scopeInactive': '現在対象外',
+  'rules.gameScopeHint': 'ゲーム限定のルールはそのゲーム進行中のみ有効で、終了時に自動的に削除されます。',
   'rules.addTitle': 'ルールを追加',
   'rules.addPlaceholder': '例：返信は2段落以内に収める、判定前に難易度を明示する…',
   'rules.addSubmit': '追加',

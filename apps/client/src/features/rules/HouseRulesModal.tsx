@@ -21,7 +21,9 @@ import {
   extractAvailableScopes,
   extractTombstoneConflict,
   formatScopeLabel,
+  getVisibleScopeKeys,
   isImeEvent,
+  isRuleScopeVisible,
   parseHouseRules,
   utf8ByteLength,
   type TombstoneConflict,
@@ -63,8 +65,13 @@ export function HouseRulesModal({
   const storeStreaming = useStore((s) => Boolean(sessionId && s.previews[sessionId] && !s.previews[sessionId]?.interrupted));
   const isStreaming = isStreamingProp ?? storeStreaming;
 
-  const { active, retired, all } = useMemo(() => parseHouseRules(stateFiles), [stateFiles]);
-  const scopes = useMemo(() => extractAvailableScopes(stateFiles, modeId, all), [stateFiles, modeId, all]);
+  const { active, retired } = useMemo(() => parseHouseRules(stateFiles), [stateFiles]);
+  const visibleScopes = useMemo(() => getVisibleScopeKeys(stateFiles, modeId), [stateFiles, modeId]);
+  const addScopes = useMemo(() => extractAvailableScopes(stateFiles, modeId), [stateFiles, modeId]);
+  const visibleActiveCount = useMemo(
+    () => active.filter((r) => isRuleScopeVisible(r, visibleScopes)).length,
+    [active, visibleScopes],
+  );
 
   // Add form state
   const [addText, setAddText] = useState('');
@@ -88,11 +95,31 @@ export function HouseRulesModal({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
+  const sessionIdRef = useRef<string | null>(sessionId);
+  sessionIdRef.current = sessionId;
   const backdropDownRef = useRef(false);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Reset transient modal state on open or session change.
+  // Always reset all draft, scope, busy, and transient state when the target session changes.
+  useEffect(() => {
+    setAddText('');
+    setAddScope('global');
+    setAddConflict(null);
+    setEditingId(null);
+    setEditText('');
+    setEditScope('global');
+    setEditConflict(null);
+    setRetiringId(null);
+    setRetireReason('');
+    setShowRetired(false);
+    setSimilarNotice(null);
+    setErrorText(null);
+    setBusyKey(null);
+    setHighlightedId(null);
+  }, [sessionId]);
+
+  // Reset transient modal state on open or focus change.
   useEffect(() => {
     if (!open) return;
     setEditingId(null);
@@ -105,8 +132,17 @@ export function HouseRulesModal({
     setSimilarNotice(null);
     setErrorText(null);
     setShowRetired(false);
+    setBusyKey(null);
     setHighlightedId(focusRuleId ?? null);
-  }, [open, sessionId, focusRuleId]);
+  }, [open, focusRuleId]);
+
+  // Clamp addScope whenever available scopes change (e.g. a game stops while modal is open).
+  const effectiveAddScope = addScopes.includes(addScope) ? addScope : 'global';
+  useEffect(() => {
+    if (addScope !== effectiveAddScope) {
+      setAddScope(effectiveAddScope);
+    }
+  }, [addScope, effectiveAddScope]);
 
   // Scroll focused rule card into view when opened via a preview item.
   useEffect(() => {
@@ -171,21 +207,24 @@ export function HouseRulesModal({
 
   const submitAdd = useCallback(
     async (forceRevive = false) => {
-      if (!sessionId || readOnly || busyKey) return;
+      const reqSessionId = sessionId;
+      if (!reqSessionId || readOnly || busyKey) return;
       const text = addText.trim();
       const bytes = utf8ByteLength(text);
       if (!text || bytes > RULE_TEXT_MAX_BYTES) return;
+      const targetScope = addScopes.includes(addScope) ? addScope : 'global';
       setBusyKey('add');
       setErrorText(null);
       setAddConflict(null);
       try {
         const res = await kesoku.rulesUpdate({
-          session_id: sessionId,
+          session_id: reqSessionId,
           action: 'add',
           text,
-          scope: addScope || 'global',
+          scope: targetScope,
           ...(forceRevive ? { force_revive: true } : {}),
         });
+        if (sessionIdRef.current !== reqSessionId) return;
         setAddText('');
         setAddScope('global');
         setAddConflict(null);
@@ -200,6 +239,7 @@ export function HouseRulesModal({
           actions.toast(tr('rules.addedToast', { id: res.rule.id }));
         }
       } catch (err) {
+        if (sessionIdRef.current !== reqSessionId) return;
         const conflict = extractTombstoneConflict(err);
         if (conflict) {
           setAddConflict(conflict);
@@ -209,10 +249,12 @@ export function HouseRulesModal({
           actions.toast(tr('rules.opFailed'), 'error');
         }
       } finally {
-        setBusyKey(null);
+        if (sessionIdRef.current === reqSessionId) {
+          setBusyKey(null);
+        }
       }
     },
-    [sessionId, readOnly, busyKey, addText, addScope, tr],
+    [sessionId, readOnly, busyKey, addText, addScope, addScopes, tr],
   );
 
   const startEdit = (rule: RuleRecord) => {
@@ -223,7 +265,7 @@ export function HouseRulesModal({
     setErrorText(null);
     setEditingId(rule.id);
     setEditText(rule.text);
-    setEditScope(rule.scope || 'global');
+    setEditScope((rule.scope || 'global').trim() || 'global');
   };
 
   const cancelEdit = () => {
@@ -233,24 +275,29 @@ export function HouseRulesModal({
 
   const submitEdit = useCallback(
     async (rule: RuleRecord, forceRevive = false) => {
-      if (!sessionId || readOnly || busyKey) return;
+      const reqSessionId = sessionId;
+      if (!reqSessionId || readOnly || busyKey) return;
       const text = editText.trim();
       const bytes = utf8ByteLength(text);
-      const nextScope = editScope || 'global';
-      const dirty = text !== rule.text.trim() || nextScope !== (rule.scope || 'global');
+      const origScope = (rule.scope || 'global').trim() || 'global';
+      const editChoices = addScopes.includes(origScope) ? addScopes : [...addScopes, origScope];
+      const nextScope = editChoices.includes(editScope) ? editScope : origScope;
+      const scopeChanged = nextScope !== origScope;
+      const dirty = text !== rule.text.trim() || scopeChanged;
       if (!text || bytes > RULE_TEXT_MAX_BYTES || (!dirty && !forceRevive)) return;
       setBusyKey(`edit:${rule.id}`);
       setErrorText(null);
       setEditConflict(null);
       try {
         const res = await kesoku.rulesUpdate({
-          session_id: sessionId,
+          session_id: reqSessionId,
           action: 'update',
           rule_id: rule.id,
           text,
-          scope: nextScope,
+          ...(scopeChanged ? { scope: nextScope } : {}),
           ...(forceRevive ? { force_revive: true } : {}),
         });
+        if (sessionIdRef.current !== reqSessionId) return;
         setEditingId(null);
         setEditConflict(null);
         if (res.similar_tombstone) {
@@ -258,6 +305,7 @@ export function HouseRulesModal({
         }
         actions.toast(res.revived ? tr('rules.revivedToast', { id: res.rule.id }) : tr('rules.updatedToast', { id: res.rule.id }));
       } catch (err) {
+        if (sessionIdRef.current !== reqSessionId) return;
         const conflict = extractTombstoneConflict(err);
         if (conflict) {
           setEditConflict(conflict);
@@ -267,32 +315,39 @@ export function HouseRulesModal({
           actions.toast(tr('rules.opFailed'), 'error');
         }
       } finally {
-        setBusyKey(null);
+        if (sessionIdRef.current === reqSessionId) {
+          setBusyKey(null);
+        }
       }
     },
-    [sessionId, readOnly, busyKey, editText, editScope, tr],
+    [sessionId, readOnly, busyKey, editText, editScope, addScopes, tr],
   );
 
   const togglePin = useCallback(
     async (rule: RuleRecord) => {
-      if (!sessionId || readOnly || busyKey) return;
+      const reqSessionId = sessionId;
+      if (!reqSessionId || readOnly || busyKey) return;
       const nextPinned = !rule.pinned;
       setBusyKey(`pin:${rule.id}`);
       setErrorText(null);
       try {
         await kesoku.rulesUpdate({
-          session_id: sessionId,
+          session_id: reqSessionId,
           action: 'pin',
           rule_id: rule.id,
           pinned: nextPinned,
         });
+        if (sessionIdRef.current !== reqSessionId) return;
         actions.toast(tr(nextPinned ? 'rules.pinnedToast' : 'rules.unpinnedToast', { id: rule.id }));
       } catch (err) {
+        if (sessionIdRef.current !== reqSessionId) return;
         const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
         setErrorText(msg);
         actions.toast(tr('rules.opFailed'), 'error');
       } finally {
-        setBusyKey(null);
+        if (sessionIdRef.current === reqSessionId) {
+          setBusyKey(null);
+        }
       }
     },
     [sessionId, readOnly, busyKey, tr],
@@ -300,17 +355,19 @@ export function HouseRulesModal({
 
   const confirmRetire = useCallback(
     async (rule: RuleRecord) => {
-      if (!sessionId || readOnly || busyKey) return;
+      const reqSessionId = sessionId;
+      if (!reqSessionId || readOnly || busyKey) return;
       const reason = retireReason.trim();
       setBusyKey(`retire:${rule.id}`);
       setErrorText(null);
       try {
         await kesoku.rulesUpdate({
-          session_id: sessionId,
+          session_id: reqSessionId,
           action: 'retire',
           rule_id: rule.id,
           ...(reason ? { reason } : {}),
         });
+        if (sessionIdRef.current !== reqSessionId) return;
         setRetiringId(null);
         setRetireReason('');
         if (editingId === rule.id) {
@@ -319,11 +376,14 @@ export function HouseRulesModal({
         }
         actions.toast(tr('rules.retiredToast', { id: rule.id }));
       } catch (err) {
+        if (sessionIdRef.current !== reqSessionId) return;
         const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
         setErrorText(msg);
         actions.toast(tr('rules.opFailed'), 'error');
       } finally {
-        setBusyKey(null);
+        if (sessionIdRef.current === reqSessionId) {
+          setBusyKey(null);
+        }
       }
     },
     [sessionId, readOnly, busyKey, retireReason, editingId, tr],
@@ -331,22 +391,27 @@ export function HouseRulesModal({
 
   const reviveRule = useCallback(
     async (rule: RuleRecord) => {
-      if (!sessionId || readOnly || busyKey) return;
+      const reqSessionId = sessionId;
+      if (!reqSessionId || readOnly || busyKey) return;
       setBusyKey(`revive:${rule.id}`);
       setErrorText(null);
       try {
         const res = await kesoku.rulesUpdate({
-          session_id: sessionId,
+          session_id: reqSessionId,
           action: 'revive',
           rule_id: rule.id,
         });
+        if (sessionIdRef.current !== reqSessionId) return;
         actions.toast(tr('rules.revivedToast', { id: res.rule.id }));
       } catch (err) {
+        if (sessionIdRef.current !== reqSessionId) return;
         const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
         setErrorText(msg);
         actions.toast(tr('rules.opFailed'), 'error');
       } finally {
-        setBusyKey(null);
+        if (sessionIdRef.current === reqSessionId) {
+          setBusyKey(null);
+        }
       }
     },
     [sessionId, readOnly, busyKey, tr],
@@ -395,7 +460,7 @@ export function HouseRulesModal({
               {tr('rules.title')}
             </h2>
             <span className="kr-sec-cnt" data-testid="house-rules-active-count">
-              {tr('rules.activeCount', { count: active.length })}
+              {tr('rules.activeCount', { count: visibleActiveCount })}
             </span>
           </div>
           <button
@@ -461,8 +526,11 @@ export function HouseRulesModal({
                 const pinBusy = busyKey === `pin:${rule.id}`;
                 const editBusy = busyKey === `edit:${rule.id}`;
                 const retireBusy = busyKey === `retire:${rule.id}`;
-                const editDirty =
-                  editTrimmed !== rule.text.trim() || (editScope || 'global') !== (rule.scope || 'global');
+                const origScope = (rule.scope || 'global').trim() || 'global';
+                const editScopes = addScopes.includes(origScope) ? addScopes : [...addScopes, origScope];
+                const effectiveEditScope = editScopes.includes(editScope) ? editScope : origScope;
+                const editDirty = editTrimmed !== rule.text.trim() || effectiveEditScope !== origScope;
+                const scopeVisible = isRuleScopeVisible(rule, visibleScopes);
 
                 return (
                   <div
@@ -473,6 +541,7 @@ export function HouseRulesModal({
                     className={
                       'kr-card' +
                       (rule.pinned ? ' is-pinned' : '') +
+                      (!scopeVisible ? ' is-inactive-scope' : '') +
                       (highlightedId === rule.id ? ' is-focused' : '')
                     }
                     data-testid={`rule-card-${rule.id}`}
@@ -491,6 +560,11 @@ export function HouseRulesModal({
                         {rule.scope && rule.scope !== 'global' && (
                           <span className="kr-scope-pill" data-testid={`rule-scope-${rule.id}`}>
                             {formatScopeLabel(rule.scope, locale)}
+                          </span>
+                        )}
+                        {!scopeVisible && (
+                          <span className="kr-inactive-pill" data-testid={`rule-inactive-scope-${rule.id}`}>
+                            {tr('rules.scopeInactive')}
                           </span>
                         )}
                       </div>
@@ -540,45 +614,6 @@ export function HouseRulesModal({
                       )}
                     </div>
 
-                    {isRetiring && !readOnly && (
-                      <div className="kr-retire-box" data-testid={`rule-retire-box-${rule.id}`}>
-                        <p className="kr-retire-warn">{tr('rules.retireWarn')}</p>
-                        <div className="kr-retire-row">
-                          <input
-                            type="text"
-                            className="kr-retire-input"
-                            data-testid={`rule-retire-reason-${rule.id}`}
-                            maxLength={RULE_REASON_MAX_CHARS}
-                            disabled={itemBusy}
-                            placeholder={tr('rules.retireReasonPlaceholder')}
-                            value={retireReason}
-                            onChange={(e) => setRetireReason(e.target.value)}
-                          />
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm k-btn-danger"
-                            data-testid={`rule-retire-confirm-${rule.id}`}
-                            disabled={itemBusy}
-                            onClick={() => void confirmRetire(rule)}
-                          >
-                            {retireBusy ? tr('rules.retiring') : tr('rules.retireConfirm')}
-                          </button>
-                          <button
-                            type="button"
-                            className="k-btn k-btn-sm k-btn-ghost"
-                            data-testid={`rule-retire-cancel-${rule.id}`}
-                            disabled={itemBusy}
-                            onClick={() => {
-                              setRetiringId(null);
-                              setRetireReason('');
-                            }}
-                          >
-                            {tr('common.cancel')}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
                     {isEditing && !readOnly ? (
                       <div className="kr-edit-box" data-testid={`rule-edit-form-${rule.id}`}>
                         {editConflict && (
@@ -618,20 +653,25 @@ export function HouseRulesModal({
                             id={`rule-edit-scope-${rule.id}`}
                             className="kr-select"
                             data-testid={`rule-edit-scope-${rule.id}`}
-                            value={editScope}
+                            value={effectiveEditScope}
                             disabled={itemBusy}
                             onChange={(e) => {
                               setEditScope(e.target.value);
                               setEditConflict(null);
                             }}
                           >
-                            {scopes.map((sc) => (
+                            {editScopes.map((sc) => (
                               <option key={sc} value={sc}>
                                 {formatScopeLabel(sc, locale)}
                               </option>
                             ))}
                           </select>
                         </div>
+                        {effectiveEditScope !== 'global' && (
+                          <p className="kr-scope-hint" data-testid={`rule-edit-scope-hint-${rule.id}`}>
+                            {tr('rules.gameScopeHint')}
+                          </p>
+                        )}
                         <textarea
                           ref={editTextareaRef}
                           className={'kr-textarea' + (editOver ? ' is-over' : '')}
@@ -682,6 +722,45 @@ export function HouseRulesModal({
                     ) : (
                       <p className="kr-rule-text">{rule.text}</p>
                     )}
+
+                    {isRetiring && !readOnly && (
+                      <div className="kr-retire-box" data-testid={`rule-retire-box-${rule.id}`}>
+                        <p className="kr-retire-warn">{tr('rules.retireWarn')}</p>
+                        <div className="kr-retire-row">
+                          <input
+                            type="text"
+                            className="kr-retire-input"
+                            data-testid={`rule-retire-reason-${rule.id}`}
+                            maxLength={RULE_REASON_MAX_CHARS}
+                            disabled={itemBusy}
+                            placeholder={tr('rules.retireReasonPlaceholder')}
+                            value={retireReason}
+                            onChange={(e) => setRetireReason(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm k-btn-danger"
+                            data-testid={`rule-retire-confirm-${rule.id}`}
+                            disabled={itemBusy}
+                            onClick={() => void confirmRetire(rule)}
+                          >
+                            {retireBusy ? tr('rules.retiring') : tr('rules.retireConfirm')}
+                          </button>
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm k-btn-ghost"
+                            data-testid={`rule-retire-cancel-${rule.id}`}
+                            disabled={itemBusy}
+                            onClick={() => {
+                              setRetiringId(null);
+                              setRetireReason('');
+                            }}
+                          >
+                            {tr('common.cancel')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -706,14 +785,14 @@ export function HouseRulesModal({
                     id="kr-add-scope"
                     className="kr-select"
                     data-testid="rules-add-scope"
-                    value={addScope}
+                    value={effectiveAddScope}
                     disabled={busyKey !== null}
                     onChange={(e) => {
                       setAddScope(e.target.value);
                       if (addConflict) setAddConflict(null);
                     }}
                   >
-                    {scopes.map((sc) => (
+                    {addScopes.map((sc) => (
                       <option key={sc} value={sc}>
                         {formatScopeLabel(sc, locale)}
                       </option>
@@ -721,6 +800,12 @@ export function HouseRulesModal({
                   </select>
                 </div>
               </div>
+
+              {effectiveAddScope !== 'global' && (
+                <p className="kr-scope-hint" data-testid="rules-add-scope-hint">
+                  {tr('rules.gameScopeHint')}
+                </p>
+              )}
 
               {addConflict && (
                 <div className="kr-conflict" role="alert" data-testid="rules-add-conflict">
