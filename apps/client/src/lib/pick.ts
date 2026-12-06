@@ -23,21 +23,27 @@ export function formatChoiceText(item: string | PickChoiceInput): string {
   const value = item.value.trim();
   const rawSub = (item.subtitle ?? '').trim();
   if (!rawSub) return value;
-  const sub = rawSub.replace(/\s*\r?\n\s*/g, ' ').trim();
+  const sub = rawSub.replace(/\s+/g, ' ').trim();
   if (!value) return sub;
-  if (value.includes(rawSub) || (sub && value.includes(sub))) return value;
+  const normValue = value.replace(/\s+/g, ' ');
+  if (value.includes(rawSub) || (sub && (value.includes(sub) || normValue.includes(sub)))) return value;
   return sub ? `${value}（${sub}）` : value;
 }
 
 /**
  * Clamp a formatted choice string to the engine's per-choice wire limit (`500` chars).
- * Leaves strings within the limit untouched.
+ * Leaves strings within the limit untouched and avoids splitting UTF-16 surrogate pairs.
  */
 export function clampChoiceForWire(choice: string, maxChars = MAX_WIRE_CHOICE_CHARS): string {
   const trimmed = choice.trim();
   if (trimmed.length <= maxChars) return trimmed;
   if (maxChars <= 1) return trimmed.slice(0, Math.max(0, maxChars));
-  return trimmed.slice(0, maxChars - 1).trimEnd() + '…';
+  let head = trimmed.slice(0, maxChars - 1);
+  const lastCode = head.charCodeAt(head.length - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    head = head.slice(0, -1);
+  }
+  return head.trimEnd() + '…';
 }
 
 /**
@@ -61,15 +67,21 @@ export function formatPickedMessage(
 }
 
 function splitChoicesRespectingParens(body: string): string[] {
-  const stack: number[] = [];
+  const asciiStack: number[] = [];
+  const fullStack: number[] = [];
   const openers = new Set<number>();
   const closers = new Set<number>();
   for (let i = 0; i < body.length; i++) {
     const ch = body[i]!;
-    if (ch === '(' || ch === '（') {
-      stack.push(i);
-    } else if ((ch === ')' || ch === '）') && stack.length > 0) {
-      openers.add(stack.pop()!);
+    if (ch === '(') {
+      asciiStack.push(i);
+    } else if (ch === ')' && asciiStack.length > 0) {
+      openers.add(asciiStack.pop()!);
+      closers.add(i);
+    } else if (ch === '（') {
+      fullStack.push(i);
+    } else if (ch === '）' && fullStack.length > 0) {
+      openers.add(fullStack.pop()!);
       closers.add(i);
     }
   }

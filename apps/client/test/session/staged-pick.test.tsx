@@ -764,23 +764,47 @@ describe('choice subtitle formatting, wire limit safety & pick surface integrati
 
     // 4. Multi-line subtitle collapses line breaks so multi-choice lines stay single-paragraph.
     expect(formatChoiceText({ value: '乘公交', label: '公交', subtitle: '40 分钟\n\n票价 200' })).toBe('乘公交（40 分钟 票价 200）');
+
+    // 5. Whitespace-only differences between value and subtitle do not duplicate subtitle.
+    expect(formatChoiceText({ value: '去海边（40 分钟\n票价 200）', label: '海边', subtitle: '40 分钟 票价 200' })).toBe(
+      '去海边（40 分钟\n票价 200）',
+    );
   });
 
-  it('clampChoiceForWire enforces the 500-char server limit cleanly', () => {
+  it('clampChoiceForWire enforces the 500-char server limit cleanly without splitting surrogate pairs', () => {
     const exact = 'x'.repeat(MAX_WIRE_CHOICE_CHARS);
     expect(clampChoiceForWire(exact)).toBe(exact);
     const over = 'a'.repeat(550);
     const clamped = clampChoiceForWire(over);
     expect(clamped.length).toBe(MAX_WIRE_CHOICE_CHARS);
     expect(clamped.endsWith('…')).toBe(true);
+
+    // Boundary splits inside a surrogate pair (🧪 = 2 UTF-16 code units at index 498..499):
+    // must drop the lone high surrogate instead of emitting invalid UTF-16.
+    const withSurrogateAtBoundary = 'a'.repeat(MAX_WIRE_CHOICE_CHARS - 2) + '🧪' + 'tail';
+    const safeClamped = clampChoiceForWire(withSurrogateAtBoundary);
+    expect(safeClamped).toBe('a'.repeat(MAX_WIRE_CHOICE_CHARS - 2) + '…');
+    expect(safeClamped.length).toBe(MAX_WIRE_CHOICE_CHARS - 1);
+    const lastBeforeEllipsis = safeClamped.charCodeAt(safeClamped.length - 2);
+    expect(lastBeforeEllipsis < 0xd800 || lastBeforeEllipsis > 0xdbff).toBe(true);
   });
 
-  it('extractPickedFromText & resolveQuestionPicked handle subtitles containing ；/; and appended notes', () => {
+  it('extractPickedFromText & resolveQuestionPicked handle subtitles containing ；/; and cross-script parens', () => {
     const multiText = '选择：选项A（效果：回血；消耗：10MP）；选项B（cost: 5; risk: low）；选项C :(\n\n先用A再看情况';
     expect(extractPickedFromText(multiText)).toEqual([
       '选项A（效果：回血；消耗：10MP）',
       '选项B（cost: 5; risk: low）',
       '选项C :(',
+    ]);
+
+    // Cross-script delimiters: ASCII ')' / '(' inside fullwidth '（...）' never hijacks the fullwidth stack.
+    expect(extractPickedFromText('选择：选项A（开心 :)；好感+2）；选项B')).toEqual([
+      '选项A（开心 :)；好感+2）',
+      '选项B',
+    ]);
+    expect(extractPickedFromText('选择：选项A（先看这里；详情 (未闭合）；选项B')).toEqual([
+      '选项A（先看这里；详情 (未闭合）',
+      '选项B',
     ]);
 
     const qMulti: ChatItem = {
