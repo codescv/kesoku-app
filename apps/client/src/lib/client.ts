@@ -35,7 +35,7 @@ import { actions, getState, useStore } from './store';
 import type { ChatItem } from './types';
 import type { MediaRef, PartyUpdatePatch, ResolveMediaOptions, RosterUpdatePatch } from '../features/cards/types';
 import { translatorStartPrefs } from './translatorPrefs';
-import { formatPickedMessage } from './pick';
+import { clampChoiceForWire, formatChoiceText, formatPickedMessage, type PickChoiceInput } from './pick';
 import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
@@ -447,7 +447,7 @@ export const kesoku = {
     const client_msg_id = newId('cm');
     const s = getState();
     const replyToQuestion = opts?.replyToQuestion;
-    const pickedChoices = opts?.pickedChoices;
+    const pickedChoices = opts?.pickedChoices?.map((c) => clampChoiceForWire(c)).filter(Boolean);
     if (replyToQuestion) {
       actions.markPicked(sessionId, replyToQuestion, pickedChoices && pickedChoices.length ? pickedChoices : [text]);
     }
@@ -511,10 +511,13 @@ export const kesoku = {
     }
   },
 
-  async pick(sessionId: string, questionMessageId: string, choices: string[]): Promise<boolean> {
-    const text = formatPickedMessage(choices, '');
+  async pick(sessionId: string, questionMessageId: string, choices: ReadonlyArray<string | PickChoiceInput>): Promise<boolean> {
+    const formatted = choices.map(formatChoiceText).filter(Boolean);
+    const wireChoices = formatted.map((c) => clampChoiceForWire(c));
+    if (!wireChoices.length) return false;
+    const text = formatPickedMessage(wireChoices, '');
     const client_msg_id = newId('cm');
-    actions.markPicked(sessionId, questionMessageId, choices);
+    actions.markPicked(sessionId, questionMessageId, wireChoices);
     // One optimistic user bubble (also starts the 0 ms typing preview keyed by client_msg_id);
     // the engine's message.user carries the same client_msg_id and updates it in place.
     actions.addLocalUser(sessionId, {
@@ -525,12 +528,12 @@ export const kesoku = {
       ts: Date.now() / 1000,
       status: 'sending',
       reply_to_question: questionMessageId,
-      ...(choices.length ? { picked_choices: choices } : {}),
+      picked_choices: wireChoices,
     });
     try {
       const ack = await kesoku.rpc<EngineToClientPayload<'message.ack'>>(
         'ui.pick',
-        { session_id: sessionId, question_message_id: questionMessageId, choices, client_msg_id },
+        { session_id: sessionId, question_message_id: questionMessageId, choices: wireChoices, client_msg_id },
         { session_id: sessionId },
       );
       actions.markUser(sessionId, client_msg_id, { status: 'sent', ...(ack?.message_id ? { message_id: ack.message_id } : {}) });

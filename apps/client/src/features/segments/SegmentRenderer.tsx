@@ -133,6 +133,7 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
     const items: ComposerPickItem[] = sorted.map((i) => ({
       value: entries[i]!.value,
       label: entries[i]!.label,
+      ...(entries[i]!.subtitle ? { subtitle: entries[i]!.subtitle } : {}),
       key: String(i),
     }));
     const focusTick = nextPickFocusTick(e) ?? activePick?.focusTick;

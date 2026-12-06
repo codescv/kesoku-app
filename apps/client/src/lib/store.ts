@@ -121,6 +121,8 @@ export interface ComposerQuote {
 export interface ComposerPickItem {
   value: string;
   label: string;
+  /** Optional secondary detail shown on the option card and included in the sent choice text. */
+  subtitle?: string;
   /** Optional positional key so duplicate choice values across groups never collide. */
   key?: string;
 }

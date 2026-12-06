@@ -1,22 +1,58 @@
 /** Canonical wire prefix & separator for multi-choice replies across all UI locales. */
 export const CANONICAL_PICK_PREFIX = '选择：';
 export const CANONICAL_PICK_SEP = '；';
+/** Maximum characters per choice string enforced by the engine's `_validate_choices_list`. */
+export const MAX_WIRE_CHOICE_CHARS = 500;
 
 const PICK_PREFIX_RE = /^(?:选择：|Selected:\s*|選択：)/;
 
+export interface PickChoiceInput {
+  value: string;
+  label?: string;
+  subtitle?: string;
+}
+
 /**
- * Format staged choice values plus an optional user note into the wire message text.
+ * Format one picked option into the user-visible choice text.
+ * - Uses `value` unchanged when `subtitle` is empty or already contained in `value`.
+ * - Appends `（${subtitle}）` when `subtitle` is non-empty and not already present in `value`
+ *   (collapsing internal line breaks so multi-choice lines stay single-paragraph).
+ */
+export function formatChoiceText(item: string | PickChoiceInput): string {
+  if (typeof item === 'string') return item.trim();
+  const value = item.value.trim();
+  const rawSub = (item.subtitle ?? '').trim();
+  if (!rawSub) return value;
+  const sub = rawSub.replace(/\s*\r?\n\s*/g, ' ').trim();
+  if (!value) return sub;
+  if (value.includes(rawSub) || (sub && value.includes(sub))) return value;
+  return sub ? `${value}（${sub}）` : value;
+}
+
+/**
+ * Clamp a formatted choice string to the engine's per-choice wire limit (`500` chars).
+ * Leaves strings within the limit untouched.
+ */
+export function clampChoiceForWire(choice: string, maxChars = MAX_WIRE_CHOICE_CHARS): string {
+  const trimmed = choice.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  if (maxChars <= 1) return trimmed.slice(0, Math.max(0, maxChars));
+  return trimmed.slice(0, maxChars - 1).trimEnd() + '…';
+}
+
+/**
+ * Format staged choice items/values plus an optional user note into the wire message text.
  * - Single choice: `choice`
  * - Multiple choices: `${prefix}${choices.join(sep)}`
  * - Non-empty note: appended after a blank line (`\n\n`).
  */
 export function formatPickedMessage(
-  choices: readonly string[],
+  choices: ReadonlyArray<string | PickChoiceInput>,
   note = '',
   prefix = CANONICAL_PICK_PREFIX,
   sep = CANONICAL_PICK_SEP,
 ): string {
-  const cleaned = choices.map((c) => c.trim()).filter(Boolean);
+  const cleaned = choices.map(formatChoiceText).filter(Boolean);
   const pickLine =
     cleaned.length === 0 ? '' : cleaned.length === 1 ? cleaned[0]! : prefix + cleaned.join(sep);
   const trimmedNote = note.trim();
@@ -24,20 +60,54 @@ export function formatPickedMessage(
   return trimmedNote ? `${pickLine}\n\n${trimmedNote}` : pickLine;
 }
 
+function splitChoicesRespectingParens(body: string): string[] {
+  const stack: number[] = [];
+  const openers = new Set<number>();
+  const closers = new Set<number>();
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (ch === '(' || ch === '（') {
+      stack.push(i);
+    } else if ((ch === ')' || ch === '）') && stack.length > 0) {
+      openers.add(stack.pop()!);
+      closers.add(i);
+    }
+  }
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (openers.has(i)) {
+      depth += 1;
+      continue;
+    }
+    if (closers.has(i)) {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    const ch = body[i]!;
+    if ((ch === '；' || ch === ';') && depth === 0) {
+      const part = body.slice(start, i).trim();
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = body.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
 /**
  * Extract multi-choice picks from the first paragraph of a legacy/plain-text user message.
- * Only inspects the first paragraph (before `\n\n`) so an appended note is never mixed into choices.
+ * Only inspects the first paragraph (before `\n\n`) so an appended note is never mixed into choices,
+ * and ignores `；`/`;` inside balanced `(...)` / `（...）` subtitle parentheses.
  */
 export function extractPickedFromText(text: string): string[] | null {
   const firstPara = text.trim().split(/\r?\n\r?\n/, 1)[0] ?? '';
   if (!firstPara) return null;
   const match = PICK_PREFIX_RE.exec(firstPara);
   if (!match) return null;
-  const choices = firstPara
-    .slice(match[0].length)
-    .split(/[；;]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const choices = splitChoicesRespectingParens(firstPara.slice(match[0].length));
   return choices.length ? choices : null;
 }
 

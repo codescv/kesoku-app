@@ -97,6 +97,7 @@ export function StageChoices({ seg, qid, sessionId, inline, recap }: StageChoice
     const nextItems: ComposerPickItem[] = sorted.map((i) => ({
       value: entries[i]!.value,
       label: entries[i]!.label,
+      ...(entries[i]!.subtitle ? { subtitle: entries[i]!.subtitle } : {}),
       key: String(i),
     }));
     const focusTick = nextPickFocusTick(e) ?? activePick?.focusTick;

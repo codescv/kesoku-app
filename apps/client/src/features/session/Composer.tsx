@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { UiIcon, modeMeta, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { isImageMedia, putCachedImage } from '../../lib/mediaCache';
-import { formatPickedMessage } from '../../lib/pick';
+import { clampChoiceForWire, formatChoiceText, formatPickedMessage, MAX_WIRE_CHOICE_CHARS } from '../../lib/pick';
 import { actions, appendDraftSnippets, useStore, type ComposerAction, type ComposerInsert } from '../../lib/store';
 import { compressImage, HoldRecorder } from '../../lib/files';
 import { MediaPickerSheet, type StagedPhoto } from './MediaPickerSheet';
@@ -293,16 +293,17 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     const all = [...stagedSnapshot.map((f) => f.file), ...extraFiles];
     const pickSnapshot = activePick;
     const quoteSnapshot = activeQuote;
-    const choices = pickSnapshot ? pickSnapshot.items.map((it) => it.value) : [];
-    if (!body && !all.length && !choices.length) return;
+    const formattedChoices = pickSnapshot ? pickSnapshot.items.map(formatChoiceText).filter(Boolean) : [];
+    if (!body && !all.length && !formattedChoices.length) return;
     sendingRef.current = true;
     setBusy(true);
     try {
       const sid = sessionId ?? (await kesoku.ensureSession());
-      // Case A: pure choice send (no note, no attachments, no quote) -> ui.pick RPC.
-      if (pickSnapshot && !body && all.length === 0 && !quoteSnapshot) {
+      const fitsUiPick = formattedChoices.every((c) => c.length <= MAX_WIRE_CHOICE_CHARS);
+      // Case A: pure choice send (no note, no attachments, no quote, and choices fit ui.pick's 500-char limit) -> ui.pick RPC.
+      if (pickSnapshot && !body && all.length === 0 && !quoteSnapshot && fitsUiPick) {
         actions.setUi({ composerPick: null });
-        const ok = await kesoku.pick(sid, pickSnapshot.questionMessageId, choices);
+        const ok = await kesoku.pick(sid, pickSnapshot.questionMessageId, formattedChoices);
         if (ok === false && mountedRef.current && sessionIdRef.current === sid && !useStore.getState().ui.composerPick) {
           actions.setUi({ composerPick: pickSnapshot });
         }
@@ -325,14 +326,15 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             ? latestStorePick
             : null
           : null;
-      const effectiveChoices = effectivePick ? effectivePick.items.map((it) => it.value) : [];
+      const effectiveFormattedChoices = effectivePick ? effectivePick.items.map(formatChoiceText).filter(Boolean) : [];
+      const effectiveWireChoices = effectiveFormattedChoices.map((c) => clampChoiceForWire(c));
       let msg = body;
       if (!msg && !effectivePick && all.some((f) => f.type.startsWith('image/'))) {
         if (modeId === 'pokemon_assistant') msg = t('composer.pkmnPhotoPrompt');
         else if (modeId === 'translator') msg = t('composer.translatePhotoPrompt');
       }
-      if (effectivePick) {
-        msg = formatPickedMessage(effectiveChoices, msg);
+      if (effectivePick && effectiveFormattedChoices.length) {
+        msg = formatPickedMessage(effectiveFormattedChoices, msg);
       }
       if (quoteSnapshot) {
         msg = formatQuotedMessage(quoteSnapshot.text, msg);
@@ -353,10 +355,10 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
           ...(clearEffectivePick ? { composerPick: null } : {}),
         });
       }
-      if (effectivePick) {
+      if (effectivePick && effectiveWireChoices.length) {
         await kesoku.sendMessage(sid, msg, attachments, {
           replyToQuestion: effectivePick.questionMessageId,
-          pickedChoices: effectiveChoices,
+          pickedChoices: effectiveWireChoices,
         });
       } else {
         await kesoku.sendMessage(sid, msg, attachments);
@@ -483,7 +485,10 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
           <div className="k-composer-pick-chips">
             {activePick.items.map((item, i) => (
               <span key={item.key ?? `${item.value}-${i}`} className="k-composer-pick-chip" data-testid="composer-pick-chip">
-                <span className="k-composer-pick-chip-text" title={item.label}>
+                <span
+                  className="k-composer-pick-chip-text"
+                  title={item.subtitle ? `${item.label} — ${item.subtitle}` : item.label}
+                >
                   {item.label}
                 </span>
                 <button

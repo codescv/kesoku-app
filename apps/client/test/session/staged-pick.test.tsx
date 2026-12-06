@@ -6,7 +6,15 @@ import { Composer } from '../../src/features/session/Composer';
 import { MessageList, resolveQuestionPicked } from '../../src/features/session/MessageList';
 import { SegmentList, type SegmentEnv } from '../../src/features/segments/SegmentRenderer';
 import { GalgameStage } from '../../src/features/modes/galgame/GalgameStage';
-import { CANONICAL_PICK_PREFIX, CANONICAL_PICK_SEP, extractPickedFromText, formatPickedMessage } from '../../src/lib/pick';
+import {
+  CANONICAL_PICK_PREFIX,
+  CANONICAL_PICK_SEP,
+  MAX_WIRE_CHOICE_CHARS,
+  clampChoiceForWire,
+  extractPickedFromText,
+  formatChoiceText,
+  formatPickedMessage,
+} from '../../src/lib/pick';
 import { __test, kesoku } from '../../src/lib/client';
 import { actions, initialState, recordToItem, useStore } from '../../src/lib/store';
 import type { KesokuSocket } from '../../src/lib/ws';
@@ -718,5 +726,401 @@ describe('MessageList & store · picked_choices priority and legacy fallback', (
     render(<MessageList sessionId="s1" modeId="chat" />);
     expect(document.querySelector('.k-q.is-answered')).toBeTruthy();
     expect(document.querySelector('.k-q-choices')).toBeNull();
+  });
+});
+
+describe('choice subtitle formatting, wire limit safety & pick surface integration', () => {
+  const TRPG_OPTION = {
+    value: '拧开过期十年的偶像握手会薄荷喷雾当场试喷一口，测试它的实际药效',
+    name: '拿十年前的薄荷喷雾现场试毒',
+    subtitle: '整活豪赌｜当场对小笨鸟或自己喷一口十年老薄荷，看看是提神醒脑还是当场石化',
+    badge: '整活试药',
+    badge_tone: 'warn',
+  };
+
+  it('formatChoiceText includes subtitle without duplicating when already contained in value', () => {
+    // 1. Exact TRPG spray repro: subtitle not in value -> appended in fullwidth parens.
+    expect(
+      formatChoiceText({
+        value: TRPG_OPTION.value,
+        label: TRPG_OPTION.name,
+        subtitle: TRPG_OPTION.subtitle,
+      }),
+    ).toBe(`${TRPG_OPTION.value}（${TRPG_OPTION.subtitle}）`);
+
+    // 2. Value already contains subtitle (e.g. ui_markup default `name（subtitle）` or auto-split `飞鸟（主唱）`) -> unchanged.
+    expect(
+      formatChoiceText({
+        value: `${TRPG_OPTION.name}（${TRPG_OPTION.subtitle}）`,
+        label: TRPG_OPTION.name,
+        subtitle: TRPG_OPTION.subtitle,
+      }),
+    ).toBe(`${TRPG_OPTION.name}（${TRPG_OPTION.subtitle}）`);
+    expect(formatChoiceText({ value: '飞鸟（主唱）', label: '飞鸟', subtitle: '主唱' })).toBe('飞鸟（主唱）');
+
+    // 3. Empty / whitespace subtitle -> unchanged value.
+    expect(formatChoiceText({ value: '去海边', label: '去海边', subtitle: '   ' })).toBe('去海边');
+    expect(formatChoiceText({ value: 'charge', label: 'Charge' })).toBe('charge');
+
+    // 4. Multi-line subtitle collapses line breaks so multi-choice lines stay single-paragraph.
+    expect(formatChoiceText({ value: '乘公交', label: '公交', subtitle: '40 分钟\n\n票价 200' })).toBe('乘公交（40 分钟 票价 200）');
+  });
+
+  it('clampChoiceForWire enforces the 500-char server limit cleanly', () => {
+    const exact = 'x'.repeat(MAX_WIRE_CHOICE_CHARS);
+    expect(clampChoiceForWire(exact)).toBe(exact);
+    const over = 'a'.repeat(550);
+    const clamped = clampChoiceForWire(over);
+    expect(clamped.length).toBe(MAX_WIRE_CHOICE_CHARS);
+    expect(clamped.endsWith('…')).toBe(true);
+  });
+
+  it('extractPickedFromText & resolveQuestionPicked handle subtitles containing ；/; and appended notes', () => {
+    const multiText = '选择：选项A（效果：回血；消耗：10MP）；选项B（cost: 5; risk: low）；选项C :(\n\n先用A再看情况';
+    expect(extractPickedFromText(multiText)).toEqual([
+      '选项A（效果：回血；消耗：10MP）',
+      '选项B（cost: 5; risk: low）',
+      '选项C :(',
+    ]);
+
+    const qMulti: ChatItem = {
+      key: 'q-sub-multi',
+      message_id: 'q-sub-multi',
+      kind: 'assistant',
+      ts: 1,
+      segments: [
+        {
+          type: 'question',
+          prompt: '怎么处理？',
+          multi: true,
+          choices: ['选项A', '选项B'],
+          choice_items: [
+            { value: '选项A', subtitle: '效果：回血；消耗：10MP' },
+            { value: '选项B', subtitle: '无消耗' },
+          ],
+          question_message_id: 'q-sub-multi',
+        },
+      ],
+    };
+    expect(
+      resolveQuestionPicked(qMulti, {
+        key: 'u-sub-multi',
+        kind: 'user',
+        ts: 2,
+        text: multiText,
+      }),
+    ).toEqual(['选项A（效果：回血；消耗：10MP）', '选项B（cost: 5; risk: low）', '选项C :(']);
+
+    // Single-select legacy fallback with semicolons in subtitle + note.
+    const singleText = '去试毒（风险：石化；好处：提神）\n\n小心一点';
+    expect(extractPickedFromText(singleText)).toBeNull();
+    expect(
+      resolveQuestionPicked(qMulti, {
+        key: 'u-sub-single',
+        kind: 'user',
+        ts: 2,
+        text: singleText,
+      }),
+    ).toEqual(['去试毒（风险：石化；好处：提神）']);
+
+    // MessageList renders answered state when hydrated with formatted picked_choices.
+    useStore.setState({
+      items: {
+        s1: [
+          qMulti,
+          {
+            key: 'u-sub-hist',
+            message_id: 'u-sub-hist',
+            kind: 'user',
+            ts: 2,
+            status: 'sent',
+            text: multiText,
+            reply_to_question: 'q-sub-multi',
+            picked_choices: ['选项A（效果：回血；消耗：10MP）', '选项B（cost: 5; risk: low）'],
+          },
+        ],
+      },
+    });
+    render(<MessageList sessionId="s1" modeId="trpg" />);
+    expect(document.querySelector('.k-q.is-answered')).toBeTruthy();
+    expect(document.querySelector('.k-q-choices')).toBeNull();
+  });
+
+  it('QuestionPills -> Composer sends TRPG option with subtitle in ui.pick and message.send without duplication', async () => {
+    const rpc = fakeSocket();
+    const seg: QuestionSegment = {
+      type: 'question',
+      prompt: '你打算怎么做？',
+      question_message_id: 'q-trpg',
+      multi: false,
+      choices: [TRPG_OPTION.value, '收好喷雾（稳妥｜放进背包备用）'],
+      choice_items: [
+        TRPG_OPTION,
+        {
+          value: '收好喷雾（稳妥｜放进背包备用）',
+          name: '收好喷雾',
+          subtitle: '稳妥｜放进背包备用',
+        },
+      ],
+    };
+    useStore.setState({
+      items: { s1: [{ key: 'q-trpg', message_id: 'q-trpg', kind: 'assistant', ts: 1, segments: [seg as Segment] }] },
+    });
+    render(
+      <>
+        <div data-testid="pills-host">
+          <SegmentList segments={[seg as Segment]} env={makeEnv({ ctx: makeCtx({ modeId: 'trpg' }) })} />
+        </div>
+        <Composer sessionId="s1" modeId="trpg" roleName="飞鸟" />
+      </>,
+    );
+
+    const pills = within(screen.getByTestId('pills-host'));
+    fireEvent.click(pills.getByText(TRPG_OPTION.name));
+
+    const chipText = screen.getByTestId('composer-pick-chip').querySelector('.k-composer-pick-chip-text')!;
+    expect(chipText.textContent).toBe(TRPG_OPTION.name);
+    expect(chipText.getAttribute('title')).toBe(`${TRPG_OPTION.name} — ${TRPG_OPTION.subtitle}`);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    const expectedFormatted = `${TRPG_OPTION.value}（${TRPG_OPTION.subtitle}）`;
+    expect(rpc).toHaveBeenCalledWith(
+      'ui.pick',
+      expect.objectContaining({
+        session_id: 's1',
+        question_message_id: 'q-trpg',
+        choices: [expectedFormatted],
+      }),
+      expect.anything(),
+    );
+
+    // Option whose value already includes subtitle must not duplicate subtitle (with optional user note).
+    const seg2: QuestionSegment = {
+      type: 'question',
+      prompt: '接下来？',
+      question_message_id: 'q-trpg-2',
+      multi: false,
+      choices: ['收好喷雾（稳妥｜放进背包备用）'],
+      choice_items: [
+        {
+          value: '收好喷雾（稳妥｜放进背包备用）',
+          name: '收好喷雾',
+          subtitle: '稳妥｜放进背包备用',
+        },
+      ],
+    };
+    act(() => {
+      useStore.setState({
+        items: { s1: [{ key: 'q-trpg-2', message_id: 'q-trpg-2', kind: 'assistant', ts: 2, segments: [seg2 as Segment] }] },
+      });
+    });
+    render(
+      <>
+        <div data-testid="pills-host-2">
+          <SegmentList segments={[seg2 as Segment]} env={makeEnv({ ctx: makeCtx({ modeId: 'trpg' }) })} />
+        </div>
+      </>,
+    );
+    fireEvent.click(within(screen.getByTestId('pills-host-2')).getByText('收好喷雾'));
+    fireEvent.change(screen.getByLabelText('消息输入框'), { target: { value: '先观察周围' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    expect(rpc).toHaveBeenLastCalledWith(
+      'message.send',
+      expect.objectContaining({
+        text: '收好喷雾（稳妥｜放进背包备用）\n\n先观察周围',
+        reply_to_question: 'q-trpg-2',
+        picked_choices: ['收好喷雾（稳妥｜放进背包备用）'],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('QuestionPills multi-select + note formats mixed options (with/without subtitle, semicolons in subtitle)', async () => {
+    const rpc = fakeSocket();
+    const seg: QuestionSegment = {
+      type: 'question',
+      prompt: '分配行动',
+      question_message_id: 'q-multi-sub',
+      multi: true,
+      choices: ['前排掩护', '后排侦查', '直接撤退'],
+      choice_items: [
+        { value: '前排掩护', name: '掩护', subtitle: '防御+2；吸引火力', group: '队伍' },
+        { value: '后排侦查', name: '侦查', group: '侦查' },
+        { value: '直接撤退', name: '撤退', subtitle: '全员脱离' },
+      ],
+    };
+    useStore.setState({
+      items: { s1: [{ key: 'q-multi-sub', message_id: 'q-multi-sub', kind: 'assistant', ts: 1, segments: [seg as Segment] }] },
+    });
+    render(
+      <>
+        <div data-testid="pills-host">
+          <SegmentList segments={[seg as Segment]} env={makeEnv()} />
+        </div>
+        <Composer sessionId="s1" modeId="trpg" roleName="飞鸟" />
+      </>,
+    );
+
+    const pills = within(screen.getByTestId('pills-host'));
+    fireEvent.click(pills.getByRole('button', { name: /掩护/ }));
+    fireEvent.click(pills.getByRole('button', { name: '侦查' }));
+    fireEvent.change(screen.getByLabelText('消息输入框'), { target: { value: '保持警戒' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    expect(rpc).toHaveBeenCalledWith(
+      'message.send',
+      expect.objectContaining({
+        text: '选择：前排掩护（防御+2；吸引火力）；后排侦查\n\n保持警戒',
+        reply_to_question: 'q-multi-sub',
+        picked_choices: ['前排掩护（防御+2；吸引火力）', '后排侦查'],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('CharacterPickerCard -> Composer includes subtitle in sent pick', async () => {
+    const rpc = fakeSocket();
+    const seg: QuestionSegment = {
+      type: 'question',
+      prompt: '选角色',
+      question_message_id: 'q-char-sub',
+      multi: false,
+      choices: ['asuka', 'rei'],
+      choice_items: [
+        { value: 'asuka', name: '明日香', subtitle: '傲娇 · 王牌机师', avatar: 'https://img.test/a.webp' },
+        { value: 'rei', name: '绫波丽', avatar: 'https://img.test/r.webp' },
+      ],
+    };
+    useStore.setState({
+      items: { s1: [{ key: 'q-char-sub', message_id: 'q-char-sub', kind: 'assistant', ts: 1, segments: [seg as Segment] }] },
+    });
+    render(
+      <>
+        <SegmentList segments={[seg as Segment]} env={makeEnv()} />
+        <Composer sessionId="s1" modeId="chat" roleName="飞鸟" />
+      </>,
+    );
+
+    const asukaHit = document.querySelector('[data-testid="cpick-card"][data-value="asuka"] .k-cpick-hit') as HTMLElement;
+    fireEvent.click(asukaHit);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    expect(rpc).toHaveBeenCalledWith(
+      'ui.pick',
+      expect.objectContaining({
+        question_message_id: 'q-char-sub',
+        choices: ['asuka（傲娇 · 王牌机师）'],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('StageChoices -> Composer includes subtitle in sent pick', async () => {
+    const rpc = fakeSocket();
+    const items: ChatItem[] = [
+      {
+        key: 'm-gg-sub',
+        message_id: 'm-gg-sub',
+        kind: 'assistant',
+        ts: 1,
+        segments: [
+          { type: 'bilingual', ja_plain: 'どうする？', zh: '怎么办？' } as Segment,
+          {
+            type: 'question',
+            prompt: '选择行动',
+            question_message_id: 'q-gg-sub',
+            multi: false,
+            choices: ['牵起她的手', '递给她热饮'],
+            choice_items: [
+              { value: '牵起她的手', name: '牵手', subtitle: '趁着夕阳鼓起勇气' },
+              { value: '递给她热饮', name: '递饮料', subtitle: '先暖暖手' },
+            ],
+          } as Segment,
+        ],
+      },
+    ];
+    useStore.setState({ items: { s1: items } });
+    render(
+      <>
+        <GalgameStage
+          items={items}
+          preview={null}
+          stateFiles={{}}
+          ctx={makeCtx({ modeId: 'galgame' })}
+          policy="confirm_only"
+          onPolicyChange={vi.fn()}
+          onExit={vi.fn()}
+        />
+        <Composer sessionId="s1" modeId="galgame" roleName="飞鸟" />
+      </>,
+    );
+
+    const stageScope = within(screen.getByTestId('galgame-stage'));
+    fireEvent.click(stageScope.getByRole('button', { name: /牵手/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    expect(rpc).toHaveBeenCalledWith(
+      'ui.pick',
+      expect.objectContaining({
+        question_message_id: 'q-gg-sub',
+        choices: ['牵起她的手（趁着夕阳鼓起勇气）'],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('keeps wire choices/picked_choices <= 500 chars while preserving full text when subtitle makes a choice long', async () => {
+    const rpc = fakeSocket();
+    const longValue = '行动：'.padEnd(280, '甲');
+    const longSub = '详情：'.padEnd(280, '乙');
+    const fullChoice = `${longValue}（${longSub}）`;
+    expect(fullChoice.length).toBeGreaterThan(MAX_WIRE_CHOICE_CHARS);
+
+    useStore.setState({
+      items: { s1: [{ key: 'q-long', message_id: 'q-long', kind: 'assistant', ts: 1 }] },
+    });
+    actions.setUi({
+      composerPick: {
+        sessionId: 's1',
+        questionMessageId: 'q-long',
+        multi: false,
+        items: [{ value: longValue, label: '长选项', subtitle: longSub, key: '0' }],
+      },
+    });
+    render(<Composer sessionId="s1" modeId="trpg" roleName="飞鸟" />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    expect(rpc).toHaveBeenCalledWith(
+      'message.send',
+      expect.objectContaining({
+        session_id: 's1',
+        text: fullChoice,
+        reply_to_question: 'q-long',
+        picked_choices: [clampChoiceForWire(fullChoice)],
+      }),
+      expect.anything(),
+    );
+    const sentPayload = rpc.mock.calls[0]?.[1] as { picked_choices: string[] };
+    expect(sentPayload.picked_choices[0]!.length).toBeLessThanOrEqual(MAX_WIRE_CHOICE_CHARS);
+
+    // Direct kesoku.pick() also clamps choices defensively to <= 500 chars.
+    rpc.mockClear();
+    await act(async () => {
+      await kesoku.pick('s1', 'q-long-direct', [{ value: longValue, subtitle: longSub }]);
+    });
+    const directPayload = rpc.mock.calls[0]?.[1] as { choices: string[] };
+    expect(directPayload.choices[0]!.length).toBe(MAX_WIRE_CHOICE_CHARS);
   });
 });

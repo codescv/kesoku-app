@@ -224,11 +224,16 @@ export function CharacterPickerCard({ seg, qid, ctx, disabled, variant = 'list' 
       actions.setUi({ composerPick: null });
       return;
     }
-    const nextItems: ComposerPickItem[] = nextValues.map((value) => ({
-      value,
-      label: itemByValue.get(value)?.name || value,
-      key: value,
-    }));
+    const nextItems: ComposerPickItem[] = nextValues.map((value) => {
+      const item = itemByValue.get(value);
+      const subtitle = item?.subtitle?.trim();
+      return {
+        value,
+        label: item?.name || value,
+        ...(subtitle ? { subtitle } : {}),
+        key: value,
+      };
+    });
     const focusTick = nextPickFocusTick(e) ?? activePick?.focusTick;
     actions.setUi({
       composerPick: {
