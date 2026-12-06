@@ -52,41 +52,62 @@ afterEach(() => {
 });
 
 describe('ModeEmpty adversarial edge cases', () => {
-  it('rapid double-click on a send card sends exactly once (optimistic local item unmounts the grid)', () => {
+  it('rapid double-click on a prefill card fills once without sending, keeps grid mounted, and preserves mid-text caret', () => {
     seedSession('s1', 'trpg');
-    m.sendMessage.mockImplementation(async (sid: string, text: string) => {
-      actions.addLocalUser(sid, { key: 'c:x', kind: 'user', client_msg_id: 'x', text, attachments: [], ts: Date.now() / 1000, status: 'sending' } as never);
-      return true;
-    });
     renderPair('trpg');
+    const ta = screen.getByLabelText('消息输入框') as HTMLTextAreaElement;
     const card = screen.getByTestId('starter-card-0');
     fireEvent.click(card);
     fireEvent.click(card);
-    expect(m.sendMessage).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId('mode-empty-grid')).toBeNull();
+    expect(m.sendMessage).not.toHaveBeenCalled();
+    expect(ta.value).toBe('开始新团，先给我 6 个不同题材的世界观挑选');
+    expect(screen.getByTestId('mode-empty-grid')).toBeTruthy();
+
+    const next = `${ta.value.slice(0, 3)}X${ta.value.slice(3)}`;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    act(() => {
+      setter.call(ta, next);
+      ta.setSelectionRange(4, 4);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(ta.selectionStart).toBe(4);
   });
 
-  it('uses the short persona name (same as Shell roleName) for bilingual display_name in card copy and prompt', () => {
+  it('uses the short persona name (same as Shell roleName) for bilingual display_name in card copy and prefill', () => {
     seedSession('s1', 'galgame', '斋藤飞鸟 Asuka');
     renderPair('galgame');
+    const ta = screen.getByLabelText('消息输入框') as HTMLTextAreaElement;
     const card0 = screen.getByTestId('starter-card-0');
     expect(card0.textContent).toContain('开始和斋藤飞鸟约会');
     expect(card0.textContent).not.toContain('Asuka');
     fireEvent.click(card0);
-    expect(m.sendMessage).toHaveBeenCalledWith('s1', '开始和斋藤飞鸟约会');
+    expect(m.sendMessage).not.toHaveBeenCalled();
+    expect(ta.value).toBe('开始和斋藤飞鸟约会');
+
+    const edited = `${ta.value}，去镰仓看海`;
+    fireEvent.change(ta, { target: { value: edited } });
+    fireEvent.click(card0);
+    expect(ta.value).toBe(edited);
+    expect(m.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('offline: send and voice cards are disabled (matching Composer mic/send gating); prefill stays usable', () => {
+  it('offline: all prefill cards stay usable while voice stays disabled and Composer send remains disabled', () => {
     seedSession('s1', 'chat', '美绪', 'offline');
     renderPair('chat');
-    const send = screen.getByTestId('starter-card-0') as HTMLButtonElement; // chat.0 = send
+    const ta = screen.getByLabelText('消息输入框') as HTMLTextAreaElement;
+    const prefill0 = screen.getByTestId('starter-card-0') as HTMLButtonElement; // chat.0 = prefill (formerly send)
+    const prefill2 = screen.getByTestId('starter-card-2') as HTMLButtonElement; // chat.2 = prefill
     const voice = screen.getByTestId('starter-card-5') as HTMLButtonElement; // chat.5 = voice
-    const prefill = screen.getByTestId('starter-card-2') as HTMLButtonElement; // chat.2 = prefill
-    expect(send.disabled).toBe(true);
+    const sendBtn = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement;
+
+    expect(prefill0.disabled).toBe(false);
+    expect(prefill2.disabled).toBe(false);
     expect(voice.disabled).toBe(true);
-    expect(prefill.disabled).toBe(false);
-    fireEvent.click(send);
+
+    fireEvent.click(prefill0);
     expect(m.sendMessage).not.toHaveBeenCalled();
+    expect(ta.value).toBe('随便聊点什么，你来起个话题吧');
+    expect(sendBtn.disabled).toBe(true);
   });
 
   it('prefill places caret at end and keeps focus after switching to a second prefill card', () => {

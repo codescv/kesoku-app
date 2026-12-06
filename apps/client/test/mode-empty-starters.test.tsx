@@ -96,10 +96,18 @@ describe('ModeEmpty · 8 modes × 6 open-ended starter cards', () => {
     const cards = within(grid).getAllByRole('button');
     expect(cards).toHaveLength(6);
 
+    for (const item of MODE_STARTERS[modeId]) {
+      expect(item.kind).not.toBe('send');
+    }
+
     for (const card of cards) {
       expect(card.textContent ?? '').not.toMatch(EMOJI_RE);
       // Leading icon + trailing action cue icon both come from <UiIcon /> SVG.
       expect(card.querySelectorAll('svg[data-ui-icon]').length).toBe(2);
+      expect(card.querySelector('.k-starter-cue svg[data-ui-icon="send"]')).toBeNull();
+      if (card.dataset.starterKind === 'prefill') {
+        expect(card.querySelector('.k-starter-cue svg[data-ui-icon="edit"]')).toBeTruthy();
+      }
       expect(card.querySelector('.k-starter-title')?.textContent?.trim().length).toBeGreaterThan(0);
       expect(card.querySelector('.k-starter-sub')?.textContent?.trim().length).toBeGreaterThan(0);
     }
@@ -118,26 +126,65 @@ describe('ModeEmpty · 8 modes × 6 open-ended starter cards', () => {
       </>,
     );
 
+    const ta = screen.getByLabelText('消息输入框') as HTMLTextAreaElement;
     const card0 = screen.getByTestId('starter-card-0');
     expect(card0.textContent).toContain('开始和花音约会');
     fireEvent.click(card0);
-    expect(m.sendMessage).toHaveBeenCalledWith('s1', '开始和花音约会');
+    expect(m.sendMessage).not.toHaveBeenCalled();
+    expect(ta.value).toBe('开始和花音约会');
+    expect(document.activeElement).toBe(ta);
+    expect(ta.selectionStart).toBe(ta.value.length);
+    expect(ta.selectionEnd).toBe(ta.value.length);
 
     const card4 = screen.getByTestId('starter-card-4');
     fireEvent.click(card4);
-    const ta = screen.getByLabelText('消息输入框') as HTMLTextAreaElement;
     expect(ta.value).toBe('想和花音来一场换装约会，风格是：');
     expect(document.activeElement).toBe(ta);
+    expect(m.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('send cards call kesoku.sendMessage immediately with the localized prompt', () => {
+  it('formerly-send cards prefill Composer so users can tweak before sending', async () => {
     seedSession('s1', 'trpg');
-    render(<MessageList sessionId="s1" modeId="trpg" />);
+    render(
+      <>
+        <MessageList sessionId="s1" modeId="trpg" />
+        <Composer sessionId="s1" modeId="trpg" roleName="美绪" />
+      </>,
+    );
+    const ta = screen.getByLabelText('消息输入框') as HTMLTextAreaElement;
+
     fireEvent.click(screen.getByTestId('starter-card-0'));
-    expect(m.sendMessage).toHaveBeenCalledWith('s1', '开始新团，先给我 6 个不同题材的世界观挑选');
+    expect(m.sendMessage).not.toHaveBeenCalled();
+    expect(ta.value).toBe('开始新团，先给我 6 个不同题材的世界观挑选');
 
     fireEvent.click(screen.getByTestId('starter-card-1'));
-    expect(m.sendMessage).toHaveBeenCalledWith('s1', '开一局荒诞整活喜剧基调的新团，先给我 6 个世界观挑选');
+    expect(m.sendMessage).not.toHaveBeenCalled();
+    expect(ta.value).toBe('开一局荒诞整活喜剧基调的新团，先给我 6 个世界观挑选');
+
+    const tweaked = '开一局荒诞整活喜剧基调的新团，人数 3 人';
+    fireEvent.change(ta, { target: { value: tweaked } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    expect(m.sendMessage).toHaveBeenCalledWith('s1', tweaked, []);
+  });
+
+  it.each(MODE_IDS)('prefills Composer on every prefill starter without auto-sending for mode %s', (modeId) => {
+    seedSession('s1', modeId, 'mio', '美绪');
+    render(
+      <>
+        <MessageList sessionId="s1" modeId={modeId} />
+        <Composer sessionId="s1" modeId={modeId} roleName="美绪" />
+      </>,
+    );
+    const ta = screen.getByLabelText('消息输入框') as HTMLTextAreaElement;
+    for (const [idx, item] of MODE_STARTERS[modeId].entries()) {
+      if (item.kind !== 'prefill') continue;
+      fireEvent.click(screen.getByTestId(`starter-card-${idx}`));
+      expect(m.sendMessage).not.toHaveBeenCalled();
+      expect(ta.value.trim().length).toBeGreaterThan(0);
+      expect(document.activeElement).toBe(ta);
+    }
   });
 
   it('prefill cards replace prior draft cleanly and focus Composer, while default composerInsert keeps append behavior', () => {
