@@ -198,7 +198,7 @@ h1, h2, h3, strong, b { font-weight: 800; }
 .k-choice.is-on .k-choice-sub { color: rgba(255, 255, 255, 0.85); }
 /* Optional option badge (question.choice_items[].badge): compact pill in the title row, tone via kc-badge-*. */
 .k-choice-title.has-badge { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
-.k-choice-badge { padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 800; line-height: 1.55; letter-spacing: 0.01em; white-space: nowrap; flex-shrink: 0; }
+.kc-badge.k-choice-badge { padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 800; line-height: 1.55; letter-spacing: 0.01em; white-space: nowrap; flex-shrink: 0; }
 .k-choice.is-on .k-choice-badge { background: rgba(255, 255, 255, 0.2); color: #fff; border-color: rgba(255, 255, 255, 0.45); }
 .k-choice:disabled:not(.is-on) { opacity: 0.45; }
 /* Character picker card (question.choice_items with avatars): portrait grid, 2 → 3 → 4 columns by container width. */

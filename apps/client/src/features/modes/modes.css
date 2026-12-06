@@ -694,13 +694,14 @@
 /* One-tap tactical inserts (skills / forms / ready combos / consumables). */
 .km-tactic-btn {
   display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%;
-  font: inherit; color: inherit; cursor: pointer; text-align: left;
+  cursor: pointer; text-align: left;
   -webkit-tap-highlight-color: transparent;
   transition: background 120ms, border-color 120ms, transform 100ms;
 }
 .km-tactic-btn:active { transform: scale(0.97); }
 .km-tactic-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .km-tactic-skill, .km-tactic-combo {
+  font: inherit;
   padding: 1px 7px; margin-left: -7px; border-radius: 8px;
   border: 1px dashed var(--primary-border); background: transparent; color: var(--primary-strong);
 }
