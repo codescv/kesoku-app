@@ -41,7 +41,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.64';
+export const APP_VERSION = '0.1.65';
 
 type Payload = Record<string, unknown>;
 
