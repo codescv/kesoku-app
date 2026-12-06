@@ -1,6 +1,7 @@
 import {
   SEQ_EVENT_TYPES,
   newId,
+  type ClientToEnginePayload,
   type ClientToEngineType,
   type EngineToClientPayload,
   type Envelope,
@@ -696,6 +697,23 @@ export const kesoku = {
     const currency = (res as { currency?: unknown } | undefined)?.currency;
     if (typeof res?.gold_total === 'number' && Number.isFinite(res.gold_total) && (currency === undefined || currency === 'gold')) {
       actions.setPartyGold(sessionId, res.gold_total);
+    }
+    return res;
+  },
+
+  async rulesUpdate(
+    payload: ClientToEnginePayload<'rules.update'>,
+  ): Promise<EngineToClientPayload<'rules.update.result'>> {
+    const res = await kesoku.rpc<EngineToClientPayload<'rules.update.result'>>(
+      'rules.update',
+      payload as unknown as Payload,
+      { session_id: payload.session_id },
+    );
+    if (res && Array.isArray(res.rules)) {
+      actions.setSessionRules(payload.session_id, {
+        counter: typeof res.counter === 'number' && Number.isFinite(res.counter) ? res.counter : res.rules.length,
+        rules: res.rules,
+      });
     }
     return res;
   },

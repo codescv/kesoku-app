@@ -9,6 +9,7 @@ import {
   type MessageRecord,
   type PersonaSummary,
   type RegisteredCharacter,
+  type RuleRecord,
   type SessionSummary,
   type UserProfile,
 } from '@kesoku/protocol';
@@ -193,6 +194,8 @@ export interface KesokuState {
     composerPick: ComposerPick | null;
     /** Session whose pinned notes (`notes.md`) sheet is open, or null. */
     sessionNotesId: string | null;
+    /** Session whose House Rules (`game/rules.json`) modal is open, or null. */
+    houseRulesModal: { sessionId: string; focusRuleId?: string } | null;
   };
   toasts: Toast[];
 }
@@ -243,7 +246,7 @@ export function initialState(): KesokuState {
     avatarJobs: {},
     searchHits: [],
     settings: { ...DEFAULT_SETTINGS },
-    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerAction: null, composerQuote: null, composerPick: null, sessionNotesId: null },
+    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerAction: null, composerQuote: null, composerPick: null, sessionNotesId: null, houseRulesModal: null },
     toasts: [],
   };
 }
@@ -432,14 +435,18 @@ export const actions = {
       const clearPick = s.ui.composerPick?.sessionId === id;
       const clearAction = s.ui.composerAction?.sessionId === id;
       const clearInsert = s.ui.composerInsert?.sessionId === id;
+      const clearNotes = s.ui.sessionNotesId === id;
+      const clearRules = s.ui.houseRulesModal?.sessionId === id;
       const uiPatch =
-        clearPick || clearAction || clearInsert
+        clearPick || clearAction || clearInsert || clearNotes || clearRules
           ? {
               ui: {
                 ...s.ui,
                 ...(clearPick ? { composerPick: null } : {}),
                 ...(clearAction ? { composerAction: null } : {}),
                 ...(clearInsert ? { composerInsert: null } : {}),
+                ...(clearNotes ? { sessionNotesId: null } : {}),
+                ...(clearRules ? { houseRulesModal: null } : {}),
               },
             }
           : {};
@@ -910,6 +917,14 @@ export const actions = {
       } else {
         files['game/party.json'] = { ...(party ?? {}), gold };
       }
+      return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
+    });
+  },
+  /** Patch `stateFiles[sid]['game/rules.json']` immediately after `rules.update.result` lands. */
+  setSessionRules(sessionId: string, rulesData: { counter: number; rules: RuleRecord[] }) {
+    set((s) => {
+      const files = { ...(s.stateFiles[sessionId] ?? {}) };
+      files['game/rules.json'] = { counter: rulesData.counter, rules: [...rulesData.rules] };
       return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
     });
   },

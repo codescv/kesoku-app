@@ -10,6 +10,8 @@ export {
   SEQ_EVENT_TYPES,
   validatePayload,
   MediaPutHeaderSchema,
+  RuleActionSchema,
+  RuleRecordSchema,
 } from './events';
 export type {
   ClientToEngineType,
@@ -19,5 +21,7 @@ export type {
   EngineToRelayType,
   RelayToEngineType,
   MediaPutHeader,
+  RuleAction,
+  RuleRecord,
 } from './events';
 export * from './device-token';

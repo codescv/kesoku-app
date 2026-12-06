@@ -6,7 +6,9 @@ import { kvSet } from '../lib/db';
 import { actions, DEFAULT_SETTINGS, useStore } from '../lib/store';
 import { useAvatarUrl } from '../features/persona/avatar';
 import { fallbackRoleId, roleAvatarRef, roleFallbackName, sortRoles } from '../features/persona/model';
+import { parseHouseRules } from '../features/rules/rulesModel';
 import { selectHasActiveWorkout, useWorkoutStore } from '../features/workout/store';
+import '../features/rules/rules.css';
 
 const MODEL_SHORT_LABEL: Record<string, string> = {
   'gemini-4-neon': 'Neon',
@@ -194,7 +196,9 @@ export function RoleModeCapsule({ sessionId, modeId, nestedTitle }: { sessionId:
 export function TopBar({ sessionId, modeId, nestedTitle, onMenu, showMenu }: { sessionId: string | null; modeId: ModeId; nestedTitle?: string; onMenu: () => void; showMenu: boolean }) {
   const tr = useT();
   const screen = useStore((s) => s.ui.screen);
+  const stateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined));
   const hasActiveWorkout = useWorkoutStore(selectHasActiveWorkout);
+  const activeRuleCount = sessionId ? parseHouseRules(stateFiles).active.length : 0;
   return (
     <header className="k-topbar" style={{ ['--mode' as string]: modeMeta(modeId).color }}>
       {showMenu ? (
@@ -220,6 +224,27 @@ export function TopBar({ sessionId, modeId, nestedTitle, onMenu, showMenu }: { s
         >
           <UiIcon name="dumbbell" size={20} />
           <span className="k-topbar-workout-dot" aria-hidden />
+        </button>
+      )}
+      {sessionId && screen === 'chat' && (
+        <button
+          type="button"
+          className={'k-icon-btn k-topbar-rules-btn' + (activeRuleCount > 0 ? ' has-rules' : '')}
+          data-testid="topbar-rules-btn"
+          aria-label={
+            activeRuleCount > 0
+              ? tr('rules.openWithCountAria', { count: activeRuleCount })
+              : tr('rules.openAria')
+          }
+          title={tr('rules.title')}
+          onClick={() => actions.setUi({ houseRulesModal: { sessionId } })}
+        >
+          <UiIcon name="scroll" size={20} />
+          {activeRuleCount > 0 && (
+            <span className="k-topbar-rules-badge" data-testid="topbar-rules-count" aria-hidden="true">
+              {activeRuleCount > 99 ? '99+' : activeRuleCount}
+            </span>
+          )}
         </button>
       )}
       <ModelCapsule sessionId={sessionId} />

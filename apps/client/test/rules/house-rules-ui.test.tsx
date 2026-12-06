@@ -1,0 +1,497 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { makeEnvelope, type RuleRecord } from '@kesoku/protocol';
+import { setUiLanguage } from '@kesoku/ui';
+import { Shell } from '../../src/app/Shell';
+import { TopBar } from '../../src/app/TopBar';
+import { HouseRulesModal, HouseRulesSection } from '../../src/features/rules';
+import { __test } from '../../src/lib/client';
+import { actions, initialState, useStore } from '../../src/lib/store';
+import { RpcError, type KesokuSocket } from '../../src/lib/ws';
+
+const EMOJI_RE = /\p{Extended_Pictographic}/u;
+const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff]/;
+
+function seedSession(
+  rules: RuleRecord[] = [],
+  opts: {
+    modeId?: 'chat' | 'trpg' | 'galgame';
+    instances?: unknown;
+    streaming?: boolean;
+  } = {},
+) {
+  const modeId = opts.modeId ?? 'trpg';
+  const now = Date.now() / 1000;
+  useStore.setState({
+    ...initialState(),
+    conn: { status: 'online', engineOnline: true, latencyMs: 12, deviceId: 'dev_1' },
+    personas: [{ role_id: 'asuka', display_name: '飞鸟', tagline: '同伴', builtin: true, avatar_rev: 0 }] as never,
+    currentSessionId: 's1',
+    sessions: {
+      s1: { session_id: 's1', title: '测试团', role: 'asuka', mode_id: modeId, chatbot_id: 'app', updated_at: now } as never,
+    },
+    stateFiles: {
+      s1: {
+        ...(modeId !== 'chat' ? { 'game/games.json': { instances: [{ id: 'g1', game: modeId, active: true }] } } : {}),
+        ...(opts.instances ? { 'game/instances.json': opts.instances } : {}),
+        'game/rules.json': { counter: rules.length, rules },
+      },
+    },
+    previews: opts.streaming
+      ? { s1: { turn_id: 't1', round_id: 0, text: '正在输出中…', thought: '', startedAt: Date.now() } }
+      : {},
+    ui: { ...initialState().ui, launchpad: false, screen: 'chat' },
+  });
+}
+
+function mockRpc(handler: (type: string, payload: Record<string, unknown>) => unknown | Promise<unknown>) {
+  const rpc = vi.fn(async (type: string, payload: Record<string, unknown>) => {
+    const out = await handler(type, payload);
+    return makeEnvelope(`${type}.result`, (out ?? { ok: true }) as Record<string, unknown>);
+  });
+  __test.setSocket({ send: vi.fn(), rpc } as unknown as KesokuSocket);
+  return rpc;
+}
+
+beforeEach(() => {
+  useStore.setState(initialState());
+  setUiLanguage('zh-CN');
+});
+
+afterEach(() => {
+  cleanup();
+  __test.setSocket(null);
+  setUiLanguage('system');
+  vi.restoreAllMocks();
+});
+
+describe('HouseRulesSection & TopBar / Shell entrypoints', () => {
+  it('renders compact active rules sorted pinned-first, zero emojis, and opens modal focused on clicked rule', () => {
+    const rules: RuleRecord[] = [
+      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '普通房规', pinned: false },
+      { id: 'R2', version: 2, scope: 'trpg', status: 'active', text: '置顶跑团房规', pinned: true },
+      { id: 'R3', version: 1, scope: 'global', status: 'retired', text: '已废除', retire_reason: '过期' },
+    ];
+    seedSession(rules);
+    const onOpen = vi.fn();
+    render(<HouseRulesSection sessionId="s1" onOpen={onOpen} />);
+
+    const sec = screen.getByTestId('house-rules-section');
+    expect(sec.textContent).not.toMatch(EMOJI_RE);
+    expect(screen.getByTestId('house-rules-section-count').textContent).toBe('2');
+
+    const items = within(screen.getByTestId('house-rules-section-list')).getAllByRole('button');
+    expect(items.map((el) => el.getAttribute('data-testid'))).toEqual([
+      'house-rules-section-item-R2',
+      'house-rules-section-item-R1',
+    ]);
+    expect(items[0]!.textContent).toContain('R2');
+    expect(items[0]!.textContent).toContain('桌面跑团');
+
+    fireEvent.click(items[0]!);
+    expect(onOpen).toHaveBeenCalledWith('R2');
+  });
+
+  it('shows crisp empty CTA when editable and hides CTA in readOnly mode', () => {
+    seedSession([]);
+    const onOpen = vi.fn();
+    const { rerender } = render(<HouseRulesSection sessionId="s1" onOpen={onOpen} />);
+    const cta = screen.getByTestId('house-rules-section-empty-cta');
+    expect(cta.textContent).toContain('暂无房规');
+    fireEvent.click(cta);
+    expect(onOpen).toHaveBeenCalledWith(undefined);
+
+    rerender(<HouseRulesSection sessionId="s1" readOnly onOpen={onOpen} />);
+    expect(screen.queryByTestId('house-rules-section-empty-cta')).toBeNull();
+    expect(screen.getByTestId('house-rules-section-empty-ro')).toBeTruthy();
+  });
+
+  it('TopBar provides 1-tap House Rules button with active count badge and opens modal in Shell', () => {
+    seedSession([
+      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '保持悬疑基调' },
+    ], { modeId: 'chat' });
+
+    render(<TopBar sessionId="s1" modeId="chat" onMenu={() => {}} showMenu={false} />);
+    const btn = screen.getByTestId('topbar-rules-btn');
+    expect(btn.querySelector('[data-ui-icon="scroll"]')).toBeTruthy();
+    expect(screen.getByTestId('topbar-rules-count').textContent).toBe('1');
+    expect(btn.textContent).not.toMatch(EMOJI_RE);
+
+    fireEvent.click(btn);
+    expect(useStore.getState().ui.houseRulesModal).toEqual({ sessionId: 's1' });
+  });
+
+  it('Shell opens portaled HouseRulesModal from TopBar tap across sessions', () => {
+    seedSession([
+      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '每次回复两段以内' },
+    ], { modeId: 'galgame' });
+    mockRpc(() => ({ ok: true }));
+
+    render(<Shell />);
+    fireEvent.click(screen.getByTestId('topbar-rules-btn'));
+    const modal = screen.getByTestId('house-rules-modal');
+    expect(modal.getAttribute('role')).toBe('dialog');
+    expect(modal.getAttribute('aria-modal')).toBe('true');
+    expect(modal.textContent).toContain('每次回复两段以内');
+  });
+});
+
+describe('HouseRulesModal full interactive flows', () => {
+  it('adds a rule with scope selection, IME-safe 400B UTF-8 counter, Ctrl+Enter shortcut, and similar_tombstone notice', async () => {
+    seedSession([], {
+      modeId: 'trpg',
+      instances: [{ id: 'i1', game: 'trpg', active: true }],
+    });
+    const added: RuleRecord = { id: 'R1', version: 1, scope: 'trpg', status: 'active', text: '战斗先掷先攻' };
+    const rpc = mockRpc((_type, payload) => {
+      if (payload.action === 'add') {
+        return {
+          ok: true,
+          session_id: 's1',
+          action: 'add',
+          rule: added,
+          rules: [added],
+          counter: 1,
+          similar_tombstone: { id: 'R0', text: '先攻固定顺序' },
+        };
+      }
+      return { ok: true };
+    });
+
+    render(<HouseRulesModal open sessionId="s1" modeId="trpg" onClose={() => {}} />);
+
+    const textarea = screen.getByTestId('rules-add-textarea') as HTMLTextAreaElement;
+    const submit = screen.getByTestId('rules-add-submit') as HTMLButtonElement;
+    const bytesEl = screen.getByTestId('rules-add-bytes');
+    const scopeSel = screen.getByTestId('rules-add-scope') as HTMLSelectElement;
+
+    expect(submit.disabled).toBe(true);
+    expect(bytesEl.textContent).toBe('0 / 400 B');
+
+    // Exceed 400 UTF-8 bytes with 134 CJK characters (402 bytes) -> disables submit & marks over-limit
+    fireEvent.change(textarea, { target: { value: '规'.repeat(134) } });
+    fireEvent.compositionEnd(textarea);
+    expect(bytesEl.className).toContain('is-over');
+    expect(submit.disabled).toBe(true);
+
+    // Valid CJK text + scope change
+    fireEvent.change(scopeSel, { target: { value: 'trpg' } });
+    fireEvent.change(textarea, { target: { value: '战斗先掷先攻' } });
+    expect(bytesEl.textContent).toBe('18 / 400 B');
+    expect(submit.disabled).toBe(false);
+
+    // IME Enter must be ignored
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true, keyCode: 229 });
+    expect(rpc).not.toHaveBeenCalled();
+
+    // Real Ctrl+Enter submits
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith(
+        'rules.update',
+        { session_id: 's1', action: 'add', text: '战斗先掷先攻', scope: 'trpg' },
+        { session_id: 's1' },
+      );
+    });
+
+    // Store patched immediately -> active card appears & similar_tombstone notice renders
+    expect(await screen.findByTestId('rule-card-R1')).toBeTruthy();
+    expect(screen.getByTestId('house-rules-similar-notice').textContent).toContain('R0');
+    expect(textarea.value).toBe('');
+  });
+
+  it('supports inline editing with scope change, 400B validation, and Escape layering', async () => {
+    const r1: RuleRecord = { id: 'R1', version: 1, scope: 'global', status: 'active', text: '旧规则' };
+    seedSession([r1], { modeId: 'trpg' });
+    const updated: RuleRecord = { id: 'R1', version: 2, scope: 'trpg', status: 'active', text: '新规则' };
+    const rpc = mockRpc(() => ({
+      ok: true,
+      session_id: 's1',
+      action: 'update',
+      rule: updated,
+      rules: [updated],
+      counter: 1,
+    }));
+    const onClose = vi.fn();
+
+    render(<HouseRulesModal open sessionId="s1" modeId="trpg" onClose={onClose} />);
+
+    // Open inline edit
+    fireEvent.click(screen.getByTestId('rule-edit-R1'));
+    expect(screen.getByTestId('rule-edit-form-R1')).toBeTruthy();
+
+    // First Escape cancels inline edit ONLY (modal stays open)
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('rule-edit-form-R1')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Re-open inline edit, change scope + text, save
+    fireEvent.click(screen.getByTestId('rule-edit-R1'));
+    const saveBtn = screen.getByTestId('rule-edit-save-R1') as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true); // unchanged
+
+    fireEvent.change(screen.getByTestId('rule-edit-scope-R1'), { target: { value: 'trpg' } });
+    fireEvent.change(screen.getByTestId('rule-edit-textarea-R1'), { target: { value: '新规则' } });
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith(
+        'rules.update',
+        { session_id: 's1', action: 'update', rule_id: 'R1', text: '新规则', scope: 'trpg' },
+        { session_id: 's1' },
+      );
+    });
+
+    await waitFor(() => {
+      const card = screen.getByTestId('rule-card-R1');
+      expect(card.textContent).toContain('v2');
+      expect(card.textContent).toContain('新规则');
+      expect(card.textContent).toContain('桌面跑团');
+    });
+
+    // Escape now closes modal since no inline edit/retire is open
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('pins and unpins a rule and immediately re-sorts pinned rules first', async () => {
+    const r1: RuleRecord = { id: 'R1', version: 1, scope: 'global', status: 'active', text: '第一条', pinned: false };
+    const r2: RuleRecord = { id: 'R2', version: 1, scope: 'global', status: 'active', text: '第二条', pinned: false };
+    seedSession([r1, r2]);
+    mockRpc((_t, payload) => {
+      const nextR2: RuleRecord = { ...r2, pinned: Boolean(payload.pinned) };
+      return { ok: true, session_id: 's1', action: 'pin', rule: nextR2, rules: [r1, nextR2], counter: 2 };
+    });
+
+    render(<HouseRulesModal open sessionId="s1" onClose={() => {}} />);
+
+    const list = screen.getByTestId('house-rules-active-list');
+    expect(Array.from(list.children).map((el) => el.getAttribute('data-rule-id'))).toEqual(['R1', 'R2']);
+
+    fireEvent.click(screen.getByTestId('rule-pin-R2'));
+    await waitFor(() => {
+      const reordered = screen.getByTestId('house-rules-active-list');
+      expect(Array.from(reordered.children).map((el) => el.getAttribute('data-rule-id'))).toEqual(['R2', 'R1']);
+      expect(screen.getByTestId('rule-pin-R2').getAttribute('aria-pressed')).toBe('true');
+    });
+  });
+
+  it('performs 2-step inline retire with reason, escapes retire bar cleanly, and revives from collapsible retired archive', async () => {
+    const r1: RuleRecord = { id: 'R1', version: 1, scope: 'global', status: 'active', text: '禁止私聊' };
+    seedSession([r1]);
+    const rpc = mockRpc((_t, payload) => {
+      if (payload.action === 'retire') {
+        const retired: RuleRecord = { ...r1, status: 'retired', retire_reason: String(payload.reason ?? '') };
+        return { ok: true, session_id: 's1', action: 'retire', rule: retired, rules: [retired], counter: 1 };
+      }
+      if (payload.action === 'revive') {
+        const revived: RuleRecord = { ...r1, status: 'active' };
+        return { ok: true, session_id: 's1', action: 'revive', rule: revived, rules: [revived], counter: 1, revived: true };
+      }
+      return { ok: true };
+    });
+    const onClose = vi.fn();
+
+    render(<HouseRulesModal open sessionId="s1" onClose={onClose} />);
+
+    // Step 1: click retire button -> expands confirm box (no RPC yet)
+    fireEvent.click(screen.getByTestId('rule-retire-R1'));
+    expect(screen.getByTestId('rule-retire-box-R1')).toBeTruthy();
+    expect(rpc).not.toHaveBeenCalled();
+
+    // Escape closes inline retire bar only
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('rule-retire-box-R1')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Re-open retire box, enter reason, confirm
+    fireEvent.click(screen.getByTestId('rule-retire-R1'));
+    fireEvent.change(screen.getByTestId('rule-retire-reason-R1'), { target: { value: '允许自由交流' } });
+    fireEvent.click(screen.getByTestId('rule-retire-confirm-R1'));
+
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith(
+        'rules.update',
+        { session_id: 's1', action: 'retire', rule_id: 'R1', reason: '允许自由交流' },
+        { session_id: 's1' },
+      );
+    });
+
+    // Collapsed by default
+    const toggle = await screen.findByTestId('house-rules-retired-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('house-rules-retired-list')).toBeNull();
+
+    // Expand retired list -> shows text, reason, and Restore button
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const retiredRow = screen.getByTestId('rule-retired-R1');
+    expect(retiredRow.textContent).toContain('禁止私聊');
+    expect(retiredRow.textContent).toContain('允许自由交流');
+
+    // Revive with 1 click
+    fireEvent.click(screen.getByTestId('rule-revive-R1'));
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith(
+        'rules.update',
+        { session_id: 's1', action: 'revive', rule_id: 'R1' },
+        { session_id: 's1' },
+      );
+      expect(screen.getByTestId('rule-card-R1')).toBeTruthy();
+    });
+  });
+
+  it('recovers from RULE_TOMBSTONE_CONFLICT with 1-click force_revive on add and update', async () => {
+    const r2Retired: RuleRecord = { id: 'R2', version: 1, scope: 'global', status: 'retired', text: '禁止剧透' };
+    const r1Active: RuleRecord = { id: 'R1', version: 1, scope: 'global', status: 'active', text: '轻度提示' };
+    seedSession([r1Active, r2Retired]);
+
+    let addAttempts = 0;
+    const rpc = mockRpc((_t, payload) => {
+      if (payload.action === 'add') {
+        addAttempts += 1;
+        if (!payload.force_revive) {
+          throw new RpcError('RULE_TOMBSTONE_CONFLICT', 'conflicts with R2', {
+            tombstone_id: 'R2',
+            tombstone_text: '禁止剧透',
+          });
+        }
+        const revived: RuleRecord = { ...r2Retired, status: 'active', version: 2 };
+        return {
+          ok: true,
+          session_id: 's1',
+          action: 'add',
+          rule: revived,
+          rules: [r1Active, revived],
+          counter: 2,
+          revived: true,
+        };
+      }
+      if (payload.action === 'update') {
+        if (!payload.force_revive) {
+          throw new RpcError('RULE_TOMBSTONE_CONFLICT', 'conflicts with R2', {
+            tombstone_id: 'R2',
+            tombstone_text: '禁止剧透',
+          });
+        }
+        const updated: RuleRecord = { ...r1Active, text: String(payload.text), version: 2 };
+        return {
+          ok: true,
+          session_id: 's1',
+          action: 'update',
+          rule: updated,
+          rules: [updated, { ...r2Retired, status: 'active', version: 2 }],
+          counter: 2,
+          revived: true,
+        };
+      }
+      return { ok: true };
+    });
+
+    render(<HouseRulesModal open sessionId="s1" onClose={() => {}} />);
+
+    // Add conflict -> banner -> click 恢复并启用
+    fireEvent.change(screen.getByTestId('rules-add-textarea'), { target: { value: '禁止剧透' } });
+    fireEvent.click(screen.getByTestId('rules-add-submit'));
+
+    const banner = await screen.findByTestId('rules-add-conflict');
+    expect(banner.textContent).toContain('R2');
+    expect(banner.textContent).toContain('禁止剧透');
+    expect(addAttempts).toBe(1);
+
+    fireEvent.click(screen.getByTestId('rules-conflict-revive'));
+    await waitFor(() => {
+      expect(rpc).toHaveBeenLastCalledWith(
+        'rules.update',
+        { session_id: 's1', action: 'add', text: '禁止剧透', scope: 'global', force_revive: true },
+        { session_id: 's1' },
+      );
+      expect(screen.getByTestId('rule-card-R2')).toBeTruthy();
+    });
+
+    // Update conflict -> inline edit banner -> click 恢复并启用
+    fireEvent.click(screen.getByTestId('rule-edit-R1'));
+    fireEvent.change(screen.getByTestId('rule-edit-textarea-R1'), { target: { value: '绝不剧透' } });
+    fireEvent.click(screen.getByTestId('rule-edit-save-R1'));
+
+    const editBanner = await screen.findByTestId('rules-edit-conflict');
+    expect(editBanner.textContent).toContain('R2');
+    fireEvent.click(screen.getByTestId('rules-edit-conflict-revive'));
+    await waitFor(() => {
+      expect(rpc).toHaveBeenLastCalledWith(
+        'rules.update',
+        { session_id: 's1', action: 'update', rule_id: 'R1', text: '绝不剧透', scope: 'global', force_revive: true },
+        { session_id: 's1' },
+      );
+    });
+  });
+
+  it('shows non-blocking streaming notice while busy and still permits edits', () => {
+    seedSession([{ id: 'R1', version: 1, scope: 'global', status: 'active', text: '保持节奏' }], { streaming: true });
+    render(<HouseRulesModal open sessionId="s1" onClose={() => {}} />);
+
+    expect(screen.getByTestId('house-rules-streaming-note')).toBeTruthy();
+    expect((screen.getByTestId('rules-add-textarea') as HTMLTextAreaElement).disabled).toBe(false);
+    expect((screen.getByTestId('rule-pin-R1') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('renders cleanly in readOnly mode, hiding add form and all mutation controls while showing retired rules', () => {
+    seedSession([
+      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '只读生效规则', pinned: true },
+      { id: 'R2', version: 1, scope: 'global', status: 'retired', text: '只读已废除规则', retire_reason: '归档' },
+    ]);
+    render(<HouseRulesModal open sessionId="s1" readOnly onClose={() => {}} />);
+
+    expect(screen.getByTestId('rule-card-R1').textContent).toContain('只读生效规则');
+    expect(screen.queryByTestId('house-rules-add-form')).toBeNull();
+    expect(screen.queryByTestId('rule-pin-R1')).toBeNull();
+    expect(screen.queryByTestId('rule-edit-R1')).toBeNull();
+    expect(screen.queryByTestId('rule-retire-R1')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('house-rules-retired-toggle'));
+    expect(screen.getByTestId('rule-retired-R2').textContent).toContain('只读已废除规则');
+    expect(screen.queryByTestId('rule-revive-R2')).toBeNull();
+  });
+
+  it('enforces strict press-and-release backdrop dismiss guard', () => {
+    seedSession([{ id: 'R1', version: 1, scope: 'global', status: 'active', text: '拖拽不误关' }]);
+    const onClose = vi.fn();
+    render(<HouseRulesModal open sessionId="s1" onClose={onClose} />);
+
+    const backdrop = screen.getByTestId('house-rules-backdrop');
+    const modal = screen.getByTestId('house-rules-modal');
+
+    // Drag selection starting inside modal and releasing on backdrop must NOT close
+    fireEvent.mouseDown(modal);
+    fireEvent.click(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Clean press-and-release directly on backdrop MUST close
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders English locale with zero CJK characters and zero emojis', () => {
+    setUiLanguage('en');
+    seedSession([
+      { id: 'R1', version: 2, scope: 'trpg', status: 'active', text: 'Keep replies concise', pinned: true },
+      { id: 'R2', version: 1, scope: 'global', status: 'retired', text: 'Old rule', retire_reason: 'Replaced' },
+    ], { streaming: true });
+
+    render(<HouseRulesModal open sessionId="s1" modeId="trpg" onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId('house-rules-retired-toggle'));
+
+    const modal = screen.getByTestId('house-rules-modal');
+    expect(modal.textContent).not.toMatch(CJK_RE);
+    expect(modal.textContent).not.toMatch(EMOJI_RE);
+    expect(modal.textContent).toContain('House Rules');
+    expect(modal.textContent).toContain('Tabletop RPG');
+
+    // Switch live to Japanese
+    act(() => setUiLanguage('ja'));
+    expect(modal.textContent).toContain('ハウスルール');
+  });
+});

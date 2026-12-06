@@ -23,6 +23,7 @@ import { overlays, useOverlays } from '../features/session/overlays';
 import { MemoryPanel } from '../features/memory/MemoryPanel';
 import { NotesPanel } from '../features/notes/NotesPanel';
 import { SessionNotesSheet } from '../features/notes/SessionNotesSheet';
+import { HouseRulesModal, HouseRulesSection } from '../features/rules';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { LexCard } from '../features/segments/BilingualCard';
 import { GalgameStage, ModePanel, PeekSheet } from '../features/modes';
@@ -59,13 +60,25 @@ function defaultInspector(mode: ModeId): InspectorPanel {
   }
 }
 
-function Inspector({ panel, sessionId, modeId }: { panel: InspectorPanel; sessionId: string | null; modeId: ModeId }) {
+function Inspector({ panel, sessionId, modeId, readOnly }: { panel: InspectorPanel; sessionId: string | null; modeId: ModeId; readOnly?: boolean }) {
   const tr = useT();
   const stateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined)) ?? EMPTY;
   const prefs = useStore((s) => (sessionId ? s.modePrefs[sessionId] : undefined)) ?? EMPTY;
   const modeDefaults = useStore((s) => s.modeDefaults);
-  if (panel.kind === 'notes') return <NotesPanel embedded />;
-  if (panel.kind === 'memory' || panel.kind === 'persona') return <MemoryPanel embedded />;
+  if (panel.kind === 'notes')
+    return (
+      <>
+        {sessionId && <HouseRulesSection sessionId={sessionId} stateFiles={stateFiles} readOnly={readOnly} embedded />}
+        <NotesPanel embedded />
+      </>
+    );
+  if (panel.kind === 'memory' || panel.kind === 'persona')
+    return (
+      <>
+        {sessionId && <HouseRulesSection sessionId={sessionId} stateFiles={stateFiles} readOnly={readOnly} embedded />}
+        <MemoryPanel embedded />
+      </>
+    );
   if (panel.kind === 'word')
     return (
       <div className="k-inspector-word">
@@ -82,7 +95,7 @@ function Inspector({ panel, sessionId, modeId }: { panel: InspectorPanel; sessio
       </div>
     );
   if (!sessionId) return <MemoryPanel embedded />;
-  return <ModePanel panel={panel.kind} stateFiles={stateFiles} modePrefs={prefs} modeDefaults={modeDefaults} ctx={makeCardContext(sessionId, '', modeId)} />;
+  return <ModePanel panel={panel.kind} stateFiles={stateFiles} modePrefs={prefs} modeDefaults={modeDefaults} ctx={makeCardContext(sessionId, '', modeId)} readOnly={readOnly} />;
 }
 
 const MIN_LIGHTBOX_SCALE = 1;
@@ -677,6 +690,7 @@ export function Shell() {
   const closeDrawer = useCallback(() => actions.setUi({ drawerOpen: false }), []);
 
   const foreign = !!origin && origin !== 'app' && (session?.chatbot_id ?? 'app') !== 'app';
+  const sessionReadOnly = foreign && !takenOver;
   const active = useMemo(() => detectActiveMode(stateFiles), [stateFiles]);
   // games.json is the mode truth once loaded; until then (restored session, snapshot in flight) fall back
   // to the session's mode_id so a classroom never shows 日常聊天.
@@ -859,7 +873,7 @@ export function Shell() {
 
   const inspectorPanel = ui.inspector ?? defaultInspector(modeId);
 
-  const hasActiveOverlay = Boolean(panelSheet || ui.sessionNotesId || hasOverlay);
+  const hasActiveOverlay = Boolean(panelSheet || ui.sessionNotesId || ui.houseRulesModal || hasOverlay);
 
   return (
     <div ref={shellRef} className={'k-shell' + (desktop ? ' is-desktop' : tablet ? ' is-tablet' : ' is-mobile') + (meta.dark && modeId !== 'chat' ? ' is-mode-dark' : '')} data-mode={modeId}>
@@ -876,7 +890,7 @@ export function Shell() {
       <section className="k-col-center">{center}</section>
       {desktop && (
         <aside className="k-col-right" aria-label={tr('shell.inspectorAria')}>
-          <Inspector panel={inspectorPanel} sessionId={sid} modeId={modeId} />
+          <Inspector panel={inspectorPanel} sessionId={sid} modeId={modeId} readOnly={sessionReadOnly} />
         </aside>
       )}
       {!desktop && !tablet && (
@@ -910,9 +924,17 @@ export function Shell() {
                     : undefined
         }
       >
-        {panelSheet && <Inspector panel={{ kind: panelSheet } as InspectorPanel} sessionId={sid} modeId={modeId} />}
+        {panelSheet && <Inspector panel={{ kind: panelSheet } as InspectorPanel} sessionId={sid} modeId={modeId} readOnly={sessionReadOnly} />}
       </Sheet>
       <SessionNotesSheet sessionId={ui.sessionNotesId} onClose={() => actions.setUi({ sessionNotesId: null })} />
+      <HouseRulesModal
+        open={Boolean(ui.houseRulesModal)}
+        sessionId={ui.houseRulesModal?.sessionId ?? null}
+        focusRuleId={ui.houseRulesModal?.focusRuleId}
+        modeId={modeId}
+        readOnly={sessionReadOnly}
+        onClose={() => actions.setUi({ houseRulesModal: null })}
+      />
       <Overlays sessionId={sid} modeId={modeId} />
       <Toasts />
     </div>

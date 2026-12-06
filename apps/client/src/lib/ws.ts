@@ -39,6 +39,7 @@ export class RpcError extends Error {
   constructor(
     public code: string,
     message: string,
+    public details?: Record<string, unknown>,
   ) {
     super(message || code);
     this.name = 'RpcError';
@@ -371,8 +372,12 @@ export class KesokuSocket {
         this.pending.delete(env.reply_to);
         clearTimeout(p.timer);
         if (env.type === 'error') {
-          const e = env.payload as { code?: string; message?: string };
-          p.reject(new RpcError(String(e.code ?? 'ERROR'), String(e.message ?? '')));
+          const e = env.payload as { code?: string; message?: string; details?: unknown };
+          const details =
+            e.details && typeof e.details === 'object' && !Array.isArray(e.details)
+              ? (e.details as Record<string, unknown>)
+              : undefined;
+          p.reject(new RpcError(String(e.code ?? 'ERROR'), String(e.message ?? ''), details));
         } else p.resolve(env);
       }
     }

@@ -80,6 +80,8 @@ export const ERROR_CODES = [
   'PERSONA_BUILTIN',
   'AVATAR_SOURCE_INVALID',
   'PROPOSAL_NOT_PENDING',
+  'RULE_TOMBSTONE_CONFLICT',
+  'VALIDATION_ERROR',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

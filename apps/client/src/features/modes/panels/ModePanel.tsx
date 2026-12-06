@@ -7,6 +7,7 @@ import type { CardContext, PartyUpdatePatch, RosterUpdatePatch } from '../../car
 import { MatchupRows, TypeBadge, matchupOf } from '../../cards/pokemon';
 import { PokemonDex } from '../../cards/kinds/PokemonDex';
 import { arr, isObj, num, obj, pick, str, strList, toMediaRef, useImageUrl, type Dict } from '../../cards/util';
+import { HouseRulesSection } from '../../rules/HouseRulesSection';
 import { useStore } from '../../../lib/store';
 
 export type ModePanelKind = HudPanel;
@@ -2534,20 +2535,33 @@ export function ModePanel(props: ModePanelProps) {
 function ModePanelInner({ panel, stateFiles, modePrefs, modeDefaults, ctx, readOnly }: ModePanelProps) {
   const sf = stateFiles ?? {};
   const prefs = modePrefs ?? {};
+  let content: ReactNode = null;
   switch (panel) {
     case 'mistakes':
-      return <MistakesPanel stateFiles={sf} ctx={ctx} />;
+      content = <MistakesPanel stateFiles={sf} ctx={ctx} />;
+      break;
     case 'roster':
-      return <RosterPanel stateFiles={sf} modePrefs={prefs} modeDefaults={modeDefaults} ctx={ctx} />;
+      content = <RosterPanel stateFiles={sf} modePrefs={prefs} modeDefaults={modeDefaults} ctx={ctx} />;
+      break;
     case 'party':
-      return <PartyPanel stateFiles={sf} ctx={ctx} readOnly={readOnly} />;
+      content = <PartyPanel stateFiles={sf} ctx={ctx} readOnly={readOnly} />;
+      break;
     case 'dex':
-      return <DexPanel stateFiles={sf} modePrefs={prefs} ctx={ctx} />;
+      content = <DexPanel stateFiles={sf} modePrefs={prefs} ctx={ctx} />;
+      break;
     case 'lesson':
-      return <LessonPanel stateFiles={sf} ctx={ctx} />;
+      content = <LessonPanel stateFiles={sf} ctx={ctx} />;
+      break;
     case 'travel':
-      return <TravelPanel stateFiles={sf} />;
+      content = <TravelPanel stateFiles={sf} />;
+      break;
     default:
       return null;
   }
+  return (
+    <>
+      {content}
+      {ctx.sessionId && <HouseRulesSection sessionId={ctx.sessionId} stateFiles={sf} readOnly={readOnly} embedded />}
+    </>
+  );
 }

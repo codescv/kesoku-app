@@ -1,0 +1,858 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
+import type { ModeId, RuleRecord } from '@kesoku/protocol';
+import { UiIcon, useLocale, useT } from '@kesoku/ui';
+import { kesoku } from '../../lib/client';
+import { actions, useStore } from '../../lib/store';
+import {
+  RULE_REASON_MAX_CHARS,
+  RULE_TEXT_MAX_BYTES,
+  RULE_TEXT_WARN_BYTES,
+  extractAvailableScopes,
+  extractTombstoneConflict,
+  formatScopeLabel,
+  isImeEvent,
+  parseHouseRules,
+  utf8ByteLength,
+  type TombstoneConflict,
+} from './rulesModel';
+import './rules.css';
+
+export interface HouseRulesModalProps {
+  open: boolean;
+  sessionId: string | null;
+  modeId?: ModeId | null;
+  focusRuleId?: string;
+  readOnly?: boolean;
+  /** Optional override for streaming state; defaults to live store preview state. */
+  isStreaming?: boolean;
+  onClose: () => void;
+}
+
+const EMPTY_FILES: Record<string, unknown> = {};
+
+/**
+ * Chronicle-inspired House Rules (`房规`) modal (desktop) / bottom sheet (mobile).
+ * Supports adding, inline editing with IME-safe 400 B UTF-8 byte counter, scope selection,
+ * pinning, 2-step inline retire with reason, collapsible retired archive with 1-click restore,
+ * and tombstone conflict recovery (`RULE_TOMBSTONE_CONFLICT` → `force_revive`).
+ */
+export function HouseRulesModal({
+  open,
+  sessionId,
+  modeId,
+  focusRuleId,
+  readOnly = false,
+  isStreaming: isStreamingProp,
+  onClose,
+}: HouseRulesModalProps) {
+  const tr = useT();
+  const locale = useLocale();
+  const titleId = useId();
+  const stateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined)) ?? EMPTY_FILES;
+  const storeStreaming = useStore((s) => Boolean(sessionId && s.previews[sessionId] && !s.previews[sessionId]?.interrupted));
+  const isStreaming = isStreamingProp ?? storeStreaming;
+
+  const { active, retired, all } = useMemo(() => parseHouseRules(stateFiles), [stateFiles]);
+  const scopes = useMemo(() => extractAvailableScopes(stateFiles, modeId, all), [stateFiles, modeId, all]);
+
+  // Add form state
+  const [addText, setAddText] = useState('');
+  const [addScope, setAddScope] = useState('global');
+  const [addConflict, setAddConflict] = useState<TombstoneConflict | null>(null);
+
+  // Inline edit state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  const [editScope, setEditScope] = useState('global');
+  const [editConflict, setEditConflict] = useState<TombstoneConflict | null>(null);
+
+  // 2-step inline retire state
+  const [retiringId, setRetiringId] = useState<string | null>(null);
+  const [retireReason, setRetireReason] = useState('');
+
+  // Retired archive & notices
+  const [showRetired, setShowRetired] = useState(false);
+  const [similarNotice, setSimilarNotice] = useState<{ id: string; text: string } | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+
+  const backdropDownRef = useRef(false);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Reset transient modal state on open or session change.
+  useEffect(() => {
+    if (!open) return;
+    setEditingId(null);
+    setEditText('');
+    setEditScope('global');
+    setEditConflict(null);
+    setRetiringId(null);
+    setRetireReason('');
+    setAddConflict(null);
+    setSimilarNotice(null);
+    setErrorText(null);
+    setShowRetired(false);
+    setHighlightedId(focusRuleId ?? null);
+  }, [open, sessionId, focusRuleId]);
+
+  // Scroll focused rule card into view when opened via a preview item.
+  useEffect(() => {
+    if (!open || !focusRuleId) return;
+    const el = cardRefs.current[focusRuleId];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    const timer = setTimeout(() => setHighlightedId((cur) => (cur === focusRuleId ? null : cur)), 1800);
+    return () => clearTimeout(timer);
+  }, [open, focusRuleId]);
+
+  // Auto-focus inline edit textarea when entering edit mode.
+  useEffect(() => {
+    if (editingId) {
+      editTextareaRef.current?.focus();
+    }
+  }, [editingId]);
+
+  // Escape key layering: inline edit -> inline retire -> close modal.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || isImeEvent(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (editingId !== null) {
+        setEditingId(null);
+        setEditConflict(null);
+        return;
+      }
+      if (retiringId !== null) {
+        setRetiringId(null);
+        setRetireReason('');
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, editingId, retiringId, onClose]);
+
+  const handleBackdropDown = (e: ReactPointerEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>) => {
+    backdropDownRef.current = e.target === e.currentTarget;
+  };
+
+  const handleBackdropClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const shouldClose = e.target === e.currentTarget && backdropDownRef.current;
+    backdropDownRef.current = false;
+    if (shouldClose) onClose();
+  };
+
+  const addTrimmed = addText.trim();
+  const addBytes = utf8ByteLength(addTrimmed);
+  const addOver = addBytes > RULE_TEXT_MAX_BYTES;
+  const addWarn = !addOver && addBytes >= RULE_TEXT_WARN_BYTES;
+
+  const editTrimmed = editText.trim();
+  const editBytes = utf8ByteLength(editTrimmed);
+  const editOver = editBytes > RULE_TEXT_MAX_BYTES;
+  const editWarn = !editOver && editBytes >= RULE_TEXT_WARN_BYTES;
+
+  const submitAdd = useCallback(
+    async (forceRevive = false) => {
+      if (!sessionId || readOnly || busyKey) return;
+      const text = addText.trim();
+      const bytes = utf8ByteLength(text);
+      if (!text || bytes > RULE_TEXT_MAX_BYTES) return;
+      setBusyKey('add');
+      setErrorText(null);
+      setAddConflict(null);
+      try {
+        const res = await kesoku.rulesUpdate({
+          session_id: sessionId,
+          action: 'add',
+          text,
+          scope: addScope || 'global',
+          ...(forceRevive ? { force_revive: true } : {}),
+        });
+        setAddText('');
+        setAddScope('global');
+        setAddConflict(null);
+        if (res.similar_tombstone) {
+          setSimilarNotice(res.similar_tombstone);
+        }
+        if (res.revived) {
+          actions.toast(tr('rules.revivedToast', { id: res.rule.id }));
+        } else if (res.duplicate) {
+          actions.toast(tr('rules.duplicateToast', { id: res.rule.id }));
+        } else {
+          actions.toast(tr('rules.addedToast', { id: res.rule.id }));
+        }
+      } catch (err) {
+        const conflict = extractTombstoneConflict(err);
+        if (conflict) {
+          setAddConflict(conflict);
+        } else {
+          const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
+          setErrorText(msg);
+          actions.toast(tr('rules.opFailed'), 'error');
+        }
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [sessionId, readOnly, busyKey, addText, addScope, tr],
+  );
+
+  const startEdit = (rule: RuleRecord) => {
+    if (readOnly || busyKey) return;
+    setRetiringId(null);
+    setRetireReason('');
+    setEditConflict(null);
+    setErrorText(null);
+    setEditingId(rule.id);
+    setEditText(rule.text);
+    setEditScope(rule.scope || 'global');
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditConflict(null);
+  };
+
+  const submitEdit = useCallback(
+    async (rule: RuleRecord, forceRevive = false) => {
+      if (!sessionId || readOnly || busyKey) return;
+      const text = editText.trim();
+      const bytes = utf8ByteLength(text);
+      const nextScope = editScope || 'global';
+      const dirty = text !== rule.text.trim() || nextScope !== (rule.scope || 'global');
+      if (!text || bytes > RULE_TEXT_MAX_BYTES || (!dirty && !forceRevive)) return;
+      setBusyKey(`edit:${rule.id}`);
+      setErrorText(null);
+      setEditConflict(null);
+      try {
+        const res = await kesoku.rulesUpdate({
+          session_id: sessionId,
+          action: 'update',
+          rule_id: rule.id,
+          text,
+          scope: nextScope,
+          ...(forceRevive ? { force_revive: true } : {}),
+        });
+        setEditingId(null);
+        setEditConflict(null);
+        if (res.similar_tombstone) {
+          setSimilarNotice(res.similar_tombstone);
+        }
+        actions.toast(res.revived ? tr('rules.revivedToast', { id: res.rule.id }) : tr('rules.updatedToast', { id: res.rule.id }));
+      } catch (err) {
+        const conflict = extractTombstoneConflict(err);
+        if (conflict) {
+          setEditConflict(conflict);
+        } else {
+          const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
+          setErrorText(msg);
+          actions.toast(tr('rules.opFailed'), 'error');
+        }
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [sessionId, readOnly, busyKey, editText, editScope, tr],
+  );
+
+  const togglePin = useCallback(
+    async (rule: RuleRecord) => {
+      if (!sessionId || readOnly || busyKey) return;
+      const nextPinned = !rule.pinned;
+      setBusyKey(`pin:${rule.id}`);
+      setErrorText(null);
+      try {
+        await kesoku.rulesUpdate({
+          session_id: sessionId,
+          action: 'pin',
+          rule_id: rule.id,
+          pinned: nextPinned,
+        });
+        actions.toast(tr(nextPinned ? 'rules.pinnedToast' : 'rules.unpinnedToast', { id: rule.id }));
+      } catch (err) {
+        const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
+        setErrorText(msg);
+        actions.toast(tr('rules.opFailed'), 'error');
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [sessionId, readOnly, busyKey, tr],
+  );
+
+  const confirmRetire = useCallback(
+    async (rule: RuleRecord) => {
+      if (!sessionId || readOnly || busyKey) return;
+      const reason = retireReason.trim();
+      setBusyKey(`retire:${rule.id}`);
+      setErrorText(null);
+      try {
+        await kesoku.rulesUpdate({
+          session_id: sessionId,
+          action: 'retire',
+          rule_id: rule.id,
+          ...(reason ? { reason } : {}),
+        });
+        setRetiringId(null);
+        setRetireReason('');
+        if (editingId === rule.id) {
+          setEditingId(null);
+          setEditConflict(null);
+        }
+        actions.toast(tr('rules.retiredToast', { id: rule.id }));
+      } catch (err) {
+        const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
+        setErrorText(msg);
+        actions.toast(tr('rules.opFailed'), 'error');
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [sessionId, readOnly, busyKey, retireReason, editingId, tr],
+  );
+
+  const reviveRule = useCallback(
+    async (rule: RuleRecord) => {
+      if (!sessionId || readOnly || busyKey) return;
+      setBusyKey(`revive:${rule.id}`);
+      setErrorText(null);
+      try {
+        const res = await kesoku.rulesUpdate({
+          session_id: sessionId,
+          action: 'revive',
+          rule_id: rule.id,
+        });
+        actions.toast(tr('rules.revivedToast', { id: res.rule.id }));
+      } catch (err) {
+        const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
+        setErrorText(msg);
+        actions.toast(tr('rules.opFailed'), 'error');
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [sessionId, readOnly, busyKey, tr],
+  );
+
+  if (!open || !sessionId) return null;
+
+  const byteCounterLabel = (bytes: number, over: boolean) =>
+    over
+      ? tr('rules.bytesOver', { bytes, max: RULE_TEXT_MAX_BYTES })
+      : tr('rules.bytesCount', { bytes, max: RULE_TEXT_MAX_BYTES });
+
+  const renderAddKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !isImeEvent(e)) {
+      e.preventDefault();
+      void submitAdd(false);
+    }
+  };
+
+  const renderEditKeyDown = (rule: RuleRecord) => (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !isImeEvent(e)) {
+      e.preventDefault();
+      void submitEdit(rule, false);
+    }
+  };
+
+  const modalNode = (
+    <div
+      className="kr-backdrop"
+      data-testid="house-rules-backdrop"
+      onPointerDown={handleBackdropDown}
+      onMouseDown={handleBackdropDown}
+      onClick={handleBackdropClick}
+    >
+      <div
+        className="kr-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        data-testid="house-rules-modal"
+      >
+        <header className="kr-head">
+          <div className="kr-head-left">
+            <UiIcon name="scroll" size={20} />
+            <h2 id={titleId} className="kr-head-title">
+              {tr('rules.title')}
+            </h2>
+            <span className="kr-sec-cnt" data-testid="house-rules-active-count">
+              {tr('rules.activeCount', { count: active.length })}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="kr-close-btn"
+            data-testid="house-rules-close"
+            aria-label={tr('common.close')}
+            onClick={onClose}
+          >
+            <UiIcon name="close" size={18} />
+          </button>
+        </header>
+
+        <div className="kr-scroll">
+          <p className="kr-hint">{readOnly ? tr('rules.readOnlyHint') : tr('rules.hint')}</p>
+
+          {isStreaming && !readOnly && (
+            <div className="kr-notice kr-notice-info" role="status" data-testid="house-rules-streaming-note">
+              <UiIcon name="clock" size={16} />
+              <span className="kr-notice-body">{tr('rules.streamingNote')}</span>
+            </div>
+          )}
+
+          {similarNotice && (
+            <div className="kr-notice kr-notice-warn" role="status" data-testid="house-rules-similar-notice">
+              <UiIcon name="alert" size={16} />
+              <span className="kr-notice-body">
+                {tr('rules.similarNotice', { id: similarNotice.id, text: similarNotice.text })}
+              </span>
+              <button
+                type="button"
+                className="kr-notice-dismiss"
+                aria-label={tr('common.close')}
+                onClick={() => setSimilarNotice(null)}
+              >
+                <UiIcon name="close" size={14} />
+              </button>
+            </div>
+          )}
+
+          {errorText && (
+            <div className="kr-notice kr-notice-warn" role="alert" data-testid="house-rules-error">
+              <UiIcon name="alert" size={16} />
+              <span className="kr-notice-body">{errorText}</span>
+              <button
+                type="button"
+                className="kr-notice-dismiss"
+                aria-label={tr('common.close')}
+                onClick={() => setErrorText(null)}
+              >
+                <UiIcon name="close" size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* Active rules list */}
+          {active.length > 0 ? (
+            <div className="kr-list" data-testid="house-rules-active-list">
+              {active.map((rule) => {
+                const isEditing = editingId === rule.id;
+                const isRetiring = retiringId === rule.id;
+                const itemBusy = busyKey !== null;
+                const pinBusy = busyKey === `pin:${rule.id}`;
+                const editBusy = busyKey === `edit:${rule.id}`;
+                const retireBusy = busyKey === `retire:${rule.id}`;
+                const editDirty =
+                  editTrimmed !== rule.text.trim() || (editScope || 'global') !== (rule.scope || 'global');
+
+                return (
+                  <div
+                    key={rule.id}
+                    ref={(el) => {
+                      cardRefs.current[rule.id] = el;
+                    }}
+                    className={
+                      'kr-card' +
+                      (rule.pinned ? ' is-pinned' : '') +
+                      (highlightedId === rule.id ? ' is-focused' : '')
+                    }
+                    data-testid={`rule-card-${rule.id}`}
+                    data-rule-id={rule.id}
+                  >
+                    <div className="kr-card-head">
+                      <div className="kr-card-meta">
+                        <span className="kr-id-pill">{rule.id}</span>
+                        {rule.version > 1 && <span className="kr-ver-pill">{`v${rule.version}`}</span>}
+                        {rule.pinned && (
+                          <span className="kr-pin-pill" data-testid={`rule-pinned-badge-${rule.id}`}>
+                            <UiIcon name="pin" size={11} />
+                            <span>{tr('rules.pinnedBadge')}</span>
+                          </span>
+                        )}
+                        {rule.scope && rule.scope !== 'global' && (
+                          <span className="kr-scope-pill" data-testid={`rule-scope-${rule.id}`}>
+                            {formatScopeLabel(rule.scope, locale)}
+                          </span>
+                        )}
+                      </div>
+
+                      {!readOnly && (
+                        <div className="kr-card-acts">
+                          <button
+                            type="button"
+                            className={'kr-act-btn' + (rule.pinned ? ' is-on' : '')}
+                            data-testid={`rule-pin-${rule.id}`}
+                            aria-label={tr(rule.pinned ? 'rules.unpinAria' : 'rules.pinAria', { id: rule.id })}
+                            aria-pressed={Boolean(rule.pinned)}
+                            aria-busy={pinBusy || undefined}
+                            disabled={itemBusy}
+                            onClick={() => void togglePin(rule)}
+                          >
+                            <UiIcon name="pin" size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className={'kr-act-btn' + (isEditing ? ' is-on' : '')}
+                            data-testid={`rule-edit-${rule.id}`}
+                            aria-label={tr('rules.editAria', { id: rule.id })}
+                            aria-expanded={isEditing}
+                            disabled={itemBusy}
+                            onClick={() => (isEditing ? cancelEdit() : startEdit(rule))}
+                          >
+                            <UiIcon name="edit" size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className={'kr-act-btn' + (isRetiring ? ' is-danger' : '')}
+                            data-testid={`rule-retire-${rule.id}`}
+                            aria-label={tr('rules.retireAria', { id: rule.id })}
+                            aria-expanded={isRetiring}
+                            disabled={itemBusy}
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditConflict(null);
+                              setRetiringId((cur) => (cur === rule.id ? null : rule.id));
+                              setRetireReason('');
+                            }}
+                          >
+                            <UiIcon name="trash" size={15} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {isRetiring && !readOnly && (
+                      <div className="kr-retire-box" data-testid={`rule-retire-box-${rule.id}`}>
+                        <p className="kr-retire-warn">{tr('rules.retireWarn')}</p>
+                        <div className="kr-retire-row">
+                          <input
+                            type="text"
+                            className="kr-retire-input"
+                            data-testid={`rule-retire-reason-${rule.id}`}
+                            maxLength={RULE_REASON_MAX_CHARS}
+                            disabled={itemBusy}
+                            placeholder={tr('rules.retireReasonPlaceholder')}
+                            value={retireReason}
+                            onChange={(e) => setRetireReason(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm k-btn-danger"
+                            data-testid={`rule-retire-confirm-${rule.id}`}
+                            disabled={itemBusy}
+                            onClick={() => void confirmRetire(rule)}
+                          >
+                            {retireBusy ? tr('rules.retiring') : tr('rules.retireConfirm')}
+                          </button>
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm k-btn-ghost"
+                            data-testid={`rule-retire-cancel-${rule.id}`}
+                            disabled={itemBusy}
+                            onClick={() => {
+                              setRetiringId(null);
+                              setRetireReason('');
+                            }}
+                          >
+                            {tr('common.cancel')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {isEditing && !readOnly ? (
+                      <div className="kr-edit-box" data-testid={`rule-edit-form-${rule.id}`}>
+                        {editConflict && (
+                          <div className="kr-conflict" role="alert" data-testid="rules-edit-conflict">
+                            <div className="kr-conflict-head">
+                              <UiIcon name="alert" size={15} />
+                              <span>{tr('rules.conflictTitle', { id: editConflict.id })}</span>
+                            </div>
+                            <p className="kr-conflict-body">
+                              {tr('rules.conflictBody', { text: editConflict.text })}
+                            </p>
+                            <div className="kr-conflict-acts">
+                              <button
+                                type="button"
+                                className="k-btn k-btn-sm k-btn-primary"
+                                data-testid="rules-edit-conflict-revive"
+                                disabled={itemBusy}
+                                onClick={() => void submitEdit(rule, true)}
+                              >
+                                <UiIcon name="restore" size={14} />
+                                <span>{tr('rules.conflictReviveBtn')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="k-btn k-btn-sm k-btn-ghost"
+                                disabled={itemBusy}
+                                onClick={() => setEditConflict(null)}
+                              >
+                                {tr('common.cancel')}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        <div className="kr-scope-row">
+                          <label htmlFor={`rule-edit-scope-${rule.id}`}>{tr('rules.scopeLabel')}</label>
+                          <select
+                            id={`rule-edit-scope-${rule.id}`}
+                            className="kr-select"
+                            data-testid={`rule-edit-scope-${rule.id}`}
+                            value={editScope}
+                            disabled={itemBusy}
+                            onChange={(e) => {
+                              setEditScope(e.target.value);
+                              setEditConflict(null);
+                            }}
+                          >
+                            {scopes.map((sc) => (
+                              <option key={sc} value={sc}>
+                                {formatScopeLabel(sc, locale)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <textarea
+                          ref={editTextareaRef}
+                          className={'kr-textarea' + (editOver ? ' is-over' : '')}
+                          data-testid={`rule-edit-textarea-${rule.id}`}
+                          rows={2}
+                          disabled={itemBusy}
+                          value={editText}
+                          onChange={(e) => {
+                            setEditText(e.target.value);
+                            if (editConflict) setEditConflict(null);
+                          }}
+                          onCompositionEnd={(e) => setEditText(e.currentTarget.value)}
+                          onKeyDown={renderEditKeyDown(rule)}
+                          aria-invalid={editOver || undefined}
+                        />
+                        <div className="kr-form-foot">
+                          <span
+                            className={
+                              'kr-bytes' + (editOver ? ' is-over' : editWarn ? ' is-warn' : '')
+                            }
+                            data-testid={`rule-edit-bytes-${rule.id}`}
+                          >
+                            {byteCounterLabel(editBytes, editOver)}
+                          </span>
+                          <div className="kr-form-btns">
+                            <button
+                              type="button"
+                              className="k-btn k-btn-sm k-btn-ghost"
+                              data-testid={`rule-edit-cancel-${rule.id}`}
+                              disabled={itemBusy}
+                              onClick={cancelEdit}
+                            >
+                              {tr('common.cancel')}
+                            </button>
+                            <button
+                              type="button"
+                              className="k-btn k-btn-sm k-btn-primary"
+                              data-testid={`rule-edit-save-${rule.id}`}
+                              disabled={itemBusy || !editDirty || !editTrimmed || editOver}
+                              onClick={() => void submitEdit(rule, false)}
+                            >
+                              <UiIcon name="check" size={14} />
+                              <span>{editBusy ? tr('common.saving') : tr('common.save')}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="kr-rule-text">{rule.text}</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="kr-empty" data-testid="house-rules-empty">
+              {readOnly ? tr('rules.emptyReadOnly') : tr('rules.empty')}
+            </div>
+          )}
+
+          {/* Add rule form */}
+          {!readOnly && (
+            <div className="kr-add-box" data-testid="house-rules-add-form">
+              <div className="kr-add-head">
+                <span className="kr-add-title">
+                  <UiIcon name="plus" size={15} />
+                  <span>{tr('rules.addTitle')}</span>
+                </span>
+                <div className="kr-scope-row">
+                  <label htmlFor="kr-add-scope">{tr('rules.scopeLabel')}</label>
+                  <select
+                    id="kr-add-scope"
+                    className="kr-select"
+                    data-testid="rules-add-scope"
+                    value={addScope}
+                    disabled={busyKey !== null}
+                    onChange={(e) => {
+                      setAddScope(e.target.value);
+                      if (addConflict) setAddConflict(null);
+                    }}
+                  >
+                    {scopes.map((sc) => (
+                      <option key={sc} value={sc}>
+                        {formatScopeLabel(sc, locale)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {addConflict && (
+                <div className="kr-conflict" role="alert" data-testid="rules-add-conflict">
+                  <div className="kr-conflict-head">
+                    <UiIcon name="alert" size={15} />
+                    <span>{tr('rules.conflictTitle', { id: addConflict.id })}</span>
+                  </div>
+                  <p className="kr-conflict-body">
+                    {tr('rules.conflictBody', { text: addConflict.text })}
+                  </p>
+                  <div className="kr-conflict-acts">
+                    <button
+                      type="button"
+                      className="k-btn k-btn-sm k-btn-primary"
+                      data-testid="rules-conflict-revive"
+                      disabled={busyKey !== null}
+                      onClick={() => void submitAdd(true)}
+                    >
+                      <UiIcon name="restore" size={14} />
+                      <span>{tr('rules.conflictReviveBtn')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="k-btn k-btn-sm k-btn-ghost"
+                      disabled={busyKey !== null}
+                      onClick={() => setAddConflict(null)}
+                    >
+                      {tr('common.cancel')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <textarea
+                className={'kr-textarea' + (addOver ? ' is-over' : '')}
+                data-testid="rules-add-textarea"
+                rows={2}
+                disabled={busyKey !== null}
+                placeholder={tr('rules.addPlaceholder')}
+                aria-label={tr('rules.addTitle')}
+                value={addText}
+                onChange={(e) => {
+                  setAddText(e.target.value);
+                  if (addConflict) setAddConflict(null);
+                }}
+                onCompositionEnd={(e) => setAddText(e.currentTarget.value)}
+                onKeyDown={renderAddKeyDown}
+                aria-invalid={addOver || undefined}
+              />
+
+              <div className="kr-form-foot">
+                <span
+                  className={'kr-bytes' + (addOver ? ' is-over' : addWarn ? ' is-warn' : '')}
+                  data-testid="rules-add-bytes"
+                >
+                  {byteCounterLabel(addBytes, addOver)}
+                </span>
+                <div className="kr-form-btns">
+                  <button
+                    type="button"
+                    className="k-btn k-btn-sm k-btn-primary"
+                    data-testid="rules-add-submit"
+                    disabled={busyKey !== null || !addTrimmed || addOver}
+                    onClick={() => void submitAdd(false)}
+                  >
+                    <UiIcon name="plus" size={14} />
+                    <span>{busyKey === 'add' ? tr('rules.adding') : tr('rules.addSubmit')}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Collapsible retired rules */}
+          {retired.length > 0 && (
+            <div className="kr-retired-wrap" data-testid="house-rules-retired-section">
+              <button
+                type="button"
+                className="kr-retired-toggle"
+                data-testid="house-rules-retired-toggle"
+                aria-expanded={showRetired}
+                onClick={() => setShowRetired((v) => !v)}
+              >
+                <UiIcon name="archive" size={15} />
+                <span>{tr('rules.retiredToggle', { count: retired.length })}</span>
+                <UiIcon name={showRetired ? 'chevron-down' : 'chevron-right'} size={14} />
+              </button>
+
+              {showRetired && (
+                <div className="kr-retired-list" data-testid="house-rules-retired-list">
+                  {retired.map((rule) => {
+                    const reviving = busyKey === `revive:${rule.id}`;
+                    return (
+                      <div key={rule.id} className="kr-retired-item" data-testid={`rule-retired-${rule.id}`}>
+                        <div className="kr-retired-main">
+                          <div className="kr-retired-meta">
+                            <span className="kr-id-pill">{rule.id}</span>
+                            {rule.scope && rule.scope !== 'global' && (
+                              <span className="kr-scope-pill">{formatScopeLabel(rule.scope, locale)}</span>
+                            )}
+                          </div>
+                          <p className="kr-retired-text">{rule.text}</p>
+                          {rule.retire_reason && (
+                            <p className="kr-retired-reason">
+                              {tr('rules.retiredReason', { reason: rule.retire_reason })}
+                            </p>
+                          )}
+                        </div>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            className="k-btn k-btn-sm k-btn-ghost"
+                            data-testid={`rule-revive-${rule.id}`}
+                            disabled={busyKey !== null}
+                            onClick={() => void reviveRule(rule)}
+                          >
+                            <UiIcon name="restore" size={14} />
+                            <span>{reviving ? tr('rules.reviving') : tr('rules.reviveBtn')}</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  if (typeof document === 'undefined') return modalNode;
+  return createPortal(modalNode, document.body);
+}

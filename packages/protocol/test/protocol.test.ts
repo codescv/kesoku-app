@@ -11,6 +11,7 @@ import {
   MODE_IDS,
   MediaPutHeaderSchema,
   RelayToEngine,
+  RuleRecordSchema,
   SEQ_EVENT_TYPES,
   SegmentSchema,
   b64urlDecode,
@@ -587,5 +588,119 @@ describe('lexical.explain prefetch & sense-group frames', () => {
     // BUSY error code is part of the shared protocol error enum
     expect(ERROR_CODES).toContain('BUSY');
     expect(validatePayload(EngineToClient, 'error', { code: 'BUSY', message: 'busy' })?.ok).toBe(true);
+  });
+});
+
+describe('house rules frames (rules.update)', () => {
+  it('includes RULE_TOMBSTONE_CONFLICT and VALIDATION_ERROR in ERROR_CODES and allows error details', () => {
+    expect(ERROR_CODES).toContain('RULE_TOMBSTONE_CONFLICT');
+    expect(ERROR_CODES).toContain('VALIDATION_ERROR');
+    const errRes = validatePayload(EngineToClient, 'error', {
+      code: 'RULE_TOMBSTONE_CONFLICT',
+      message: 'conflicts with retired rule R2',
+      details: { tombstone_id: 'R2', tombstone_text: '禁止剧透' },
+    });
+    expect(errRes?.ok).toBe(true);
+    expect(errRes && errRes.ok && (errRes.data as { details?: Record<string, unknown> }).details).toEqual({
+      tombstone_id: 'R2',
+      tombstone_text: '禁止剧透',
+    });
+  });
+
+  it('validates rules.update requests across all 5 actions and refinements', () => {
+    // add
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '每次回复不超过两段' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '战斗按回合制结算', scope: 'trpg', force_revive: true })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '   ' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', rule_id: 'R1', text: '禁止指定 ID' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a', reason: 'nope' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a', pinned: true })?.ok).toBe(false);
+
+    // UTF-8 400 byte cap: 133 CJK chars = 399 bytes (ok), 134 CJK chars = 402 bytes (rejected)
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '规'.repeat(133) })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '规'.repeat(134) })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a'.repeat(400) })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a'.repeat(401) })?.ok).toBe(false);
+
+    // scope regex validation
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'x', scope: 'story_theater.v1-a' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'x', scope: 'bad scope!' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'x', scope: '' })?.ok).toBe(false);
+
+    // update
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'update', rule_id: 'R1', text: '更新后的规则', scope: 'global' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'update', rule_id: 'R1' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'update', text: 'missing id' })?.ok).toBe(false);
+
+    // retire
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'retire', rule_id: 'R1' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'retire', rule_id: 'R1', reason: '不再适用' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'retire' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'retire', rule_id: 'R1', reason: 'x'.repeat(201) })?.ok).toBe(false);
+
+    // revive
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'revive', rule_id: 'R2' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'revive' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'revive', rule_id: 'R2', reason: 'bad' })?.ok).toBe(false);
+
+    // pin
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'pin', rule_id: 'R1', pinned: true })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'pin', rule_id: 'R1', pinned: false })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'pin', pinned: true })?.ok).toBe(false);
+  });
+
+  it('validates RuleRecordSchema and rules.update.result payloads', () => {
+    const rule = {
+      id: 'R1',
+      version: 2,
+      scope: 'global',
+      status: 'active' as const,
+      text: '保持简短对话',
+      pinned: true,
+      turn: 3,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-02T00:00:00Z',
+      extra_field: 'kept',
+    };
+    const parsedRule = RuleRecordSchema.safeParse(rule);
+    expect(parsedRule.success).toBe(true);
+    expect(parsedRule.success && (parsedRule.data as { extra_field?: string }).extra_field).toBe('kept');
+
+    const retired = {
+      id: 'R2',
+      version: 1,
+      scope: 'trpg',
+      status: 'retired' as const,
+      text: '禁止逃跑',
+      retire_reason: '放宽探索自由度',
+      retired_at: '2026-01-03T00:00:00Z',
+    };
+    expect(RuleRecordSchema.safeParse(retired).success).toBe(true);
+
+    const res = validatePayload(EngineToClient, 'rules.update.result', {
+      ok: true,
+      session_id: 's1',
+      action: 'add',
+      rule,
+      rules: [rule, retired],
+      counter: 2,
+      duplicate: false,
+      revived: false,
+      similar_tombstone: { id: 'R2', text: '禁止逃跑' },
+    });
+    expect(res?.ok).toBe(true);
+
+    const resNullSimilar = validatePayload(EngineToClient, 'rules.update.result', {
+      ok: true,
+      session_id: 's1',
+      action: 'revive',
+      rule,
+      rules: [rule],
+      counter: 2,
+      revived: true,
+      similar_tombstone: null,
+    });
+    expect(resNullSimilar?.ok).toBe(true);
   });
 });

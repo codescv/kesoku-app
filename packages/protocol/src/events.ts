@@ -29,6 +29,31 @@ import { ERROR_CODES } from './constants';
 const sid = z.string().min(1).max(64);
 const empty = z.object({}).passthrough();
 const ok = z.object({ ok: z.literal(true) }).passthrough();
+const utf8Encoder = new TextEncoder();
+function utf8ByteLength(s: string): number {
+  return utf8Encoder.encode(s).length;
+}
+/** A session house rule entry stored in `game/rules.json` and returned by `rules.update.result`. */
+export const RuleActionSchema = z.enum(['add', 'update', 'retire', 'revive', 'pin']);
+export type RuleAction = z.infer<typeof RuleActionSchema>;
+
+export const RuleRecordSchema = z
+  .object({
+    id: z.string().min(1).max(32),
+    version: z.number().int().min(1),
+    scope: z.string().min(1).max(64),
+    status: z.enum(['active', 'retired']),
+    text: z.string(),
+    pinned: z.boolean().optional(),
+    turn: z.number().int().nonnegative().optional(),
+    created_at: z.string().optional(),
+    updated_at: z.string().optional(),
+    retire_reason: z.string().optional(),
+    retired_at: z.string().optional(),
+    revived_at: z.string().optional(),
+  })
+  .passthrough();
+export type RuleRecord = z.infer<typeof RuleRecordSchema>;
 /** One equipped item sold when an off-field party member is dismissed (`party.update` `dismiss`). */
 const PartySoldItemSchema = z
   .object({ slot: z.string().max(32).optional(), name: z.string().max(120), price: z.number().int().nonnegative() })
@@ -118,6 +143,53 @@ export const ClientToEngine = {
     })
     .refine((v) => v.action === 'swap' || v.replace_member === undefined, {
       message: 'replace_member is only valid for swap',
+    }),
+  'rules.update': z
+    .object({
+      session_id: sid,
+      action: RuleActionSchema,
+      rule_id: z.string().min(1).max(32).optional(),
+      text: z
+        .string()
+        .min(1)
+        .max(400)
+        .refine((s) => utf8ByteLength(s) <= 400, { message: 'text must be <= 400 UTF-8 bytes' })
+        .optional(),
+      scope: z
+        .string()
+        .regex(/^[A-Za-z0-9_.-]{1,64}$/)
+        .optional(),
+      reason: z.string().max(200).optional(),
+      pinned: z.boolean().optional(),
+      force_revive: z.boolean().optional(),
+    })
+    .superRefine((val, ctx) => {
+      if (val.action === 'add') {
+        if (val.rule_id !== undefined) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rule_id'], message: 'add forbids rule_id' });
+        }
+        if (!val.text || !val.text.trim()) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['text'], message: 'add requires text' });
+        }
+      } else if (val.action === 'update') {
+        if (!val.rule_id) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rule_id'], message: 'update requires rule_id' });
+        }
+        if (!val.text || !val.text.trim()) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['text'], message: 'update requires text' });
+        }
+      } else {
+        // retire | revive | pin
+        if (!val.rule_id) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rule_id'], message: `${val.action} requires rule_id` });
+        }
+      }
+      if (val.reason !== undefined && val.action !== 'retire') {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['reason'], message: 'reason is only valid for retire' });
+      }
+      if (val.pinned !== undefined && val.action !== 'pin') {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['pinned'], message: 'pinned is only valid for pin' });
+      }
     }),
   'model.set': z.object({ session_id: sid, llm_override: LlmOverrideSchema.nullable() }),
   'role.set': z.object({ session_id: sid, role: z.string().min(1).max(32) }),
@@ -382,6 +454,19 @@ export const EngineToClient = {
       gold_total: z.number().int().nullable().optional(),
     })
     .passthrough(),
+  'rules.update.result': z
+    .object({
+      ok: z.literal(true),
+      session_id: z.string(),
+      action: RuleActionSchema,
+      rule: RuleRecordSchema,
+      rules: z.array(RuleRecordSchema),
+      counter: z.number().int().nonnegative(),
+      duplicate: z.boolean().optional(),
+      revived: z.boolean().optional(),
+      similar_tombstone: z.object({ id: z.string(), text: z.string() }).nullable().optional(),
+    })
+    .passthrough(),
   'model.set.result': z.object({ ok: z.literal(true), llm_override: LlmOverrideSchema.nullable() }).passthrough(),
   'role.set.result': z.object({ ok: z.literal(true), role: z.string() }).passthrough(),
   'memory.list.result': z.object({ role: z.string(), files: z.array(MemoryFileSchema), pinned_count: z.number().int().optional() }).passthrough(),
@@ -497,7 +582,14 @@ export const EngineToClient = {
   'engine.status': z.object({ online: z.boolean(), since: z.number(), latency_ms: z.number().nullable().optional() }).passthrough(),
   'relay.rotate': z.object({ grace_ms: z.number().int() }).passthrough(),
   'relay.restarting': z.object({ retry_ms: z.number().int() }).passthrough(),
-  error: z.object({ code: z.enum(ERROR_CODES).or(z.string()), message: z.string().default(''), reply_to: z.string().optional() }).passthrough(),
+  error: z
+    .object({
+      code: z.enum(ERROR_CODES).or(z.string()),
+      message: z.string().default(''),
+      reply_to: z.string().optional(),
+      details: z.record(z.unknown()).optional(),
+    })
+    .passthrough(),
 } as const;
 
 export type EngineToClientType = keyof typeof EngineToClient;
