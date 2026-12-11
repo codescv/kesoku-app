@@ -352,7 +352,9 @@ export const EngineToClient = {
       thinking_ms: z.number().nonnegative().optional(),
     })
     .passthrough(),
-  'media.pending': z.object({ placeholder_id: z.string(), message_id: z.string().optional(), kind: z.string(), label: z.string().default('') }).passthrough(),
+  'media.pending': z
+    .object({ placeholder_id: z.string(), message_id: z.string().optional(), kind: z.string(), label: z.string().default(''), ref: z.string().optional() })
+    .passthrough(),
   'media.ready': z
     .object({
       placeholder_id: z.string().optional(),
@@ -370,7 +372,7 @@ export const EngineToClient = {
       index: z.number().int().optional(),
     })
     .passthrough(),
-  'media.failed': z.object({ placeholder_id: z.string(), reason: z.string().default('') }).passthrough(),
+  'media.failed': z.object({ placeholder_id: z.string(), reason: z.string().default(''), ref: z.string().optional() }).passthrough(),
   'state.sync': z
     .object({ files: z.record(z.unknown()).default({}), removed: z.array(z.string()).default([]), staging_rev: z.number().default(0) })
     .passthrough(),

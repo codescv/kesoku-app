@@ -24,6 +24,8 @@ export interface MediaRef {
   ref?: string;
   url?: string;
   rev?: string;
+  /** Server-confirmed: still being generated (deferred sidecar active); wait for `media.ready`, never fail early. */
+  pending?: boolean;
 }
 
 export interface GlossaryEntry {
@@ -42,6 +44,8 @@ export interface ResolveMediaOptions {
   avatarRev?: number;
   rev?: string;
   forceRefresh?: boolean;
+  /** Abort waiting / polling (e.g. on unmount); the promise then resolves to `null`. */
+  signal?: AbortSignal;
 }
 
 /** Everything a card / mode stage may do — provided by the client core. */

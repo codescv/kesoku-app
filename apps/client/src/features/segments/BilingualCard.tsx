@@ -171,7 +171,12 @@ export function BilingualCard({ seg, resolveVoice, explain, onWord, compact, inl
       (seg.voice?.placeholder_id ? s.media[seg.voice.placeholder_id] : undefined) ??
       (seg.voice?.ref ? s.media['ref:' + seg.voice.ref] : undefined),
   );
-  const vPending = !!seg.voice?.placeholder_id && !seg.voice?.object && !seg.voice?.url && (entry?.status === 'pending' || (!entry && !seg.voice?.ref));
+  const vSettled = entry?.status === 'ready' || entry?.status === 'failed';
+  const vPending =
+    !seg.voice?.object &&
+    !seg.voice?.url &&
+    ((!!seg.voice?.placeholder_id && (entry?.status === 'pending' || (!entry && !seg.voice?.ref))) ||
+      (seg.voice?.pending === true && !vSettled));
   const vFailed = entry?.status === 'failed';
   const readyKey = entry?.url || seg.voice?.object || seg.voice?.url || '';
   const parts = useMemo(() => resolveRubyParts(seg as never), [seg]);

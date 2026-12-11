@@ -79,6 +79,7 @@ export function toMediaRef(v: unknown): MediaRef | null {
       const s = str(v[k]);
       if (s) r[k] = s;
     }
+    if (Object.keys(r).length && v.pending === true) r.pending = true;
     return Object.keys(r).length ? r : null;
   }
   return null;
@@ -132,13 +133,15 @@ export function useImageUrl(resolve: CardContext['resolveMedia'] | undefined, re
       return;
     }
     let alive = true;
+    const ac = new AbortController();
     setState({ key, url: undefined });
-    resolve(ref).then(
+    resolve(ref, { signal: ac.signal }).then(
       (u) => alive && setState({ key, url: u ?? null }),
       () => alive && setState({ key, url: null }),
     );
     return () => {
       alive = false;
+      ac.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, hasResolve, reloadGen]);

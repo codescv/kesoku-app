@@ -79,6 +79,27 @@ describe('store reducers', () => {
     expect(useStore.getState().media.ph_exp.url).toBeUndefined();
   });
 
+  it('media.pending never downgrades a ready placeholder (late / replayed pending after media.ready)', () => {
+    actions.applySessionEvent(S, 'media.pending', { placeholder_id: 'ph_cg', kind: 'file', label: 'cg.png', ref: 'cg.png' });
+    expect(useStore.getState().media.ph_cg).toMatchObject({ status: 'pending', label: 'cg.png', kind: 'file' });
+    actions.applySessionEvent(S, 'media.ready', { placeholder_id: 'ph_cg', kind: 'file', object: 'media/aaaaaaaa/cg.png', ref: 'cg.png', url: 'https://u/cg' });
+    actions.applySessionEvent(S, 'media.pending', { placeholder_id: 'ph_cg', kind: 'file', label: 'cg.png', ref: 'cg.png' });
+    expect(useStore.getState().media.ph_cg).toMatchObject({ status: 'ready', url: 'https://u/cg' });
+  });
+
+  it('media.failed with ref settles a pending ref: entry but never overwrites a ready one', () => {
+    useStore.setState({ media: { 'ref:cg.png': { status: 'pending', label: 'cg.png' }, 'ref:old.png': { status: 'ready', url: 'https://u/old' } } });
+    actions.applySessionEvent(S, 'media.failed', { placeholder_id: 'ph_a', reason: 'quota', ref: 'cg.png' });
+    actions.applySessionEvent(S, 'media.failed', { placeholder_id: 'ph_b', reason: 'boom', ref: 'old.png' });
+    actions.applySessionEvent(S, 'media.failed', { placeholder_id: 'ph_c', reason: 'nope', ref: 'unknown.png' });
+    const m = useStore.getState().media;
+    expect(m.ph_a).toMatchObject({ status: 'failed', reason: 'quota' });
+    expect(m['ref:cg.png']).toMatchObject({ status: 'failed', reason: 'quota', label: 'cg.png' });
+    expect(m['ref:old.png']).toEqual({ status: 'ready', url: 'https://u/old' });
+    expect(m['ref:unknown.png']).toBeUndefined();
+    expect(m.ph_c).toMatchObject({ status: 'failed', reason: 'nope' });
+  });
+
   it('setPersonas updates assistant message sender.display_name in place when a role is renamed', () => {
     useStore.setState({
       sessions: { [S]: { session_id: S, title: 'T', role: 'asuka', chatbot_id: 'app', updated_at: 1 } },

@@ -234,6 +234,26 @@ describe('engine → client payloads', () => {
     const msgs = snap && snap.ok ? (snap.data as { last_messages: Array<{ picked_choices?: string[]; reply_to_question?: string }> }).last_messages : [];
     expect(msgs[0]).toMatchObject({ reply_to_question: 'q1', picked_choices: ['A', 'B'] });
   });
+  it('file / voice segments and bilingual voice refs accept an optional server-confirmed pending flag', () => {
+    const file = SegmentSchema.safeParse({ type: 'file', ref: 'cg.png', placeholder_id: 'p1', pending: true });
+    expect(file.success && (file.data as { pending?: boolean }).pending).toBe(true);
+    const voice = SegmentSchema.safeParse({ type: 'voice', ref: 'line.wav', pending: true });
+    expect(voice.success && (voice.data as { pending?: boolean }).pending).toBe(true);
+    const bi = SegmentSchema.safeParse({ type: 'bilingual', ja_plain: 'はい', zh: '是', voice: { ref: 'bi.wav', pending: true } });
+    expect(bi.success && (bi.data as { voice?: { pending?: boolean } }).voice?.pending).toBe(true);
+    expect(SegmentSchema.safeParse({ type: 'file', ref: 'cg.png' }).success).toBe(true);
+    expect(SegmentSchema.safeParse({ type: 'file', ref: 'cg.png', pending: 'yes' }).success).toBe(false);
+    expect(SegmentSchema.safeParse({ type: 'bilingual', ja_plain: 'a', zh: 'b', voice: { ref: 'x', pending: 1 } }).success).toBe(false);
+  });
+  it('media.pending / media.failed carry an optional ref', () => {
+    const pending = validatePayload(EngineToClient, 'media.pending', { placeholder_id: 'p', message_id: 'm', kind: 'file', label: 'cg.png', ref: 'cg.png' });
+    expect(pending?.ok && (pending.data as { ref?: string }).ref).toBe('cg.png');
+    const failed = validatePayload(EngineToClient, 'media.failed', { placeholder_id: 'p', reason: 'quota', ref: 'cg.png' });
+    expect(failed?.ok && (failed.data as { ref?: string }).ref).toBe('cg.png');
+    expect(validatePayload(EngineToClient, 'media.pending', { placeholder_id: 'p', kind: 'file' })?.ok).toBe(true);
+    expect(validatePayload(EngineToClient, 'media.failed', { placeholder_id: 'p' })?.ok).toBe(true);
+    expect(validatePayload(EngineToClient, 'media.failed', { placeholder_id: 'p', ref: 3 })?.ok).toBe(false);
+  });
 });
 
 describe('relay ⇄ engine', () => {

@@ -668,6 +668,7 @@ describe('<SegmentList>', () => {
       await act(async () => {});
       expect(resolveMedia).toHaveBeenCalledWith(
         expect.objectContaining({ placeholder_id: 'ph_new', ref: 'roles/asuka/stickers/01_happy.gif', rev: 'rev2' }),
+        expect.anything(),
       );
       const img1 = container.querySelector('img') as HTMLImageElement;
       expect(img1.getAttribute('src')).toBe('https://media.test/roles/asuka/stickers/01_happy.gif?rev=rev2');
@@ -684,10 +685,92 @@ describe('<SegmentList>', () => {
       await act(async () => {});
       expect(resolveMedia).toHaveBeenCalledWith(
         expect.objectContaining({ ref: 'roles/asuka/stickers/01_happy.gif', rev: 'rev3' }),
+        expect.anything(),
       );
       const img2 = container.querySelector('img') as HTMLImageElement;
       expect(img2.getAttribute('src')).toBe('https://media.test/roles/asuka/stickers/01_happy.gif?rev=rev3');
       expect(container.querySelector('.k-media-img')?.classList.contains('is-loaded')).toBe(false);
+    } finally {
+      useStore.setState({ media: {} });
+    }
+  });
+
+  it('a pending placeholder never renders "failed" (even if resolve rejects) and shows localized copy for raw file labels', async () => {
+    useStore.setState({ media: { ph_gen: { status: 'pending', kind: 'file', label: 'yoda_ice_trap.png' } } });
+    const resolveMedia = vi.fn(async () => {
+      throw new Error('media generating');
+    });
+    try {
+      const { container } = render(
+        <SegmentList segments={[{ type: 'file', placeholder_id: 'ph_gen', ref: 'yoda_ice_trap.png', mime: 'image/png', pending: true }]} env={env({ ctx: ctx({ resolveMedia }) })} />,
+      );
+      await act(async () => {});
+      expect(resolveMedia).toHaveBeenCalledWith(
+        expect.objectContaining({ placeholder_id: 'ph_gen', ref: 'yoda_ice_trap.png', pending: true }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+      expect(container.querySelector('.k-media-failed')).toBeNull();
+      expect(container.querySelector('.k-media-pending')?.textContent).toContain('附件生成中…');
+      expect(container.textContent).not.toContain('yoda_ice_trap.png');
+      // A meaningful (non-filename) label from the engine is kept.
+      await act(async () => useStore.setState({ media: { ph_gen: { status: 'pending', label: '正在绘制插画…' } } }));
+      expect(container.querySelector('.k-media-pending')?.textContent).toContain('正在绘制插画…');
+      // A genuine media.failed still surfaces as failed.
+      await act(async () => actions.applySessionEvent('s1', 'media.failed', { placeholder_id: 'ph_gen', reason: 'quota', ref: 'yoda_ice_trap.png' }));
+      expect(container.querySelector('.k-media-failed')?.textContent).toContain('附件生成失败');
+    } finally {
+      useStore.setState({ media: {} });
+    }
+  });
+
+  it('history image flagged pending shows "generating" immediately (not tap-to-view), passes pending + signal, and aborts on unmount', async () => {
+    let signal: AbortSignal | undefined;
+    const resolveMedia = vi.fn((_r: unknown, opts?: { signal?: AbortSignal }) => {
+      signal = opts?.signal;
+      return new Promise<string | null>(() => {});
+    });
+    const { container, unmount } = render(
+      <SegmentList segments={[{ type: 'file', ref: 'scene_cg.png', mime: 'image/png', pending: true }]} env={env({ ctx: ctx({ resolveMedia }) })} />,
+    );
+    await act(async () => {});
+    expect(container.querySelector('.k-media-tap')).toBeNull();
+    expect(container.textContent).not.toContain('点开查看图片');
+    expect(container.querySelector('.k-media-pending')?.textContent).toContain('附件生成中…');
+    expect(resolveMedia).toHaveBeenCalledWith({ placeholder_id: undefined, object: undefined, ref: 'scene_cg.png', pending: true }, expect.anything());
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('history image without pending flag stays tap-to-view (lazy)', async () => {
+    const resolveMedia = vi.fn(async () => 'https://media.test/x');
+    const { container } = render(<SegmentList segments={[{ type: 'file', ref: 'old.png', mime: 'image/png' }]} env={env({ ctx: ctx({ resolveMedia }) })} />);
+    await act(async () => {});
+    expect(container.querySelector('.k-media-tap')).toBeTruthy();
+    expect(resolveMedia).not.toHaveBeenCalled();
+  });
+
+  it('voice clips flagged pending render as pending until the placeholder / ref settles', async () => {
+    try {
+      const { container } = render(
+        <SegmentList
+          segments={[
+            { type: 'voice', ref: 'line.wav', pending: true },
+            { type: 'voice', placeholder_id: 'pv_live', ref: 'live.wav', pending: true },
+            { type: 'voice', ref: 'old.wav' },
+            { type: 'bilingual', ja_plain: 'はい', ja: 'はい', zh: '是', voice: { ref: 'bi.wav', pending: true } },
+          ]}
+          env={env()}
+        />,
+      );
+      const pills = () => Array.from(container.querySelectorAll('.k-voice')).map((el) => el.getAttribute('data-state'));
+      expect(pills()).toEqual(['pending', 'pending', 'idle', 'pending']);
+      await act(async () => actions.applySessionEvent('s1', 'media.ready', { placeholder_id: 'pv_live', kind: 'voice', object: 'media/s1/l.ogg', ref: 'live.wav', url: 'https://media.test/l.ogg' }));
+      expect(pills()[1]).not.toBe('pending');
+      await act(async () => useStore.setState((s) => ({ media: { ...s.media, 'ref:line.wav': { status: 'failed', reason: 'tts' } } })));
+      expect(pills()[0]).toBe('failed');
+      await act(async () => useStore.setState((s) => ({ media: { ...s.media, 'ref:bi.wav': { status: 'ready', url: 'https://media.test/bi.ogg' } } })));
+      expect(pills()[3]).not.toBe('pending');
     } finally {
       useStore.setState({ media: {} });
     }

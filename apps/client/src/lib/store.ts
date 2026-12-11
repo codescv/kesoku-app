@@ -672,7 +672,10 @@ export const actions = {
         }
         case 'media.pending': {
           const p = payload as EngineToClientPayload<'media.pending'>;
-          patch.media = { ...s.media, [p.placeholder_id]: { ...s.media[p.placeholder_id], status: 'pending', kind: p.kind, label: p.label } };
+          const prev = s.media[p.placeholder_id];
+          // A late/duplicate `media.pending` (reordering, replay) must never downgrade an already-ready entry.
+          if (prev?.status === 'ready') break;
+          patch.media = { ...s.media, [p.placeholder_id]: { ...prev, status: 'pending', kind: p.kind, label: p.label } };
           break;
         }
         case 'media.ready': {
@@ -702,7 +705,14 @@ export const actions = {
         }
         case 'media.failed': {
           const p = payload as EngineToClientPayload<'media.failed'>;
-          patch.media = { ...s.media, [p.placeholder_id]: { ...s.media[p.placeholder_id], status: 'failed', reason: p.reason } };
+          const media = { ...s.media, [p.placeholder_id]: { ...s.media[p.placeholder_id], status: 'failed' as const, reason: p.reason } };
+          if (p.ref) {
+            // History/reload waiters track `ref:` entries seeded as pending; settle them too (never a ready one).
+            const refKey = `ref:${p.ref}`;
+            const prevRef = s.media[refKey];
+            if (prevRef?.status === 'pending') media[refKey] = { ...prevRef, status: 'failed', reason: p.reason };
+          }
+          patch.media = media;
           break;
         }
         case 'state.sync': {

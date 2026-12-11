@@ -887,7 +887,8 @@ export const kesoku = {
     }
 
     if (canCheckCache && !ctx.forceRefresh) {
-      const hasActivePlaceholder = Boolean(ref.placeholder_id && phEntry?.status !== 'failed');
+      // A server-confirmed pending ref (still generating) must never hit a stale unversioned same-name cache entry.
+      const hasActivePlaceholder = Boolean((ref.placeholder_id && phEntry?.status !== 'failed') || ref.pending);
       if (hasActivePlaceholder) {
         // Live placeholder: only allow a 0-RPC cache hit on an authoritative key (`ref:...@rev` or `obj:*`),
         // never short-circuiting to an unversioned mutable `ref:` before `media.ready` resolves.
@@ -947,8 +948,139 @@ export const kesoku = {
       return cachedUrl;
     };
 
+    const unversionedRefKey = ref.ref ? `ref:${ref.ref}` : undefined;
+    const refStoreKey = ref.ref
+      ? ctx.avatarRev !== undefined
+        ? `avatar:${ref.ref}@${ctx.avatarRev}`
+        : effRev
+          ? `ref:${ref.ref}@${effRev}`
+          : `ref:${ref.ref}`
+      : undefined;
+
+    /** `media.hydrate` the ref, cache the image and record it under every alias (and the live placeholder). */
+    const hydrateRef = async (opts: { updatePlaceholder?: boolean } = {}): Promise<string | null> => {
+      const r = await kesoku.rpc<EngineToClientPayload<'media.ready'>>(
+        'media.hydrate',
+        {
+          ref: ref.ref!,
+          ...(ctx.sessionId ? { session_id: ctx.sessionId } : {}),
+          ...(ctx.messageId ? { message_id: ctx.messageId } : {}),
+        },
+        { timeoutMs: 60_000 },
+      );
+      const hydrateRev = sanitizeMediaRev(r.rev) ?? effRev;
+      const finalUrl = await cacheImageIfNeeded(r.url, { object: r.object, mime: r.mime, kind: r.kind, rev: hydrateRev });
+      const nextEntry = {
+        status: 'ready' as const,
+        url: finalUrl ?? r.url,
+        object: r.object,
+        ...(hydrateRev ? { rev: hydrateRev } : {}),
+        expires_at: finalUrl?.startsWith('blob:') ? undefined : r.expires_at,
+        mime: r.mime,
+        duration_ms: r.duration_ms,
+      };
+      if (ctx.avatarRev !== undefined) {
+        actions.setMedia(refStoreKey!, nextEntry);
+      } else {
+        if (hydrateRev) actions.setMedia(`ref:${ref.ref}@${hydrateRev}`, nextEntry);
+        actions.setMedia(unversionedRefKey!, nextEntry);
+      }
+      if (r.object) actions.setMedia(`obj:${r.object}`, nextEntry);
+      if (opts.updatePlaceholder && ref.placeholder_id && getState().media[ref.placeholder_id]?.status !== 'ready') {
+        actions.setMedia(ref.placeholder_id, { ...nextEntry, kind: r.kind });
+      }
+      return finalUrl ?? null;
+    };
+
+    /**
+     * Wait for a server-confirmed still-generating ref (segment `pending: true`, or `media.hydrate` answered
+     * `NOT_FOUND {pending: true}`): resolve on `media.ready` / `media.failed` pushes, with sparse fallback
+     * `media.hydrate` probes in case a push was missed. Never rejects while the server still says "generating".
+     */
+    const waitForPendingRef = (firstDelayMs: number): Promise<string | null> => {
+      const signal = ctx.signal;
+      if (signal?.aborted) return Promise.resolve(null);
+      const pid = ref.placeholder_id;
+      const refKey = unversionedRefKey!;
+      const label = basename(ref.ref!);
+      const seed = getState().media;
+      // Keep the UI visibly "generating" even against an older engine that never sent `media.pending`.
+      if (pid && !seed[pid]) actions.setMedia(pid, { status: 'pending', label });
+      if (!pid && !seed[refKey]) actions.setMedia(refKey, { status: 'pending', label });
+      const start = getState().media;
+      const startPid = pid ? start[pid] : undefined;
+      const startRef = start[refKey];
+      const deadline = Date.now() + PENDING_MEDIA_BUDGET_MS;
+      const steps = pid ? [firstDelayMs, PENDING_PLACEHOLDER_PROBE_MS] : [firstDelayMs, ...PENDING_REF_PROBE_STEPS_MS];
+      let step = 0;
+      return new Promise<string | null>((resolve, reject) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let unsub: () => void = () => {};
+        const onAbort = () => finish(() => resolve(null));
+        function finish(fn: () => void) {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          unsub();
+          signal?.removeEventListener('abort', onAbort);
+          fn();
+        }
+        const check = (): boolean => {
+          const m = getState().media;
+          const candidates: Array<{ e: MediaEntryLike | undefined; changed: boolean }> = [
+            ...(pid ? [{ e: m[pid], changed: m[pid] !== startPid }] : []),
+            { e: m[refKey], changed: m[refKey] !== startRef },
+          ];
+          for (const { e, changed } of candidates) {
+            if (!e) continue;
+            // A placeholder's own `media.ready` is authoritative; an unversioned `ref:` entry only once it changed.
+            if ((changed || e === m[pid ?? '']) && isFreshEntry(e)) {
+              const ready = e;
+              finish(() => resolve(cacheImageIfNeeded(ready.url, { object: ready.object, mime: ready.mime, kind: ready.kind, rev: ready.rev })));
+              return true;
+            }
+            if (changed && e.status === 'failed') {
+              finish(() => resolve(null));
+              return true;
+            }
+          }
+          return false;
+        };
+        const schedule = () => {
+          if (settled) return;
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            finish(() => reject(new RpcError('TIMEOUT', 'media generation timed out', { pending: true })));
+            return;
+          }
+          const delay = Math.min(steps[Math.min(step, steps.length - 1)]!, remaining);
+          step += 1;
+          timer = setTimeout(probe, delay);
+        };
+        const probe = () => {
+          timer = undefined;
+          if (settled || check()) return;
+          hydrateRef({ updatePlaceholder: true }).then(
+            (url) => finish(() => resolve(url)),
+            (err) => {
+              if (settled) return;
+              if (!isPendingHydrateError(err)) return finish(() => reject(err));
+              schedule();
+            },
+          );
+        };
+        unsub = useStore.subscribe(() => {
+          if (!settled) check();
+        });
+        signal?.addEventListener('abort', onAbort, { once: true });
+        if (!check()) schedule();
+      });
+    };
+
     if (ref.placeholder_id) {
-      const e = latest.media[ref.placeholder_id];
+      const pid = ref.placeholder_id;
+      const e = latest.media[pid];
       // A durable fallback (`object` / `ref`, e.g. `pkmn/0987.webp`) means we never park on a lost placeholder.
       const hasFallback = !!(ref.object || ref.ref);
       if (!ctx.forceRefresh && fresh(e)) {
@@ -956,19 +1088,18 @@ export const kesoku = {
       }
       if (e?.object) return kesoku.resolveMedia({ object: e.object, ref: ref.ref, rev: effRev ?? e.rev }, ctx);
       if (e?.status === 'failed' && !hasFallback) return null;
-      if (e?.status === 'pending') {
-        // Still generating: wait (briefly when a fallback exists), then fall back to object / ref.
-        const url = await waitForMedia(ref.placeholder_id, hasFallback ? 15_000 : 240_000);
-        if (url) {
-          const resolved = getState().media[ref.placeholder_id];
-          return cacheImageIfNeeded(url, { object: resolved?.object, mime: resolved?.mime, kind: resolved?.kind, rev: resolved?.rev });
-        }
-      } else if (!e && !hasFallback) {
-        // Unknown placeholder (e.g. its media.ready has not arrived yet) and nothing else to try.
-        const url = await waitForMedia(ref.placeholder_id, 240_000);
-        if (url) {
-          const resolved = getState().media[ref.placeholder_id];
-          return cacheImageIfNeeded(url, { object: resolved?.object, mime: resolved?.mime, kind: resolved?.kind, rev: resolved?.rev });
+      if (ref.pending && ref.ref && e?.status !== 'failed' && ctx.avatarRev === undefined) {
+        // Server-confirmed still generating (p50 ~25 s, p90 ~35 s): rely on the push, probe only after 45 s.
+        return waitForPendingRef(PENDING_PLACEHOLDER_FIRST_PROBE_MS);
+      }
+      if (e?.status === 'pending' || (!e && !hasFallback)) {
+        // Still generating (or unknown with nothing else to try): wait (briefly when a fallback exists), then fall
+        // back to object / ref.
+        const w = await waitForMedia(pid, e?.status === 'pending' && hasFallback ? 15_000 : 240_000, ctx.signal);
+        if (w.status === 'aborted') return null;
+        if (w.status === 'ready') {
+          const resolved = getState().media[pid];
+          return cacheImageIfNeeded(w.url, { object: resolved?.object, mime: resolved?.mime, kind: resolved?.kind, rev: resolved?.rev });
         }
       }
       // Unknown placeholder with a fallback (after reload / store reset): go straight to object / ref below.
@@ -994,48 +1125,26 @@ export const kesoku = {
       }
     }
     if (ref.ref) {
-      const unversionedKey = `ref:${ref.ref}`;
-      const storeKey =
-        ctx.avatarRev !== undefined
-          ? `avatar:${ref.ref}@${ctx.avatarRev}`
-          : effRev
-            ? `ref:${ref.ref}@${effRev}`
-            : unversionedKey;
+      if (ctx.signal?.aborted) return null;
+      const tracksPlaceholder = Boolean(ref.placeholder_id);
+      if (ref.pending && !tracksPlaceholder && !ctx.forceRefresh && ctx.avatarRev === undefined) {
+        // History / reload while still generating: never show a stale same-name file; wait for the push / probe.
+        return waitForPendingRef(PENDING_REF_PROBE_STEPS_MS[0]!);
+      }
       const stMedia = getState().media;
       const e =
-        stMedia[storeKey] ??
-        (effRev && ctx.avatarRev === undefined && stMedia[unversionedKey]?.rev === effRev ? stMedia[unversionedKey] : undefined);
+        stMedia[refStoreKey!] ??
+        (effRev && ctx.avatarRev === undefined && stMedia[unversionedRefKey!]?.rev === effRev ? stMedia[unversionedRefKey!] : undefined);
       if (!ctx.forceRefresh && fresh(e)) {
         return cacheImageIfNeeded(e!.url!, { object: e?.object, mime: e?.mime, kind: e?.kind, rev: e?.rev ?? effRev });
       }
-      const r = await kesoku.rpc<EngineToClientPayload<'media.ready'>>(
-        'media.hydrate',
-        {
-          ref: ref.ref,
-          ...(ctx.sessionId ? { session_id: ctx.sessionId } : {}),
-          ...(ctx.messageId ? { message_id: ctx.messageId } : {}),
-        },
-        { timeoutMs: 60_000 },
-      );
-      const hydrateRev = sanitizeMediaRev(r.rev) ?? effRev;
-      const finalUrl = await cacheImageIfNeeded(r.url, { object: r.object, mime: r.mime, kind: r.kind, rev: hydrateRev });
-      const nextEntry = {
-        status: 'ready' as const,
-        url: finalUrl ?? r.url,
-        object: r.object,
-        ...(hydrateRev ? { rev: hydrateRev } : {}),
-        expires_at: finalUrl?.startsWith('blob:') ? undefined : r.expires_at,
-        mime: r.mime,
-        duration_ms: r.duration_ms,
-      };
-      if (ctx.avatarRev !== undefined) {
-        actions.setMedia(storeKey, nextEntry);
-      } else {
-        if (hydrateRev) actions.setMedia(`ref:${ref.ref}@${hydrateRev}`, nextEntry);
-        actions.setMedia(unversionedKey, nextEntry);
+      try {
+        return await hydrateRef({ updatePlaceholder: tracksPlaceholder });
+      } catch (err) {
+        if (!isPendingHydrateError(err) || ctx.avatarRev !== undefined) throw err;
+        // Still generating (older engine, reload or retry mid-generation): stay pending, never surface "failed".
+        return waitForPendingRef(tracksPlaceholder ? PENDING_PLACEHOLDER_PROBE_MS : PENDING_REF_PROBE_STEPS_MS[0]!);
       }
-      if (r.object) actions.setMedia(`obj:${r.object}`, nextEntry);
-      return finalUrl ?? null;
     }
     return cacheImageIfNeeded(ref.url);
   },
@@ -1069,28 +1178,71 @@ export function watchPendingMode(targetSid: string, modeId: string, now: () => n
   setTimeout(tick, 500);
 }
 
-function waitForMedia(placeholderId: string, timeoutMs: number): Promise<string | null> {
+/** Total budget for a server-confirmed pending attachment (matches the engine's default deferred timeout). */
+const PENDING_MEDIA_BUDGET_MS = 240_000;
+/** Live placeholder flagged `pending`: first fallback probe after 45 s (image generation p90 is ~35 s). */
+const PENDING_PLACEHOLDER_FIRST_PROBE_MS = 45_000;
+/** Live placeholder: later fallback probes (the `media.ready` push normally wins). */
+const PENDING_PLACEHOLDER_PROBE_MS = 30_000;
+/** No placeholder to listen on (history / reload): backoff between `media.hydrate` probes. */
+const PENDING_REF_PROBE_STEPS_MS = [4_000, 6_000, 10_000, 15_000] as const;
+
+type MediaEntryLike = { status: string; url?: string; object?: string; mime?: string; kind?: string; rev?: string; expires_at?: number };
+
+function isFreshEntry(e: MediaEntryLike | undefined): e is MediaEntryLike & { url: string } {
+  return Boolean(
+    e &&
+      e.status === 'ready' &&
+      e.url &&
+      (!e.url.startsWith('blob:') || isLiveCachedBlobUrl(e.url)) &&
+      (!e.expires_at || e.expires_at - 30 > Date.now() / 1000),
+  );
+}
+
+function basename(ref: string): string {
+  const clean = ref.split('?')[0] ?? ref;
+  return clean.slice(Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\')) + 1) || clean;
+}
+
+/** True when `media.hydrate` failed only because the attachment is still being generated (engine V10). */
+export function isPendingHydrateError(err: unknown): boolean {
+  return err instanceof RpcError && err.code === 'NOT_FOUND' && err.details?.pending === true;
+}
+
+export type WaitForMediaResult =
+  | { status: 'ready'; url: string }
+  | { status: 'failed' }
+  | { status: 'timeout' }
+  | { status: 'aborted' };
+
+/** Wait for a placeholder to turn `ready` (with a URL) or `failed`, up to `timeoutMs` or until `signal` aborts. */
+export function waitForMedia(placeholderId: string, timeoutMs: number, signal?: AbortSignal): Promise<WaitForMediaResult> {
   return new Promise((resolve) => {
-    const check = () => {
+    if (signal?.aborted) return resolve({ status: 'aborted' });
+    const check = (): WaitForMediaResult | undefined => {
       const e = getState().media[placeholderId];
-      if (e?.status === 'ready' && e.url) return e.url;
-      if (e?.status === 'failed') return null;
+      if (e?.status === 'ready' && e.url) return { status: 'ready', url: e.url };
+      if (e?.status === 'failed') return { status: 'failed' };
       return undefined;
     };
     const first = check();
-    if (first !== undefined) return resolve(first);
-    const timer = setTimeout(() => {
+    if (first) return resolve(first);
+    let done = false;
+    const finish = (r: WaitForMediaResult) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       unsub();
-      resolve(null);
-    }, timeoutMs);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(r);
+    };
+    const onAbort = () => finish({ status: 'aborted' });
+    const timer = setTimeout(() => finish({ status: 'timeout' }), timeoutMs);
     const unsub = useStore.subscribe(() => {
       const v = check();
-      if (v !== undefined) {
-        clearTimeout(timer);
-        unsub();
-        resolve(v);
-      }
+      if (v) finish(v);
     });
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 

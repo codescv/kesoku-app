@@ -3,7 +3,7 @@ import '../cards/cards.css';
 
 export { PeekSheet } from './PeekSheet';
 export type { PeekSheetProps } from './PeekSheet';
-export { GalgameStage, classifyCgOrientation, latestCg, latestLine, latestTurn, openQuestion, pendingCgStatus, previewLine, resolveSpeaker } from './galgame/GalgameStage';
+export { GalgameStage, classifyCgOrientation, latestCg, latestLine, latestTurn, openQuestion, pendingCgStatus, pendingHistoryCgRef, previewLine, resolveSpeaker } from './galgame/GalgameStage';
 export type { CgOrientation, GalgameStageProps } from './galgame/GalgameStage';
 export { ModePanel, mistakeItems } from './panels/ModePanel';
 export type { ModePanelKind, ModePanelProps } from './panels/ModePanel';

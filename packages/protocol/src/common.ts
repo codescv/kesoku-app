@@ -77,6 +77,8 @@ export const VoiceRefSchema = z
     url: z.string().optional(),
     placeholder_id: z.string().optional(),
     duration_ms: z.number().nonnegative().optional(),
+    /** Server-confirmed: the clip is still being generated (deferred sidecar active); never render as failed. */
+    pending: z.boolean().optional(),
   })
   .passthrough();
 
@@ -150,6 +152,8 @@ export const FileSegmentSchema = z
     mime: z.string().optional(),
     name: z.string().optional(),
     duration_ms: z.number().optional(),
+    /** Server-confirmed: the attachment is still being generated (deferred sidecar active); never render as failed. */
+    pending: z.boolean().optional(),
   })
   .passthrough();
 export const CardSegmentSchema = z

@@ -26,6 +26,8 @@ export interface SegmentEnv {
 
 const STICKER_DIR = /(^|\/)stickers\//i;
 const GIF_EXT = /\.gif$/i;
+/** A bare file name (e.g. `scene_01.png`) is not a meaningful pending caption; show the localized copy instead. */
+const RAW_FILENAME_RE = /\.[a-z0-9]{2,5}$/i;
 
 /** Chibi sticker / GIF media: rendered small inline, never as a full-width card or a galgame CG. */
 export function isStickerMedia(media: { mime?: unknown; name?: unknown; ref?: unknown; object?: unknown; url?: unknown } | Record<string, unknown>): boolean {
@@ -304,7 +306,8 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
 
   const setUrl = (next: string | null, key = mediaKey) => setUrlState({ key, url: next });
   const setState = (next: 'idle' | 'loading' | 'failed', key = mediaKey) => setStatusState({ key, status: next });
-  const lazyOnly = !inView && !hadUrlRef.current && !autoHydrate && !seg.placeholder_id && !seg.object && !seg.url && !freshEntryUrl && !!seg.ref;
+  const lazyOnly =
+    !inView && !hadUrlRef.current && !autoHydrate && !seg.placeholder_id && !seg.object && !seg.url && !freshEntryUrl && !seg.pending && !!seg.ref;
 
   useEffect(() => {
     if (prevMediaKeyRef.current === mediaKey) return;
@@ -359,15 +362,20 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
     if (entry?.status === 'failed') return setStatusState({ key: mediaKey, status: 'failed' });
     if (seg.placeholder_id && entry?.status !== 'ready' && !seg.object && !seg.ref) return;
     let alive = true;
+    const ac = new AbortController();
     const targetKey = mediaKey;
     setStatusState({ key: targetKey, status: 'loading' });
     ctx
-      .resolveMedia({
-        placeholder_id: seg.placeholder_id,
-        object: seg.object ?? entry?.object,
-        ref: seg.ref,
-        ...(segRev ? { rev: segRev } : {}),
-      })
+      .resolveMedia(
+        {
+          placeholder_id: seg.placeholder_id,
+          object: seg.object ?? entry?.object,
+          ref: seg.ref,
+          ...(segRev ? { rev: segRev } : {}),
+          ...(seg.pending ? { pending: true } : {}),
+        },
+        { signal: ac.signal },
+      )
       .then(
         (u) =>
           alive &&
@@ -378,8 +386,9 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
       );
     return () => {
       alive = false;
+      ac.abort();
     };
-  }, [entry?.status, entry?.object, freshEntryUrl, seg.placeholder_id, seg.object, seg.ref, segRev, mediaKey, lazyOnly, url, ctx]);
+  }, [entry?.status, entry?.object, freshEntryUrl, seg.placeholder_id, seg.object, seg.ref, seg.pending, segRev, mediaKey, lazyOnly, url, ctx]);
 
   function retryLoad() {
     const targetKey = mediaKey;
@@ -421,7 +430,8 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
     });
   }
 
-  if (entry?.status === 'failed' || state === 'failed') {
+  // A pending store entry (engine says "still generating") never renders as failed, even if a fallback probe threw.
+  if (entry?.status === 'failed' || (state === 'failed' && entry?.status !== 'pending')) {
     const canRetry = Boolean(seg.ref || seg.object || entry?.object || seg.placeholder_id);
     return (
       <div className="k-media k-media-failed">
@@ -504,9 +514,11 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
         )}
       </button>
     );
+  const pendingLabel =
+    sticker ? entry?.label || t('common.sticker') : entry?.label && !RAW_FILENAME_RE.test(entry.label.trim()) ? entry.label : t('stream.generatingAttachment');
   return <div className={['k-media', 'k-media-pending', sticker && 'is-sticker', className].filter(Boolean).join(' ')}>
       <span className="k-ico-label">
-        <UiIcon name="clock" size={16} /> {entry?.label || (sticker ? t('common.sticker') : t('stream.generatingAttachment'))}
+        <UiIcon name="clock" size={16} /> {pendingLabel}
       </span>
     </div>;
 }
@@ -517,11 +529,18 @@ export function StickerThumb({ seg, ctx }: { seg: FileSegment; ctx: CardContext 
 }
 
 /** Pending/failed/ready status of a voice clip, from the media placeholder store. */
-export function useVoiceStatus(v: { placeholder_id?: string; object?: string; url?: string; ref?: string } | undefined, preloadVoice?: boolean) {
+export function useVoiceStatus(
+  v: { placeholder_id?: string; object?: string; url?: string; ref?: string; pending?: boolean } | undefined,
+  preloadVoice?: boolean,
+) {
   const pid = v?.placeholder_id;
   const refKey = v?.ref ? 'ref:' + v.ref : undefined;
   const entry = useStore((s) => (pid ? s.media[pid] : undefined) ?? (refKey ? s.media[refKey] : undefined));
-  const pending = !!pid && !v?.object && !v?.url && (entry?.status === 'pending' || (!entry && !v?.ref));
+  const settled = entry?.status === 'ready' || entry?.status === 'failed';
+  const pending =
+    !v?.object &&
+    !v?.url &&
+    ((!!pid && (entry?.status === 'pending' || (!entry && !v?.ref))) || (v?.pending === true && !settled));
   const failed = entry?.status === 'failed';
   const readyKey = entry?.url || v?.object || v?.url || '';
   return {
@@ -543,7 +562,9 @@ function VoiceSegment({ seg, ctx, preloadVoice }: { seg: FileSegment; ctx: CardC
         preload={st.preload}
         preloadKey={st.preloadKey}
         durationMs={seg.duration_ms ?? st.entry?.duration_ms}
-        resolveUrl={() => ctx.resolveMedia({ placeholder_id: seg.placeholder_id, object: seg.object, ref: seg.ref, url: seg.url })}
+        resolveUrl={() =>
+          ctx.resolveMedia({ placeholder_id: seg.placeholder_id, object: seg.object, ref: seg.ref, url: seg.url, ...(seg.pending ? { pending: true } : {}) })
+        }
       />
     </div>
   );
@@ -571,7 +592,15 @@ export function SegmentView({ seg, env }: { seg: Segment; env: SegmentEnv }) {
           onWord={env.onWord}
           inlineLex={env.inlineLex}
           preloadVoice={env.preloadVoice}
-          resolveVoice={() => env.ctx.resolveMedia({ placeholder_id: seg.voice?.placeholder_id, object: seg.voice?.object, ref: seg.voice?.ref, url: seg.voice?.url })}
+          resolveVoice={() =>
+            env.ctx.resolveMedia({
+              placeholder_id: seg.voice?.placeholder_id,
+              object: seg.voice?.object,
+              ref: seg.voice?.ref,
+              url: seg.voice?.url,
+              ...(seg.voice?.pending ? { pending: true } : {}),
+            })
+          }
         />
       );
     case 'question':

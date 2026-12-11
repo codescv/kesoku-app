@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Segment } from '@kesoku/protocol';
-import { GalgameStage, ModePanel, PeekSheet, latestCg, latestTurn, previewLine } from '../../src/features/modes';
+import { GalgameStage, ModePanel, PeekSheet, latestCg, latestTurn, pendingCgStatus, pendingHistoryCgRef, previewLine } from '../../src/features/modes';
 import type { ChatItem } from '../../src/lib/types';
 import { actions, useStore } from '../../src/lib/store';
 import { bondInfo, equipRows, formInfo, growthInfo, skillRows } from '../../src/features/modes/panels/ModePanel';
@@ -49,8 +49,8 @@ describe('GalgameStage', () => {
   it('renders the latest CG, line with ruby, scene pills and choices → stages into composerPick', async () => {
     const { ctx, container } = stage();
     await act(async () => {});
-    expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-new' });
-    expect(ctx.resolveMedia).not.toHaveBeenCalledWith({ placeholder_id: 'cg-old' });
+    expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-new' }, expect.anything());
+    expect(ctx.resolveMedia).not.toHaveBeenCalledWith({ placeholder_id: 'cg-old' }, expect.anything());
     const cg = screen.getAllByTestId('gg-cg');
     expect((cg[cg.length - 1] as HTMLImageElement).src).toBe('https://media.test/cg-new');
     expect(container.querySelector('.gg-line rt')?.textContent).toBe('うみかぜ');
@@ -187,13 +187,65 @@ describe('GalgameStage', () => {
       await act(async () => {});
       expect(screen.getByTestId('gg-cg-status').textContent).toBe('插画生成中…');
       expect(screen.getByTestId('gg-cg-status').getAttribute('aria-label')).toBe('插画生成中…');
-      expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-old' });
-      expect(ctx.resolveMedia).not.toHaveBeenCalledWith({ placeholder_id: 'cg-new' });
+      expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-old' }, expect.anything());
+      expect(ctx.resolveMedia).not.toHaveBeenCalledWith({ placeholder_id: 'cg-new' }, expect.anything());
       await act(async () => useStore.setState((s) => ({ media: { ...s.media, 'cg-new': { status: 'failed' } } })));
       expect(screen.getByTestId('gg-cg-status').textContent).toBe('插画未就绪');
       await act(async () => useStore.setState((s) => ({ media: { ...s.media, 'cg-new': { status: 'ready' } } })));
       expect(screen.queryByTestId('gg-cg-status')).toBeNull();
-      expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-new' });
+      expect(ctx.resolveMedia).toHaveBeenCalledWith({ placeholder_id: 'cg-new' }, expect.anything());
+    } finally {
+      useStore.setState({ media: {} });
+    }
+  });
+
+  it('latestCg / pendingCgStatus honour the engine pending flag on history segments until ref / placeholder settles', () => {
+    const items: ChatItem[] = [
+      assistant('a', [{ type: 'file', ref: 'cg_old.png', mime: 'image/png' } as Segment]),
+      assistant('b', [{ type: 'file', ref: 'cg_new.png', mime: 'image/png', pending: true } as Segment]),
+    ];
+    expect(latestCg(items)).toEqual({ ref: 'cg_old.png' });
+    expect(pendingCgStatus(items)).toBe('pending');
+    expect(pendingHistoryCgRef(items)).toBe('cg_new.png');
+    expect(pendingCgStatus(items, { 'ref:cg_new.png': { status: 'pending' } })).toBe('pending');
+    expect(pendingCgStatus(items, { 'ref:cg_new.png': { status: 'failed' } })).toBe('failed');
+    expect(pendingHistoryCgRef(items, { 'ref:cg_new.png': { status: 'failed' } })).toBeNull();
+    expect(latestCg(items, { 'ref:cg_new.png': { status: 'ready' } })).toEqual({ ref: 'cg_new.png' });
+    expect(pendingCgStatus(items, { 'ref:cg_new.png': { status: 'ready' } })).toBeNull();
+    // Live segment flagged pending with a placeholder: placeholder status wins, never re-resolved from history.
+    const live: ChatItem[] = [assistant('c', [{ type: 'file', placeholder_id: 'ph_cg', ref: 'cg.png', mime: 'image/png', pending: true } as Segment])];
+    expect(pendingCgStatus(live)).toBe('pending');
+    expect(pendingHistoryCgRef(live)).toBeNull();
+    expect(pendingCgStatus(live, { ph_cg: { status: 'ready' } })).toBeNull();
+    expect(latestCg(live, { ph_cg: { status: 'ready' } })).toEqual({ placeholder_id: 'ph_cg', ref: 'cg.png' });
+  });
+
+  it('history reload while the CG is generating shows 插画生成中, resolves it in the background and aborts on unmount', async () => {
+    let signal: AbortSignal | undefined;
+    const resolveMedia = vi.fn((r: { ref?: string; placeholder_id?: string; pending?: boolean }, opts?: { signal?: AbortSignal }) => {
+      if (r.pending) {
+        signal = opts?.signal;
+        return new Promise<string | null>(() => {});
+      }
+      return Promise.resolve(`https://media.test/${r.ref ?? r.placeholder_id}`);
+    });
+    const items: ChatItem[] = [
+      assistant('h1', [{ type: 'file', ref: 'cg_old.png', mime: 'image/png' } as Segment]),
+      assistant('h2', [{ type: 'file', ref: 'cg_new.png', mime: 'image/png', pending: true } as Segment]),
+    ];
+    try {
+      const { unmount } = stage({ items, ctx: makeCtx({ modeId: 'galgame', resolveMedia }) });
+      await act(async () => {});
+      expect(screen.getByTestId('gg-cg-status').textContent).toBe('插画生成中…');
+      expect(resolveMedia).toHaveBeenCalledWith({ ref: 'cg_new.png', pending: true }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+      expect(resolveMedia).toHaveBeenCalledWith({ ref: 'cg_old.png' }, expect.anything());
+      expect(signal?.aborted).toBe(false);
+      await act(async () =>
+        actions.applySessionEvent('s1', 'media.ready', { placeholder_id: 'ph_x', kind: 'file', ref: 'cg_new.png', object: 'media/s1/cg_new.png', url: 'https://media.test/cg_new_live.png' }),
+      );
+      expect(screen.queryByTestId('gg-cg-status')).toBeNull();
+      expect(signal?.aborted).toBe(true);
+      unmount();
     } finally {
       useStore.setState({ media: {} });
     }
@@ -299,7 +351,7 @@ describe('ModePanel', () => {
     };
     const { rerender } = render(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
     await act(async () => {});
-    expect(ctx.resolveMedia).toHaveBeenCalledWith({ ref: 'cast/xiaozhang' });
+    expect(ctx.resolveMedia).toHaveBeenCalledWith({ ref: 'cast/xiaozhang' }, expect.anything());
     expect(screen.getByText('乌金行者甲')).toBeTruthy();
     rerender(<ModePanel panel="party" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
     expect(screen.getByText('HP 28/28')).toBeTruthy();
@@ -1214,14 +1266,14 @@ describe('ModePanel', () => {
 
     const { rerender } = render(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx1} />);
     await act(async () => {});
-    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'lin_shuang', rev: 'rev_c1' });
+    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'lin_shuang', rev: 'rev_c1' }, expect.anything());
 
     // Opening RosterEditSheet passes c.avatar_rev for registered character avatars too.
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '编辑 角色甲' }));
     });
     await act(async () => {});
-    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'characters/fantasy/lin.png', rev: 'rev_c1' });
+    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'characters/fantasy/lin.png', rev: 'rev_c1' }, expect.anything());
 
     // Updating character avatar_rev re-resolves the roster avatar automatically.
     const ctx2 = makeCtx({
@@ -1231,7 +1283,7 @@ describe('ModePanel', () => {
     });
     rerender(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx2} />);
     await act(async () => {});
-    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'lin_shuang', rev: 'rev_c2' });
+    expect(resolveMedia).toHaveBeenCalledWith({ ref: 'lin_shuang', rev: 'rev_c2' }, expect.anything());
   });
 
   it('roster panel starts with empty characters, fetches character.list asynchronously, and resolves avatar ONCE with fresh avatar_rev', async () => {
@@ -1268,7 +1320,7 @@ describe('ModePanel', () => {
       await act(async () => {});
 
       expect(resolveMedia).toHaveBeenCalledTimes(1);
-      expect(resolveMedia).toHaveBeenCalledWith({ ref: 'Xiao Zhang', rev: 'rev_fresh_1' });
+      expect(resolveMedia).toHaveBeenCalledWith({ ref: 'Xiao Zhang', rev: 'rev_fresh_1' }, expect.anything());
       expect(container.querySelector('.km-roster-av img')?.getAttribute('src')).toBe('https://media.test/Xiao Zhang?rev=rev_fresh_1');
 
       // Opening RosterEditSheet reuses prefetched list without a duplicate character.list RPC.
@@ -1284,7 +1336,7 @@ describe('ModePanel', () => {
         });
       });
       await act(async () => {});
-      expect(resolveMedia).toHaveBeenCalledWith({ ref: 'Xiao Zhang', rev: 'rev_fresh_2' });
+      expect(resolveMedia).toHaveBeenCalledWith({ ref: 'Xiao Zhang', rev: 'rev_fresh_2' }, expect.anything());
     } finally {
       useStore.setState({ characters: [] });
     }

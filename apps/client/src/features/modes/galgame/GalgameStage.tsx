@@ -58,6 +58,20 @@ function isImageSeg(s: AnySeg): boolean {
 type MediaStatusMap = Record<string, { status?: string } | undefined>;
 
 /**
+ * Generation status of one CG image segment: its live placeholder's `pending` / `failed`, or the engine's
+ * `pending: true` flag (history / reload while still generating) until a `ref:` / placeholder entry settles.
+ */
+function cgSegStatus(s: AnySeg, media?: MediaStatusMap): 'pending' | 'failed' | null {
+  const pid = typeof s.placeholder_id === 'string' ? s.placeholder_id : '';
+  const st = pid ? media?.[pid]?.status : undefined;
+  if (st === 'pending' || st === 'failed') return st;
+  if (s.pending !== true || st === 'ready') return null;
+  const refSt = typeof s.ref === 'string' && s.ref ? media?.['ref:' + s.ref]?.status : undefined;
+  if (refSt === 'ready') return null;
+  return refSt === 'failed' ? 'failed' : 'pending';
+}
+
+/**
  * Latest CG: newest non-sticker image `file` segment of any assistant row. Stickers / GIFs never become
  * the CG, and a placeholder that is still generating (or failed) is skipped so the previous ready CG
  * (or the fallback backdrop) stays until the new one is ready.
@@ -70,9 +84,7 @@ export function latestCg(items: ChatItem[], media?: MediaStatusMap): MediaRef | 
       const s = it.segments[j] as AnySeg;
       if (s && isImageSeg(s)) {
         if (isStickerMedia(s)) continue;
-        const pid = typeof s.placeholder_id === 'string' ? s.placeholder_id : '';
-        const st = pid ? media?.[pid]?.status : undefined;
-        if (st === 'failed' || st === 'pending') continue;
+        if (cgSegStatus(s, media)) continue;
         const ref = toMediaRef({ placeholder_id: s.placeholder_id, object: s.object, ref: s.ref, url: s.url, rev: s.rev });
         if (ref) return ref;
       }
@@ -81,22 +93,35 @@ export function latestCg(items: ChatItem[], media?: MediaStatusMap): MediaRef | 
   return null;
 }
 
-/** Generation status of the newest assistant turn's scene illustration (non-sticker image). */
-export function pendingCgStatus(items: ChatItem[], media?: MediaStatusMap): 'pending' | 'failed' | null {
+/** Newest assistant turn's scene illustration (non-sticker image) segment, if any. */
+function newestCgSeg(items: ChatItem[]): AnySeg | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
     if (it.kind !== 'assistant') continue;
     const segs = Array.isArray(it.segments) ? it.segments : [];
     for (let j = segs.length - 1; j >= 0; j--) {
       const s = segs[j] as AnySeg;
-      if (!s || !isImageSeg(s) || isStickerMedia(s)) continue;
-      const pid = typeof s.placeholder_id === 'string' ? s.placeholder_id : '';
-      const st = pid ? media?.[pid]?.status : undefined;
-      return st === 'pending' || st === 'failed' ? st : null;
+      if (s && isImageSeg(s) && !isStickerMedia(s)) return s;
     }
     return null;
   }
   return null;
+}
+
+/** Generation status of the newest assistant turn's scene illustration (non-sticker image). */
+export function pendingCgStatus(items: ChatItem[], media?: MediaStatusMap): 'pending' | 'failed' | null {
+  const s = newestCgSeg(items);
+  return s ? cgSegStatus(s, media) : null;
+}
+
+/**
+ * `ref` of the newest CG when it is a history segment (no live placeholder) the engine flagged as still generating:
+ * the stage then resolves it in the background so a `media.ready` missed while offline still lands.
+ */
+export function pendingHistoryCgRef(items: ChatItem[], media?: MediaStatusMap): string | null {
+  const s = newestCgSeg(items);
+  if (!s || typeof s.placeholder_id === 'string' || typeof s.ref !== 'string' || !s.ref) return null;
+  return cgSegStatus(s, media) === 'pending' ? s.ref : null;
 }
 
 type BilingualSeg = Extract<Segment, { type: 'bilingual' }>;
@@ -698,6 +723,16 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   const cgRef = useMemo(() => latestCg(items, media), [items, media]);
   const cgUrl = useImageUrl(ctx.resolveMedia, cgRef);
   const cgStatus = useMemo(() => pendingCgStatus(items, media), [items, media]);
+  const pendingCgRef = useMemo(() => pendingHistoryCgRef(items, media), [items, media]);
+  const resolveMediaRef = useRef(ctx.resolveMedia);
+  resolveMediaRef.current = ctx.resolveMedia;
+  useEffect(() => {
+    if (!pendingCgRef) return;
+    // Cancellable: unmount / a newer CG aborts the wait (and its fallback probes) immediately.
+    const ac = new AbortController();
+    resolveMediaRef.current({ ref: pendingCgRef, pending: true }, { signal: ac.signal }).catch(() => {});
+    return () => ac.abort();
+  }, [pendingCgRef, ctx.sessionId]);
   const turn = useMemo(() => latestTurn(items), [items]);
   const question = useMemo(() => openQuestion(items), [items]);
   const qid = question?.id;
