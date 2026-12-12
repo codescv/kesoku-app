@@ -205,6 +205,8 @@ describe('SettingsScreen · AgentFeedbackCard', () => {
 
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(hrefs[0]).toContain('mailto:agent@example.com?subject=');
+    // N4: on Web mailto, do not claim diagnostic logs are attached when nothing can be attached.
+    expect(decodeURIComponent(hrefs[0] ?? '')).not.toContain('Diagnostic Logs: recent ~10 min attached');
     expect(useStore.getState().toasts.some((t) => t.text === '已打开邮件草稿；网页端请手动附上所选图片')).toBe(true);
     await waitFor(() => expect(document.querySelector('.k-sheet-root.is-closing, .k-sheet-root') === null || document.querySelector('.k-sheet-root.is-closing')).toBeTruthy());
   });

@@ -4,7 +4,7 @@ import { Sheet, UiIcon, useT } from '@kesoku/ui';
 import { APP_VERSION } from '../../lib/client';
 import { actions } from '../../lib/store';
 import { launchFeedbackEmail } from '../../native/feedback';
-import { getPlatform } from '../../native/platform';
+import { getPlatform, isNative } from '../../native/platform';
 import {
   AGENT_FEEDBACK_EMAIL_PLACEHOLDER,
   AGENT_FEEDBACK_MAX_IMAGE_BYTES,
@@ -136,6 +136,7 @@ export function AgentFeedbackCard() {
     setEmailError(null);
     setSummaryError(null);
 
+    const attachLogsInNative = isNative() && includeLogs;
     const feedback = buildAgentFeedbackEmail(
       {
         email: persisted,
@@ -144,13 +145,13 @@ export function AgentFeedbackCard() {
         version: APP_VERSION,
         platform: getPlatform(),
         os: runtimeOsHint(),
-        includeLogs,
+        includeLogs: attachLogsInNative,
         defaultSummary: tr('settings.feedbackDefaultSummary'),
       },
       attachment,
     );
 
-    const webLogText = includeLogs ? exportRecentWebLogs() : undefined;
+    const webLogText = attachLogsInNative ? exportRecentWebLogs() : undefined;
 
     setSending(true);
     try {
