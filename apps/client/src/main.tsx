@@ -5,7 +5,11 @@ import '@kesoku/ui/tokens.css';
 import '@kesoku/ui/components.css';
 import './app/global.css';
 import { App } from './app/App';
+import { installWebDiagLog } from './features/settings/webDiagLog';
 import { isNative } from './native/platform';
+
+// Capture recent Web console/runtime diagnostics in memory (zero disk I/O).
+installWebDiagLog();
 
 // Apply resolved system locale to <html lang> before first paint.
 setUiLanguage('system');

@@ -38,6 +38,7 @@ public class KesokuSecureStorePlugin extends Plugin {
         try {
             prefs = open(context);
         } catch (Exception first) {
+            KesokuDiagLog.shared().log("SECURE", "recreating secure store after open failure");
             // The master key can become unusable (e.g. keystore reset after a device restore).
             // The stored credential is then unrecoverable anyway: start from an empty store so
             // the user can simply pair again.
@@ -79,6 +80,7 @@ public class KesokuSecureStorePlugin extends Plugin {
             ret.put("value", value == null ? JSONObject.NULL : value);
             call.resolve(ret);
         } catch (Exception e) {
+            KesokuDiagLog.shared().log("SECURE", "get failed: " + e.getClass().getSimpleName());
             call.reject("Secure store unavailable", "UNAVAILABLE", e);
         }
     }
@@ -99,6 +101,7 @@ public class KesokuSecureStorePlugin extends Plugin {
                 call.reject("Write failed", "WRITE_FAILED");
             }
         } catch (Exception e) {
+            KesokuDiagLog.shared().log("SECURE", "get failed: " + e.getClass().getSimpleName());
             call.reject("Secure store unavailable", "UNAVAILABLE", e);
         }
     }
@@ -114,6 +117,7 @@ public class KesokuSecureStorePlugin extends Plugin {
                 call.reject("Write failed", "WRITE_FAILED");
             }
         } catch (Exception e) {
+            KesokuDiagLog.shared().log("SECURE", "get failed: " + e.getClass().getSimpleName());
             call.reject("Secure store unavailable", "UNAVAILABLE", e);
         }
     }

@@ -87,6 +87,7 @@ public class KesokuTtsPlugin extends Plugin {
                     tts.setOnUtteranceProgressListener(new Progress());
                 } else {
                     initFailed = true;
+                    KesokuDiagLog.shared().log("TTS", "init failed status=" + status);
                 }
                 queued = new ArrayList<>(waitingForInit);
                 waitingForInit.clear();
@@ -121,6 +122,7 @@ public class KesokuTtsPlugin extends Plugin {
             int res = tts.speak(text, TextToSpeech.QUEUE_FLUSH, new Bundle(), id);
             if (res != TextToSpeech.SUCCESS) {
                 inFlight.remove(id);
+                KesokuDiagLog.shared().log("TTS", "speak failed res=" + res + " lang=" + lang);
                 call.reject("Speak failed", "SPEAK_FAILED");
             }
         }
@@ -163,6 +165,7 @@ public class KesokuTtsPlugin extends Plugin {
 
         @Override
         public void onError(String utteranceId, int errorCode) {
+            KesokuDiagLog.shared().log("TTS", "utterance error code=" + errorCode);
             PluginCall call = take(utteranceId);
             if (call != null) call.reject("Speech synthesis error " + errorCode, "SPEAK_FAILED");
         }

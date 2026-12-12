@@ -35,6 +35,7 @@ export interface AgentFeedbackEmailInput {
   readonly platform?: string;
   readonly os?: string;
   readonly attachmentName?: string;
+  readonly includeLogs?: boolean;
   readonly defaultSummary?: string;
 }
 
@@ -44,6 +45,8 @@ export interface AgentFeedbackEmail {
   readonly body: string;
   readonly mailtoUrl: string;
   readonly attachment?: AgentFeedbackAttachment;
+  readonly includeLogs?: boolean;
+  readonly webLogText?: string;
 }
 
 function defaultStorage(): Storage | null {
@@ -150,11 +153,12 @@ export function buildAgentFeedbackBody(input: Omit<AgentFeedbackEmailInput, 'ema
   } else {
     sections.push(cleanSummary);
   }
-  const metaLines = [`App: Kesoku v${ver}`];
+  const metaLines = [`Project: ${AGENT_FEEDBACK_PROJECT_ALIAS}`, `App: Kesoku v${ver}`];
   const envParts = [input.platform?.trim(), input.os?.trim()].filter(Boolean);
   if (envParts.length > 0) metaLines.push(`Platform: ${envParts.join(' · ')}`);
   const attachmentName = sanitizeAttachmentName(input.attachmentName);
   if (attachmentName) metaLines.push(`Attachment: ${attachmentName}`);
+  if (input.includeLogs) metaLines.push('Diagnostic Logs: recent ~10 min attached');
   sections.push('', '---', ...metaLines);
   return sections.join('\n');
 }
@@ -168,17 +172,19 @@ export function buildAgentFeedbackEmail(
   if (!isValidFeedbackEmail(trimmedEmail)) {
     throw new Error('Invalid agent feedback email address');
   }
+  const includeLogs = input.includeLogs ?? true;
   const effectiveSummary = deriveFeedbackSummary(input.summary, input.details, input.defaultSummary);
   const subject = buildAgentFeedbackSubject(effectiveSummary, input.version, input.details, input.defaultSummary);
   const body = buildAgentFeedbackBody({
     ...input,
     summary: effectiveSummary,
+    includeLogs,
     attachmentName: input.attachmentName ?? attachment?.name,
   });
   const mailtoUrl = `mailto:${trimmedEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   return attachment
-    ? { email: trimmedEmail, subject, body, mailtoUrl, attachment }
-    : { email: trimmedEmail, subject, body, mailtoUrl };
+    ? { email: trimmedEmail, subject, body, mailtoUrl, attachment, includeLogs }
+    : { email: trimmedEmail, subject, body, mailtoUrl, includeLogs };
 }
 
 /** Read a picked image `File` into `{ name, type, base64 }` (Base64 without the `data:` prefix). */

@@ -1,4 +1,5 @@
 import { LIMITS, WS_CLOSE, makeEnvelope, newId, parseEnvelope, type Envelope } from '@kesoku/protocol';
+import { recordWebDiag } from '../features/settings/webDiagLog';
 
 export type SocketStatus = 'idle' | 'connecting' | 'authenticating' | 'online' | 'reconnecting' | 'unauthorized' | 'suspended';
 
@@ -293,15 +294,17 @@ export class KesokuSocket {
       this.ws = null;
       this.clearTimers();
       if (ev.code === WS_CLOSE.UNAUTHORIZED || ev.code === WS_CLOSE.REVOKED || ev.code === WS_CLOSE.FORBIDDEN) {
+        recordWebDiag('WS', `closed unauthorized code=${ev.code}`);
         this.rejectAllPending('UNAUTHORIZED', 'unauthorized');
         this.setStatus('unauthorized');
         return;
       }
+      recordWebDiag('WS', `closed code=${ev.code}`);
       this.settleInFlightForSocket(ws);
       if (!this.stopped) this.scheduleReconnect();
     };
     ws.onerror = () => {
-      /* onclose follows */
+      recordWebDiag('WS', 'socket error');
     };
   }
 
@@ -324,6 +327,7 @@ export class KesokuSocket {
         this.engineOnline = !!p.engine_online;
         this.attempt = 0;
         this.missedPongs = 0;
+        recordWebDiag('WS', `auth.ok engineOnline=${this.engineOnline}`);
         this.startPing();
         // Immediate probe so the latency badge fills in right away.
         this.missedPongs = 1;

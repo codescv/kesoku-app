@@ -49,12 +49,14 @@ import {
   sanitizeAttachmentName,
   writeAgentFeedbackEmail,
 } from '../src/features/settings/agentFeedback';
+import { recordWebDiag, resetWebDiagLogForTests } from '../src/features/settings/webDiagLog';
 import { SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { APP_VERSION } from '../src/lib/client';
 import { actions, useStore } from '../src/lib/store';
 
 beforeEach(() => {
   actions.reset();
+  resetWebDiagLogForTests();
   localStorage.removeItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY);
   nativeMock.isNative = false;
   nativeMock.sendFeedbackEmail.mockReset();
@@ -262,6 +264,52 @@ describe('SettingsScreen · AgentFeedbackCard', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
     });
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('defaults diagnostic logs toggle ON, dispatches native logs + Gmail share toast, and routes plain mailto when logs OFF', async () => {
+    nativeMock.isNative = true;
+    localStorage.setItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY, 'agent@example.com');
+    recordWebDiag('WS', 'connected to relay.example.net');
+
+    render(<SettingsScreen onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+
+    const logsToggle = screen.getByTestId('agent-feedback-include-logs') as HTMLInputElement;
+    expect(logsToggle.checked).toBe(true);
+
+    // Logs ON does NOT bypass empty content gate
+    fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    expect(screen.getByTestId('agent-feedback-summary-error').textContent).toBe('请填写标题、问题描述或添加图片');
+
+    // Fill title only (no image) with logs ON -> calls native sendFeedbackEmail with includeLogs + webLogText
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '日志自动附带测试' } });
+    nativeMock.sendFeedbackEmail.mockResolvedValueOnce({ ok: true, mode: 'share', copiedRecipient: true });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    });
+    expect(nativeMock.sendFeedbackEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'agent@example.com',
+        includeLogs: true,
+        webLogText: expect.stringContaining('connected to relay.example.net'),
+      }),
+    );
+    expect(
+      useStore.getState().toasts.some((t) => t.text === '已复制收件邮箱 — 请在分享菜单中选择 Gmail 并粘贴收件人'),
+    ).toBe(true);
+
+    // Re-open, uncheck logs toggle with no image -> uses anchor mailto instead of native bridge
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '纯文本邮件' } });
+    fireEvent.click(screen.getByTestId('agent-feedback-include-logs'));
+    expect((screen.getByTestId('agent-feedback-include-logs') as HTMLInputElement).checked).toBe(false);
+    nativeMock.sendFeedbackEmail.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('send-agent-feedback-btn'));
+    });
+    expect(nativeMock.sendFeedbackEmail).not.toHaveBeenCalled();
     expect(anchorClick).toHaveBeenCalledTimes(1);
   });
 });

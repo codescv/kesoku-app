@@ -38,6 +38,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        CrashLogRecorder.install(getApplicationContext(), KesokuDiagLog.shared());
+        KesokuDiagLog.shared().log("APP", "launch api=" + Build.VERSION.SDK_INT);
         // Local plugins must be registered before super.onCreate() builds the bridge.
         registerPlugin(KesokuSecureStorePlugin.class);
         registerPlugin(KesokuSelectionPlugin.class);

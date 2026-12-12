@@ -17,6 +17,7 @@ import {
   writeAgentFeedbackEmail,
   type AgentFeedbackAttachment,
 } from './agentFeedback';
+import { exportRecentWebLogs } from './webDiagLog';
 
 function runtimeOsHint(): string | undefined {
   if (typeof navigator === 'undefined') return undefined;
@@ -33,6 +34,7 @@ export function AgentFeedbackCard() {
   const [summary, setSummary] = useState('');
   const [details, setDetails] = useState('');
   const [attachment, setAttachment] = useState<AgentFeedbackAttachment | undefined>(undefined);
+  const [includeLogs, setIncludeLogs] = useState(true);
   const [readingImage, setReadingImage] = useState(false);
   const [sending, setSending] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -142,16 +144,29 @@ export function AgentFeedbackCard() {
         version: APP_VERSION,
         platform: getPlatform(),
         os: runtimeOsHint(),
+        includeLogs,
         defaultSummary: tr('settings.feedbackDefaultSummary'),
       },
       attachment,
     );
 
+    const webLogText = includeLogs ? exportRecentWebLogs() : undefined;
+
     setSending(true);
     try {
-      const result = await launchFeedbackEmail(feedback);
+      const result = await launchFeedbackEmail({
+        ...feedback,
+        includeLogs,
+        ...(webLogText ? { webLogText } : {}),
+      });
       if (!result.ok) return;
-      actions.toast(result.attachmentDropped ? tr('settings.feedbackWebAttachmentNote') : tr('settings.feedbackLaunched'));
+      if (result.mode === 'share' && result.copiedRecipient) {
+        actions.toast(tr('settings.feedbackGmailShareCopied'));
+      } else if (result.attachmentDropped) {
+        actions.toast(tr('settings.feedbackWebAttachmentNote'));
+      } else {
+        actions.toast(tr('settings.feedbackLaunched'));
+      }
       setSummary('');
       setDetails('');
       setAttachment(undefined);
@@ -278,6 +293,20 @@ export function AgentFeedbackCard() {
           </div>
           <p className="k-fb-help">{tr('settings.feedbackImageHelp')}</p>
         </div>
+
+        <label className="k-fb-logs-toggle" data-testid="agent-feedback-include-logs-row">
+          <span className="k-fb-logs-copy">
+            <span className="k-fb-label">{tr('settings.feedbackIncludeLogs')}</span>
+            <span className="k-fb-help">{tr('settings.feedbackIncludeLogsHelp')}</span>
+          </span>
+          <input
+            type="checkbox"
+            checked={includeLogs}
+            onChange={(e) => setIncludeLogs(e.target.checked)}
+            aria-label={tr('settings.feedbackIncludeLogs')}
+            data-testid="agent-feedback-include-logs"
+          />
+        </label>
 
         <div className="k-fb-actions">
           <button type="button" className="k-btn k-btn-sm k-btn-ghost" onClick={closeSheet}>
