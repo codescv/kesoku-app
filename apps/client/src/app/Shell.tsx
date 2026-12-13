@@ -854,6 +854,7 @@ export function Shell() {
             <Launchpad />
           ) : galStage ? (
             <GalgameStage
+              key={sid}
               items={items ?? []}
               preview={preview ?? null}
               stateFiles={stateFiles}
@@ -864,7 +865,7 @@ export function Shell() {
               personaName={fullRoleName}
             />
           ) : (
-            sid && <MessageList sessionId={sid} modeId={modeId} onScrollDirection={(dir) => setHudCollapsed(dir === 'down')} />
+            sid && <MessageList key={sid} sessionId={sid} modeId={modeId} onScrollDirection={(dir) => setHudCollapsed(dir === 'down')} />
           )}
           {modeId === 'galgame' && !galStage && !showLaunchpad && sid && (
             <button type="button" className="k-stage-toggle" onClick={() => actions.setUi({ stageView: 'stage' })}>

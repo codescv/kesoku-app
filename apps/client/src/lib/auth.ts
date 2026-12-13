@@ -4,6 +4,7 @@ import { secureStore } from '../native/secureStore';
 import { db, kvGet, kvSet } from './db';
 import { clearMediaCache } from './mediaCache';
 import { clearLexicalCache } from './lexicalCache';
+import { clearSessionScrolls } from './scrollMemory';
 
 const TOKEN_KEY = 'kesoku.device_token';
 
@@ -232,6 +233,7 @@ export async function logout(): Promise<void> {
   if (isNative()) await secureStore.remove(TOKEN_KEY);
   await db.kv.delete('auth');
   clearLexicalCache();
+  clearSessionScrolls({ persist: true });
   await clearMediaCache().catch(() => {});
 }
 

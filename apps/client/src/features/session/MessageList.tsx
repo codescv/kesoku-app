@@ -18,6 +18,13 @@ import { useIsDesktop } from '../../app/useMedia';
 import { splitUserQuote } from './SelectionQuote';
 import { ModeEmpty } from './ModeEmpty';
 import { extractPickedFromText } from '../../lib/pick';
+import {
+  STICK_THRESHOLD,
+  captureScrollPosition,
+  computeRestoreScrollTop,
+  getSessionScroll,
+  saveSessionScroll,
+} from '../../lib/scrollMemory';
 
 /** Format a message timestamp (`ts` in Unix seconds or ms) as `HH:mm`, `昨天 HH:mm`, `MM-DD HH:mm`, or `YYYY-MM-DD HH:mm`. */
 export function formatMessageTime(ts: number | undefined, nowMs = Date.now()): string {
@@ -359,7 +366,7 @@ function UserBubble({ item, sessionId, eager = true }: { item: ChatItem; session
         : 'k-user-imgs is-grid-3';
 
   return (
-    <div className={'k-row k-row-user' + (item.status === 'failed' ? ' is-failed' : '')}>
+    <div className={'k-row k-row-user' + (item.status === 'failed' ? ' is-failed' : '')} data-msg-key={item.key}>
       {imageAtts.length > 0 && (
         <div className={imgGridClass} data-count={imageAtts.length} data-quote-ignore="">
           {imageAtts.map(({ a, index }) => (
@@ -424,9 +431,17 @@ export function MessageList({
   const personas = useStore((s) => s.personas);
   const desktop = useIsDesktop();
   const scroller = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const lastScrollTop = useRef(0);
   const scrollAccum = useRef(0);
+  const prevSessionIdRef = useRef(sessionId);
+  const needsRestoreRef = useRef(true);
+  const programmaticTopRef = useRef<number | null>(null);
+  const clearProgrammaticHandleRef = useRef<number | null>(null);
+  const prevFirstKeyRef = useRef<string | undefined>(undefined);
+  const prevScrollHeightRef = useRef(0);
+  const seenTailSendKeyRef = useRef<string | undefined>(undefined);
 
   const proposals = useMemo(() => Object.values(proposalsAll).filter((p) => p.session_id === sessionId), [proposalsAll, sessionId]);
   /**
@@ -448,18 +463,145 @@ export function MessageList({
     [desktop],
   );
 
+  const cancelClearProgrammatic = useCallback(() => {
+    const h = clearProgrammaticHandleRef.current;
+    if (h === null) return;
+    clearProgrammaticHandleRef.current = null;
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(h);
+    else clearTimeout(h);
+  }, []);
+
+  const scheduleClearProgrammatic = useCallback(() => {
+    cancelClearProgrammatic();
+    if (typeof requestAnimationFrame === 'function') {
+      clearProgrammaticHandleRef.current = requestAnimationFrame(() => {
+        clearProgrammaticHandleRef.current = requestAnimationFrame(() => {
+          clearProgrammaticHandleRef.current = null;
+          programmaticTopRef.current = null;
+        });
+      });
+    } else {
+      clearProgrammaticHandleRef.current = window.setTimeout(() => {
+        clearProgrammaticHandleRef.current = null;
+        programmaticTopRef.current = null;
+      }, 0);
+    }
+  }, [cancelClearProgrammatic]);
+
+  useEffect(() => cancelClearProgrammatic, [cancelClearProgrammatic]);
+
+  const applyScrollTop = useCallback(
+    (el: HTMLElement, target: number, forceSuppress = false) => {
+      const prev = el.scrollTop;
+      el.scrollTop = target;
+      const applied = el.scrollTop;
+      lastScrollTop.current = Math.max(0, applied);
+      scrollAccum.current = 0;
+      if (forceSuppress || Math.abs(applied - prev) > 0.5) {
+        programmaticTopRef.current = applied;
+        scheduleClearProgrammatic();
+      } else {
+        cancelClearProgrammatic();
+        programmaticTopRef.current = null;
+      }
+    },
+    [cancelClearProgrammatic, scheduleClearProgrammatic],
+  );
+
   const previewEvents = (preview && turnEvents[preview.turn_id]) || EMPTY_EVENTS;
   const previewThinking = Boolean(preview?.thought);
+  const tailItem = items.length > 0 ? items[items.length - 1] : undefined;
+  const tailSendKey = tailItem?.kind === 'user' && tailItem.status === 'sending' ? tailItem.key : undefined;
+  const hasContent = items.length > 0 || Boolean(preview);
+
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, preview?.text, !!preview, previewEvents.length, previewThinking, proposals.length]);
+    if (!el) return;
 
+    const sessionChanged = prevSessionIdRef.current !== sessionId;
+    if (sessionChanged) {
+      prevSessionIdRef.current = sessionId;
+      needsRestoreRef.current = true;
+      stick.current = true;
+      lastScrollTop.current = 0;
+      scrollAccum.current = 0;
+      prevFirstKeyRef.current = undefined;
+      prevScrollHeightRef.current = 0;
+      seenTailSendKeyRef.current = tailSendKey;
+    }
+
+    if (needsRestoreRef.current) {
+      if (!hasContent) {
+        // Clear any leftover scroll offset from a prior session and wait until content arrives.
+        applyScrollTop(el, 0, sessionChanged);
+        prevFirstKeyRef.current = undefined;
+        prevScrollHeightRef.current = el.scrollHeight;
+        seenTailSendKeyRef.current = tailSendKey;
+        return;
+      }
+      const saved = getSessionScroll(sessionId);
+      const { top, stick: nextStick } = computeRestoreScrollTop(el, saved);
+      stick.current = nextStick;
+      applyScrollTop(el, top, true);
+      needsRestoreRef.current = false;
+      prevFirstKeyRef.current = items[0]?.key;
+      prevScrollHeightRef.current = el.scrollHeight;
+      seenTailSendKeyRef.current = tailSendKey;
+      return;
+    }
+
+    // Newly sent local user message -> jump to bottom and resume live tail-follow.
+    if (tailSendKey && tailSendKey !== seenTailSendKeyRef.current) {
+      seenTailSendKeyRef.current = tailSendKey;
+      stick.current = true;
+      applyScrollTop(el, el.scrollHeight);
+      saveSessionScroll(sessionId, { top: Math.max(0, el.scrollTop), atBottom: true });
+      prevFirstKeyRef.current = items[0]?.key;
+      prevScrollHeightRef.current = el.scrollHeight;
+      return;
+    }
+    if (!tailSendKey) {
+      seenTailSendKeyRef.current = undefined;
+    }
+
+    // Older history prepended above the viewport while scrolled up -> keep current message anchored.
+    const firstKey = items[0]?.key;
+    const prevFirstKey = prevFirstKeyRef.current;
+    if (
+      !stick.current &&
+      prevFirstKey &&
+      firstKey &&
+      firstKey !== prevFirstKey &&
+      items.some((it) => it.key === prevFirstKey)
+    ) {
+      const delta = el.scrollHeight - prevScrollHeightRef.current;
+      if (delta > 0) {
+        applyScrollTop(el, el.scrollTop + delta);
+        saveSessionScroll(sessionId, captureScrollPosition(el, STICK_THRESHOLD));
+      }
+    } else if (stick.current) {
+      applyScrollTop(el, el.scrollHeight);
+    }
+
+    prevFirstKeyRef.current = firstKey;
+    prevScrollHeightRef.current = el.scrollHeight;
+  }, [sessionId, items, preview?.text, !!preview, previewEvents.length, previewThinking, proposals.length, hasContent, tailSendKey, applyScrollTop]);
+
+  // Keep pinned to the bottom when async images or viewport changes resize content while stick is active.
   useEffect(() => {
-    stick.current = true;
-    lastScrollTop.current = 0;
-    scrollAccum.current = 0;
-  }, [sessionId]);
+    const el = scroller.current;
+    const inner = innerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (!needsRestoreRef.current && stick.current && el.scrollHeight - el.scrollTop - el.clientHeight > 1) {
+        applyScrollTop(el, el.scrollHeight);
+      }
+      prevScrollHeightRef.current = el.scrollHeight;
+    });
+    ro.observe(el);
+    if (inner) ro.observe(inner);
+    return () => ro.disconnect();
+  }, [sessionId, applyScrollTop]);
 
   const persona = personas.find((p) => p.role_id === session?.role);
   const name = persona?.display_name ?? roleFallbackName(session?.role);
@@ -479,8 +621,22 @@ export function MessageList({
       ref={scroller}
       onScroll={(e) => {
         const el = e.currentTarget;
-        const top = Math.max(0, el.scrollTop);
-        stick.current = el.scrollHeight - top - el.clientHeight < 80;
+        if (needsRestoreRef.current) return;
+        if (programmaticTopRef.current !== null) {
+          const expected = programmaticTopRef.current;
+          programmaticTopRef.current = null;
+          cancelClearProgrammatic();
+          if (Math.abs(el.scrollTop - expected) <= 2) {
+            lastScrollTop.current = Math.max(0, el.scrollTop);
+            prevScrollHeightRef.current = el.scrollHeight;
+            return;
+          }
+        }
+        const pos = captureScrollPosition(el, STICK_THRESHOLD);
+        const top = pos.top;
+        stick.current = pos.atBottom;
+        saveSessionScroll(sessionId, pos);
+        prevScrollHeightRef.current = el.scrollHeight;
         if (onScrollDirection) {
           const prev = lastScrollTop.current;
           const dy = top - prev;
@@ -506,7 +662,7 @@ export function MessageList({
         }
       }}
     >
-      <div className="k-stage-inner">
+      <div className="k-stage-inner" ref={innerRef}>
         {items.length === 0 && !preview && (
           <ModeEmpty modeId={modeId} sessionId={sessionId} roleName={roleShortName(name)} readOnly={readOnly} />
         )}
@@ -525,7 +681,7 @@ export function MessageList({
           );
           if (item.kind === 'system' || item.kind === 'error')
             return (
-              <div key={item.key} className="k-row k-row-system">
+              <div key={item.key} className="k-row k-row-system" data-msg-key={item.key}>
                 <Markdown text={item.text ?? ''} />
               </div>
             );
@@ -543,7 +699,7 @@ export function MessageList({
           const evs = (item.turn_id && turnEvents[item.turn_id]) || EMPTY_EVENTS;
           const rowRoleId = item.sender?.role_id || defaultRoleId;
           return (
-            <div key={item.key} className="k-row k-row-assistant">
+            <div key={item.key} className="k-row k-row-assistant" data-msg-key={item.key}>
               <div className="k-assistant-meta">
                 <AssistantHeader roleId={rowRoleId} fallbackName={item.sender?.display_name ?? name} ts={item.ts} />
                 <ThinkingPill events={evs} running={false} durationMs={item.turn_id ? turnThinkingMs[item.turn_id] : undefined} />

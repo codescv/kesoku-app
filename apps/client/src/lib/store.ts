@@ -19,6 +19,7 @@ import type { SocketStatus } from './ws';
 import type { ChatItem, InspectorPanel, PolicyState, StreamPreview, TurnEvent } from './types';
 import { applyClear, applyDelta, fromActiveTurn, type DeltaPayload } from '../features/stream/previewBuffer';
 import { sanitizeMediaRev } from './mediaCache';
+import { clearSessionScrolls, deleteSessionScroll } from './scrollMemory';
 
 const GAMES_FILE = 'game/games.json';
 
@@ -372,6 +373,7 @@ let toastSeq = 0;
 
 export const actions = {
   reset() {
+    clearSessionScrolls();
     set(initialState());
     setUiLanguage(DEFAULT_SETTINGS.language);
   },
@@ -429,6 +431,7 @@ export const actions = {
     });
   },
   removeSession(id: string) {
+    deleteSessionScroll(id);
     set((s) => {
       const sessions = { ...s.sessions };
       delete sessions[id];

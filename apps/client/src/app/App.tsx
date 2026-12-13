@@ -4,6 +4,7 @@ import { kesoku } from '../lib/client';
 import { actions, DEFAULT_SETTINGS, useStore, type Screen, type Settings } from '../lib/store';
 import { getAuthInfo, hasCredentials } from '../lib/auth';
 import { db, kvGet, kvSet, loadMessages, purgeSessionFromDb, reconcileSessionsInDb } from '../lib/db';
+import { deleteSessionScroll, hydrateSessionScrolls } from '../lib/scrollMemory';
 import { AuthScreen } from '../features/auth/AuthScreen';
 import { workoutActions } from '../features/workout/store';
 import { workoutSync } from '../features/workout/sync';
@@ -89,6 +90,7 @@ async function restoreLocal() {
   actions.setSettings({ ...DEFAULT_SETTINGS, ...settings });
   const rows = await db.sessions.toArray().catch(() => []);
   if (rows.length) actions.setSessions(rows.map((r) => r.data));
+  await hydrateSessionScrolls().catch(() => {});
   const last = await kvGet<string | null>('last_session', null);
   if (last) {
     const items = await loadMessages(last).catch(() => []);
@@ -148,6 +150,7 @@ export function App() {
         if (s.sessions !== prev.sessions) {
           for (const id of Object.keys(prev.sessions)) {
             if (!(id in s.sessions) && !s.ui.roleFilter) {
+              deleteSessionScroll(id);
               void purgeSessionFromDb(id).catch(() => {});
             }
           }
