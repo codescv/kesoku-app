@@ -243,10 +243,12 @@ h1, h2, h3, strong, b { font-weight: 800; }
 .k-media-img img { display: block; width: 100%; height: auto; min-height: 48px; }
 .k-media-pending, .k-media-failed, .k-media-tap { padding: 14px 16px; font-weight: 800; color: var(--ink-2); text-align: left; }
 .k-media-failed { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--danger); background: var(--danger-soft); border-color: var(--danger-border); }
+.k-media-expired { padding: 12px 14px; font-weight: 600; font-size: 13px; color: var(--ink-3, var(--ink-2)); background: var(--subcard); border-style: dashed; border-color: var(--line); opacity: 0.78; text-align: left; cursor: pointer; }
+.k-media-expired:hover { opacity: 0.95; }
 /* Chibi stickers / GIFs: small inline, never a full-width card. */
 .k-media.is-sticker { max-width: 128px; max-height: 128px; width: auto; height: auto; border: none; background: transparent; padding: 0; box-shadow: none; border-radius: 8px; }
 .k-media.is-sticker img { max-width: 128px; max-height: 128px; width: auto; height: auto; object-fit: contain; border-radius: 8px; }
-.k-media-pending.is-sticker, .k-media-tap.is-sticker { padding: 6px 10px; font-size: 13px; color: var(--ink-3, var(--ink-2)); }
+.k-media-pending.is-sticker, .k-media-tap.is-sticker, .k-media-expired.is-sticker { padding: 6px 10px; font-size: 13px; color: var(--ink-3, var(--ink-2)); }
 .k-voice-row { display: flex; }
 
 /* proposal card */

@@ -42,7 +42,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.69';
+export const APP_VERSION = '0.1.70';
 
 type Payload = Record<string, unknown>;
 
@@ -60,6 +60,7 @@ const streamBatcher = createFrameBatcher<{ sid: string; type: 'stream.delta' | '
 
 // Strip revoked `blob:` URLs from the Zustand media table whenever the persistent image cache clears or evicts/revokes a blob URL.
 onMediaCacheClear(() => {
+  resetMediaFlightState();
   const cur = getState().media;
   let changed = false;
   const next: typeof cur = {};
@@ -302,6 +303,7 @@ export const kesoku = {
     socket.start();
   },
   stop(): void {
+    resetMediaFlightState();
     socket?.stop();
     socket = null;
   },
@@ -313,6 +315,9 @@ export const kesoku = {
   },
   get socket(): KesokuSocket | null {
     return socket;
+  },
+  get __test() {
+    return __test;
   },
 
   async rpc<T = Payload>(
@@ -882,22 +887,38 @@ export const kesoku = {
         ...(ref.ref && resolvedRev && ctx.avatarRev === undefined ? buildMediaAliases({ ref: ref.ref, sessionId: ctx.sessionId }) : []),
       ];
       if (toInvalidate.length) await invalidateCachedImage(toInvalidate);
-      for (const k of [
+      const clearKeys = [
         ref.placeholder_id,
         resolvedObj ? `obj:${resolvedObj}` : undefined,
         ref.ref && ctx.avatarRev !== undefined ? `avatar:${ref.ref}@${ctx.avatarRev}` : undefined,
         ref.ref && resolvedRev ? `ref:${ref.ref}@${resolvedRev}` : undefined,
         ref.ref ? `ref:${ref.ref}` : undefined,
-      ]) {
-        if (k && s.media[k]?.url) {
-          actions.setMedia(k, { ...s.media[k], url: undefined });
-        }
+      ].filter((k): k is string => Boolean(k));
+      if (clearKeys.length > 0) {
+        useStore.setState((st) => {
+          let changed = false;
+          const next = { ...st.media };
+          for (const k of clearKeys) {
+            const entry = next[k];
+            if (!entry) continue;
+            if (entry.status === 'expired') {
+              delete next[k];
+              changed = true;
+            } else if (entry.url) {
+              next[k] = { ...entry, url: undefined };
+              changed = true;
+            }
+          }
+          return changed ? { media: next } : {};
+        });
       }
     }
 
     if (canCheckCache && !ctx.forceRefresh) {
       // A server-confirmed pending ref (still generating) must never hit a stale unversioned same-name cache entry.
-      const hasActivePlaceholder = Boolean((ref.placeholder_id && phEntry?.status !== 'failed') || ref.pending);
+      const hasActivePlaceholder = Boolean(
+        (ref.placeholder_id && phEntry?.status !== 'failed' && phEntry?.status !== 'expired') || ref.pending,
+      );
       if (hasActivePlaceholder) {
         // Live placeholder: only allow a 0-RPC cache hit on an authoritative key (`ref:...@rev` or `obj:*`),
         // never short-circuiting to an unversioned mutable `ref:` before `media.ready` resolves.
@@ -967,17 +988,29 @@ export const kesoku = {
           : `ref:${ref.ref}`
       : undefined;
 
+    const hydratePriority = ctx.forceRefresh || ctx.priority === 'high' ? 'high' : 'normal';
+
     /** `media.hydrate` the ref, cache the image and record it under every alias (and the live placeholder). */
-    const hydrateRef = async (opts: { updatePlaceholder?: boolean } = {}): Promise<string | null> => {
-      const r = await kesoku.rpc<EngineToClientPayload<'media.ready'>>(
-        'media.hydrate',
-        {
-          ref: ref.ref!,
-          ...(ctx.sessionId ? { session_id: ctx.sessionId } : {}),
-          ...(ctx.messageId ? { message_id: ctx.messageId } : {}),
-        },
-        { timeoutMs: 60_000 },
-      );
+    const hydrateRef = async (opts: { updatePlaceholder?: boolean } = {}, signal?: AbortSignal): Promise<string | null> => {
+      if (signal?.aborted) return null;
+      const release = await hydrateSemaphore.acquire(signal, hydratePriority);
+      if (!release) return null;
+      let r: EngineToClientPayload<'media.ready'>;
+      try {
+        if (signal?.aborted) return null;
+        r = await kesoku.rpc<EngineToClientPayload<'media.ready'>>(
+          'media.hydrate',
+          {
+            ref: ref.ref!,
+            ...(ctx.sessionId ? { session_id: ctx.sessionId } : {}),
+            ...(ctx.messageId ? { message_id: ctx.messageId } : {}),
+          },
+          { timeoutMs: 60_000 },
+        );
+      } finally {
+        release();
+      }
+      if (signal?.aborted) return null;
       const hydrateRev = sanitizeMediaRev(r.rev) ?? effRev;
       const finalUrl = await cacheImageIfNeeded(r.url, { object: r.object, mime: r.mime, kind: r.kind, rev: hydrateRev });
       const nextEntry = {
@@ -1007,8 +1040,7 @@ export const kesoku = {
      * `NOT_FOUND {pending: true}`): resolve on `media.ready` / `media.failed` pushes, with sparse fallback
      * `media.hydrate` probes in case a push was missed. Never rejects while the server still says "generating".
      */
-    const waitForPendingRef = (firstDelayMs: number): Promise<string | null> => {
-      const signal = ctx.signal;
+    const waitForPendingRef = (firstDelayMs: number, signal?: AbortSignal): Promise<string | null> => {
       if (signal?.aborted) return Promise.resolve(null);
       const pid = ref.placeholder_id;
       const refKey = unversionedRefKey!;
@@ -1050,7 +1082,7 @@ export const kesoku = {
               finish(() => resolve(cacheImageIfNeeded(ready.url, { object: ready.object, mime: ready.mime, kind: ready.kind, rev: ready.rev })));
               return true;
             }
-            if (changed && e.status === 'failed') {
+            if (changed && (e.status === 'failed' || e.status === 'expired')) {
               finish(() => resolve(null));
               return true;
             }
@@ -1071,7 +1103,7 @@ export const kesoku = {
         const probe = () => {
           timer = undefined;
           if (settled || check()) return;
-          hydrateRef({ updatePlaceholder: true }).then(
+          hydrateRef({ updatePlaceholder: true }, signal).then(
             (url) => finish(() => resolve(url)),
             (err) => {
               if (settled) return;
@@ -1097,10 +1129,16 @@ export const kesoku = {
         return cacheImageIfNeeded(e!.url!, { object: e?.object, mime: e?.mime, kind: e?.kind, rev: e?.rev });
       }
       if (e?.object) return kesoku.resolveMedia({ object: e.object, ref: ref.ref, rev: effRev ?? e.rev }, ctx);
-      if (e?.status === 'failed' && !hasFallback) return null;
-      if (ref.pending && ref.ref && e?.status !== 'failed' && ctx.avatarRev === undefined) {
+      if ((e?.status === 'failed' || (!ctx.forceRefresh && e?.status === 'expired')) && !hasFallback) return null;
+      if (ref.pending && ref.ref && e?.status !== 'failed' && e?.status !== 'expired' && ctx.avatarRev === undefined) {
         // Server-confirmed still generating (p50 ~25 s, p90 ~35 s): rely on the push, probe only after 45 s.
-        return waitForPendingRef(PENDING_PLACEHOLDER_FIRST_PROBE_MS);
+        const phFlightKey = `ph:${pid}:${refStoreKey!}`;
+        if (ctx.forceRefresh) {
+          return waitForPendingRef(PENDING_PLACEHOLDER_FIRST_PROBE_MS, ctx.signal);
+        }
+        return joinSharedFlight(phFlightKey, ctx.signal, (flightSignal) =>
+          waitForPendingRef(PENDING_PLACEHOLDER_FIRST_PROBE_MS, flightSignal),
+        );
       }
       if (e?.status === 'pending' || (!e && !hasFallback)) {
         // Still generating (or unknown with nothing else to try): wait (briefly when a fallback exists), then fall
@@ -1111,6 +1149,7 @@ export const kesoku = {
           const resolved = getState().media[pid];
           return cacheImageIfNeeded(w.url, { object: resolved?.object, mime: resolved?.mime, kind: resolved?.kind, rev: resolved?.rev });
         }
+        if (w.status === 'expired' && !hasFallback) return null;
       }
       // Unknown placeholder with a fallback (after reload / store reset): go straight to object / ref below.
     }
@@ -1137,24 +1176,72 @@ export const kesoku = {
     if (ref.ref) {
       if (ctx.signal?.aborted) return null;
       const tracksPlaceholder = Boolean(ref.placeholder_id);
-      if (ref.pending && !tracksPlaceholder && !ctx.forceRefresh && ctx.avatarRev === undefined) {
-        // History / reload while still generating: never show a stale same-name file; wait for the push / probe.
-        return waitForPendingRef(PENDING_REF_PROBE_STEPS_MS[0]!);
+      const readRefEntry = () => {
+        const stMedia = getState().media;
+        return (
+          stMedia[refStoreKey!] ??
+          (effRev && ctx.avatarRev === undefined && stMedia[unversionedRefKey!]?.rev === effRev ? stMedia[unversionedRefKey!] : undefined)
+        );
+      };
+      const hasNoActivePlaceholder = () => {
+        const curPh = ref.placeholder_id ? getState().media[ref.placeholder_id] : undefined;
+        return !ref.pending && (!ref.placeholder_id || !curPh || curPh.status === 'failed' || curPh.status === 'expired');
+      };
+      // Fast paths outside single-flight (never allocate a flight when store already has a fresh or expired entry).
+      if (!ctx.forceRefresh) {
+        const fastEntry = readRefEntry();
+        if (fresh(fastEntry)) {
+          return cacheImageIfNeeded(fastEntry!.url!, {
+            object: fastEntry?.object,
+            mime: fastEntry?.mime,
+            kind: fastEntry?.kind,
+            rev: fastEntry?.rev ?? effRev,
+          });
+        }
+        if (ctx.avatarRev === undefined && hasNoActivePlaceholder() && fastEntry?.status === 'expired') {
+          return null;
+        }
       }
-      const stMedia = getState().media;
-      const e =
-        stMedia[refStoreKey!] ??
-        (effRev && ctx.avatarRev === undefined && stMedia[unversionedRefKey!]?.rev === effRev ? stMedia[unversionedRefKey!] : undefined);
-      if (!ctx.forceRefresh && fresh(e)) {
-        return cacheImageIfNeeded(e!.url!, { object: e?.object, mime: e?.mime, kind: e?.kind, rev: e?.rev ?? effRev });
+      const runRefResolution = async (signal?: AbortSignal): Promise<string | null> => {
+        if (signal?.aborted) return null;
+        if (ref.pending && !tracksPlaceholder && !ctx.forceRefresh && ctx.avatarRev === undefined) {
+          // History / reload while still generating: never show a stale same-name file; wait for the push / probe.
+          return waitForPendingRef(PENDING_REF_PROBE_STEPS_MS[0]!, signal);
+        }
+        if (!ctx.forceRefresh) {
+          const e = readRefEntry();
+          if (fresh(e)) {
+            return cacheImageIfNeeded(e!.url!, { object: e?.object, mime: e?.mime, kind: e?.kind, rev: e?.rev ?? effRev });
+          }
+          if (ctx.avatarRev === undefined && hasNoActivePlaceholder() && e?.status === 'expired') {
+            return null;
+          }
+        }
+        try {
+          return await hydrateRef({ updatePlaceholder: tracksPlaceholder }, signal);
+        } catch (err) {
+          if (isPendingHydrateError(err) && ctx.avatarRev === undefined) {
+            // Still generating (older engine, reload or retry mid-generation): stay pending, never surface "failed".
+            return waitForPendingRef(tracksPlaceholder ? PENDING_PLACEHOLDER_PROBE_MS : PENDING_REF_PROBE_STEPS_MS[0]!, signal);
+          }
+          const latestPh = ref.placeholder_id ? getState().media[ref.placeholder_id] : undefined;
+          const strictNoActivePh = !ref.pending && (!ref.placeholder_id || !latestPh || latestPh.status === 'failed');
+          if (
+            isPermanentNotFoundError(err) &&
+            strictNoActivePh &&
+            ctx.avatarRev === undefined &&
+            refStoreKey &&
+            getState().media[refStoreKey]?.status !== 'ready'
+          ) {
+            actions.setMedia(refStoreKey, { status: 'expired' });
+          }
+          throw err;
+        }
+      };
+      if (ctx.forceRefresh) {
+        return runRefResolution(ctx.signal);
       }
-      try {
-        return await hydrateRef({ updatePlaceholder: tracksPlaceholder });
-      } catch (err) {
-        if (!isPendingHydrateError(err) || ctx.avatarRev !== undefined) throw err;
-        // Still generating (older engine, reload or retry mid-generation): stay pending, never surface "failed".
-        return waitForPendingRef(tracksPlaceholder ? PENDING_PLACEHOLDER_PROBE_MS : PENDING_REF_PROBE_STEPS_MS[0]!);
-      }
+      return joinSharedFlight(refStoreKey!, ctx.signal, runRefResolution);
     }
     return cacheImageIfNeeded(ref.url);
   },
@@ -1188,6 +1275,188 @@ export function watchPendingMode(targetSid: string, modeId: string, now: () => n
   setTimeout(tick, 500);
 }
 
+/** Maximum concurrent `media.hydrate` RPCs across all mounted segments. */
+const MAX_CONCURRENT_HYDRATES = 6;
+
+interface SemaphoreWaiter {
+  grant: (release: (() => void) | null) => void;
+  signal?: AbortSignal;
+  onAbort: () => void;
+}
+
+/**
+ * Bounded concurrency semaphore with two LIFO queues (`urgent` for explicit user actions / `forceRefresh`,
+ * `normal` for background mounts so newest visible items win over offscreen history) and abort support.
+ */
+class AbortableSemaphore {
+  private active = 0;
+  private gen = 0;
+  private urgentQueue: SemaphoreWaiter[] = [];
+  private normalQueue: SemaphoreWaiter[] = [];
+
+  constructor(private readonly maxPermits: number) {}
+
+  acquire(signal?: AbortSignal, priority: 'high' | 'normal' = 'normal'): Promise<(() => void) | null> {
+    if (signal?.aborted) return Promise.resolve(null);
+    if (this.active < this.maxPermits) {
+      this.active += 1;
+      return Promise.resolve(this.makeReleaser(this.gen));
+    }
+    return new Promise<(() => void) | null>((resolve) => {
+      const queue = priority === 'high' ? this.urgentQueue : this.normalQueue;
+      let settled = false;
+      const cleanup = () => {
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        const idx = queue.indexOf(item);
+        if (idx >= 0) queue.splice(idx, 1);
+        cleanup();
+        resolve(null);
+      };
+      const grant = (release: (() => void) | null) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(release);
+      };
+      const item: SemaphoreWaiter = { grant, signal, onAbort };
+      queue.push(item);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private makeReleaser(tokenGen: number): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (tokenGen !== this.gen) return;
+      this.dispatchNext();
+    };
+  }
+
+  private dispatchNext(): void {
+    while (this.urgentQueue.length > 0 || this.normalQueue.length > 0) {
+      const next = this.urgentQueue.length > 0 ? this.urgentQueue.pop()! : this.normalQueue.pop()!;
+      if (next.signal?.aborted) {
+        next.grant(null);
+        continue;
+      }
+      next.grant(this.makeReleaser(this.gen));
+      return;
+    }
+    this.active = Math.max(0, this.active - 1);
+  }
+
+  reset(): void {
+    this.gen += 1;
+    this.active = 0;
+    const pending = [...this.urgentQueue, ...this.normalQueue];
+    this.urgentQueue.length = 0;
+    this.normalQueue.length = 0;
+    for (const item of pending) item.grant(null);
+  }
+}
+
+interface InflightMediaFlight {
+  promise: Promise<string | null>;
+  controller: AbortController;
+  subscribers: Set<symbol>;
+}
+
+const hydrateSemaphore = new AbortableSemaphore(MAX_CONCURRENT_HYDRATES);
+const hydrateInflight = new Map<string, InflightMediaFlight>();
+
+function resetMediaFlightState(): void {
+  for (const flight of hydrateInflight.values()) {
+    flight.controller.abort();
+  }
+  hydrateInflight.clear();
+  hydrateSemaphore.reset();
+}
+
+/**
+ * Deduplicate concurrent non-`forceRefresh` media resolutions by `key` with per-caller abort ref-counting.
+ * Removing an empty flight from `hydrateInflight` synchronously BEFORE `controller.abort()` guarantees an
+ * immediate synchronous remount (e.g. React StrictMode) starts a fresh flight instead of joining an aborted one.
+ */
+function joinSharedFlight(
+  key: string,
+  callerSignal: AbortSignal | undefined,
+  factory: (flightSignal: AbortSignal) => Promise<string | null>,
+): Promise<string | null> {
+  if (callerSignal?.aborted) return Promise.resolve(null);
+  let flight = hydrateInflight.get(key);
+  if (flight && flight.controller.signal.aborted) {
+    hydrateInflight.delete(key);
+    flight = undefined;
+  }
+  const subId = Symbol();
+  if (!flight) {
+    const controller = new AbortController();
+    const subscribers = new Set<symbol>([subId]);
+    const entry: InflightMediaFlight = {
+      controller,
+      subscribers,
+      promise: null as unknown as Promise<string | null>,
+    };
+    hydrateInflight.set(key, entry);
+    const run = async (): Promise<string | null> => {
+      try {
+        return await factory(controller.signal);
+      } finally {
+        if (hydrateInflight.get(key) === entry) {
+          hydrateInflight.delete(key);
+        }
+      }
+    };
+    entry.promise = run();
+    flight = entry;
+  } else {
+    flight.subscribers.add(subId);
+  }
+  const activeFlight = flight;
+  return new Promise<string | null>((resolve, reject) => {
+    let done = false;
+    const cleanup = () => {
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    };
+    const onCallerAbort = () => {
+      if (done) return;
+      done = true;
+      cleanup();
+      activeFlight.subscribers.delete(subId);
+      if (activeFlight.subscribers.size === 0 && !activeFlight.controller.signal.aborted) {
+        if (hydrateInflight.get(key) === activeFlight) {
+          hydrateInflight.delete(key);
+        }
+        activeFlight.controller.abort();
+      }
+      resolve(null);
+    };
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+    activeFlight.promise.then(
+      (val) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        activeFlight.subscribers.delete(subId);
+        resolve(val);
+      },
+      (err) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        activeFlight.subscribers.delete(subId);
+        reject(err);
+      },
+    );
+  });
+}
+
 /** Total budget for a server-confirmed pending attachment (matches the engine's default deferred timeout). */
 const PENDING_MEDIA_BUDGET_MS = 240_000;
 /** Live placeholder flagged `pending`: first fallback probe after 45 s (image generation p90 is ~35 s). */
@@ -1219,13 +1488,22 @@ export function isPendingHydrateError(err: unknown): boolean {
   return err instanceof RpcError && err.code === 'NOT_FOUND' && err.details?.pending === true;
 }
 
+/** True when `media.hydrate` failed permanently because the media file is gone (never `{pending: true}` or transient RPC errors). */
+export function isPermanentNotFoundError(err: unknown): boolean {
+  if (!(err instanceof RpcError)) return false;
+  if (err.code !== 'NOT_FOUND') return false;
+  const d = err.details as Record<string, unknown> | undefined;
+  return d?.pending !== true;
+}
+
 export type WaitForMediaResult =
   | { status: 'ready'; url: string }
   | { status: 'failed' }
+  | { status: 'expired' }
   | { status: 'timeout' }
   | { status: 'aborted' };
 
-/** Wait for a placeholder to turn `ready` (with a URL) or `failed`, up to `timeoutMs` or until `signal` aborts. */
+/** Wait for a placeholder to turn `ready` (with a URL), `failed`, or `expired`, up to `timeoutMs` or until `signal` aborts. */
 export function waitForMedia(placeholderId: string, timeoutMs: number, signal?: AbortSignal): Promise<WaitForMediaResult> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve({ status: 'aborted' });
@@ -1233,6 +1511,7 @@ export function waitForMedia(placeholderId: string, timeoutMs: number, signal?: 
       const e = getState().media[placeholderId];
       if (e?.status === 'ready' && e.url) return { status: 'ready', url: e.url };
       if (e?.status === 'failed') return { status: 'failed' };
+      if (e?.status === 'expired') return { status: 'expired' };
       return undefined;
     };
     const first = check();
@@ -1257,4 +1536,12 @@ export function waitForMedia(placeholderId: string, timeoutMs: number, signal?: 
 }
 
 /** Test seam. */
-export const __test = { onEnvelope, tracked, gapBuffer, resyncing, setSocket: (s: KesokuSocket | null) => (socket = s), streamBatcher };
+export const __test = {
+  onEnvelope,
+  tracked,
+  gapBuffer,
+  resyncing,
+  setSocket: (s: KesokuSocket | null) => (socket = s),
+  streamBatcher,
+  resetMediaFlightState,
+};

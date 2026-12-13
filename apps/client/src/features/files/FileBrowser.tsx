@@ -187,12 +187,13 @@ function MediaPreview({ file }: { file: ReadResult }) {
   const t = useT();
   const ref = file.ref || file.rel_path;
   const entry = useStore((s) => s.media['ref:' + ref]);
+  const isExpired = entry?.status === 'expired';
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const fresh = entry?.url && (!entry.expires_at || entry.expires_at - 30 > Date.now() / 1000);
-    if (fresh) return;
+    if (fresh || isExpired) return;
     let alive = true;
     setLoading(true);
     setFailed(false);
@@ -210,11 +211,11 @@ function MediaPreview({ file }: { file: ReadResult }) {
     return () => {
       alive = false;
     };
-  }, [ref, entry?.url, entry?.expires_at]);
+  }, [ref, entry?.url, entry?.expires_at, isExpired]);
 
   const url = entry?.url;
   if (loading && !url) return <div className="k-empty">{t('files.loadingMedia')}</div>;
-  if (failed || !url) return <div className="k-empty">{t('files.mediaUnavailable')}</div>;
+  if (failed || isExpired || !url) return <div className="k-empty">{t('files.mediaUnavailable')}</div>;
   if (file.mime.startsWith('image/')) {
     return (
       <div className="k-fb-media">

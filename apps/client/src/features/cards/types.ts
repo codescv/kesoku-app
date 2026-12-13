@@ -44,6 +44,8 @@ export interface ResolveMediaOptions {
   avatarRev?: number;
   rev?: string;
   forceRefresh?: boolean;
+  /** Scheduling priority for `media.hydrate` semaphore (`'high'` jumps ahead of background mounts). */
+  priority?: 'high' | 'normal';
   /** Abort waiting / polling (e.g. on unmount); the promise then resolves to `null`. */
   signal?: AbortSignal;
 }

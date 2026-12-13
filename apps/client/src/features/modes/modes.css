@@ -299,6 +299,8 @@
 }
 .gg-zh.is-static { cursor: default; }
 .gg-stage .k-voice { min-height: 32px; height: 32px; padding: 0 11px; font-size: 14px; background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.24); color: #fff; }
+.gg-stage .k-voice.is-expired,
+.gg-stage .k-vp-expired { opacity: 0.72; border-style: dashed; color: rgba(255, 255, 255, 0.72); }
 .gg-sticker { display: flex; justify-content: center; align-items: center; }
 .gg-sticker .k-media.is-sticker, .gg-sticker .k-media.is-sticker img { max-width: 128px; max-height: 128px; width: auto; height: auto; object-fit: contain; border-radius: 8px; }
 .gg-sticker .k-media.is-sticker { color: rgba(255, 255, 255, 0.7); }

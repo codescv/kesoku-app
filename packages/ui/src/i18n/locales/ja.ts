@@ -664,6 +664,7 @@ export const ja = {
   'media.usePhoto': 'この写真を使う',
   'media.chooseFromFile': 'アルバムから選ぶ',
   'media.limitReachedToast': '1回のメッセージで添付できる画像は最大 {max} 枚です',
+  'media.expired': 'メディアの期限が切れました',
   'msg.sendingAria': '送信中',
   'msg.failedRetry': '未送信 · タップで再試行',
   'msg.loadOlder': '過去のメッセージを読み込む',
