@@ -52,6 +52,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/ws': { target: RELAY.replace(/^http/, 'ws'), ws: true },
+      '/stt': { target: RELAY.replace(/^http/, 'ws'), ws: true },
       '/auth': RELAY,
       '/pair': RELAY,
       '/healthz': RELAY,

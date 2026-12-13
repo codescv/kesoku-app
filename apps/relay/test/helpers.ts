@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import WebSocket from 'ws';
 import { makeEnvelope } from '@kesoku/protocol';
-import { DEFAULT_LIMITS, DEFAULT_CORS_ORIGINS, type RelayConfig, type RelayLimits } from '../src/config';
+import { DEFAULT_LIMITS, DEFAULT_CORS_ORIGINS, DEFAULT_STT_CONFIG, type RelayConfig, type RelayLimits } from '../src/config';
 import { createRelay, type Relay, type RelayDeps } from '../src/app';
 import { silentLogger } from '../src/log';
 
@@ -32,6 +32,7 @@ export function makeConfig(over: Partial<RelayConfig> = {}, limits: Partial<Rela
     trustProxy: false,
     cloudRun: false,
     localMode: false,
+    stt: { ...DEFAULT_STT_CONFIG },
     ...over,
     limits: { ...DEFAULT_LIMITS, heartbeatMs: 0, ...limits },
   };

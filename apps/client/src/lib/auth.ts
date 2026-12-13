@@ -65,6 +65,14 @@ export async function wsUrl(): Promise<string> {
   return base.replace(/^http/, 'ws') + '/ws';
 }
 
+export async function sttWsUrl(): Promise<string> {
+  const u = new URL(await wsUrl());
+  u.pathname = '/stt';
+  u.search = '';
+  u.hash = '';
+  return u.toString();
+}
+
 /** Native / embedded host: token from secure storage or host bridge. Web: `null` (HttpOnly cookie carries it). */
 export async function getDeviceToken(): Promise<string | null> {
   const host = getHostBridge();

@@ -19,7 +19,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (/^\/(ws|auth|pair|engine|healthz|local-media)/.test(url.pathname)) return;
+  if (/^\/(ws|stt|auth|pair|engine|healthz|local-media)/.test(url.pathname)) return;
   // Hashed assets: cache-first.
   if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
     e.respondWith(

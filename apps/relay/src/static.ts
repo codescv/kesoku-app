@@ -32,7 +32,7 @@ const MIME: Record<string, string> = {
   '.webm': 'video/webm',
 };
 
-const NO_CACHE_FILES = new Set(['index.html', 'sw.js', 'manifest.webmanifest', 'manifest.json', 'registerSW.js']);
+const NO_CACHE_FILES = new Set(['index.html', 'sw.js', 'stt-worklet.js', 'manifest.webmanifest', 'manifest.json', 'registerSW.js']);
 
 function cacheControl(rel: string): string {
   const base = path.posix.basename(rel);

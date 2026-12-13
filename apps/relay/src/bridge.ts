@@ -15,6 +15,7 @@ import {
 import type { RelayConfig } from './config';
 import type { DeviceAuth } from './auth/device';
 import { sessionTokenFromCookie } from './auth/cookie';
+import { originAllowsCookie, verifyClientAuth } from './auth/wsAuth';
 import type { Pairing } from './pair';
 import { MediaError, type MediaService } from './media';
 import { RingStore } from './ringbuffer';
@@ -64,6 +65,7 @@ export interface BridgeDeps {
   pairing: Pairing;
   media: MediaService | null;
   logger: Logger;
+  onDevicesRevoked?: (ids: string[]) => void;
 }
 
 function nowS(): number {
@@ -124,12 +126,14 @@ export class Bridge {
   private readonly pairing: Pairing;
   private readonly media: MediaService | null;
   private readonly log: Logger;
+  private readonly onDevicesRevoked?: (ids: string[]) => void;
   private readonly wssClient: WebSocketServer;
   private readonly wssEngine: WebSocketServer;
   private readonly clients = new Set<ClientLeg>();
   private readonly pendingClients = new Set<WebSocket>();
   private readonly engines = new Set<EngineLeg>();
   private primary: EngineLeg | null = null;
+  private _revocationsSynced = false;
   private queue: QueuedFrame[] = [];
   private statusSince = nowS();
   private engineSeq = 0;
@@ -145,6 +149,7 @@ export class Bridge {
     this.pairing = deps.pairing;
     this.media = deps.media;
     this.log = deps.logger;
+    this.onDevicesRevoked = deps.onDevicesRevoked;
     const L = this.config.limits;
     this.wssClient = new WebSocketServer({ noServer: true, maxPayload: L.clientMaxFrameBytes, perMessageDeflate: false });
     this.wssEngine = new WebSocketServer({ noServer: true, maxPayload: L.engineMaxFrameBytes, perMessageDeflate: false });
@@ -161,6 +166,11 @@ export class Bridge {
 
   get engineOnline(): boolean {
     return !!this.primary && this.primary.ws.readyState === WebSocket.OPEN;
+  }
+
+  /** True once at least one `engine.hello` has seeded the in-memory revocation list after startup. */
+  get revocationsSynced(): boolean {
+    return this._revocationsSynced;
   }
 
   engineStatus(): { online: boolean; since: number } {
@@ -215,19 +225,6 @@ export class Bridge {
     this.wssEngine.handleUpgrade(req, socket, head, (ws) => this.onEngine(ws));
   }
 
-  private originAllowsCookie(req: IncomingMessage): boolean {
-    const origin = req.headers.origin;
-    if (!origin) return true; // non-browser client
-    try {
-      const o = new URL(origin);
-      if (this.config.publicOrigin && origin === this.config.publicOrigin) return true;
-      if (req.headers.host && o.host === req.headers.host) return true;
-      return this.config.corsOrigins.includes(origin);
-    } catch {
-      return false;
-    }
-  }
-
   private upgradeClient(req: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
     const ip = clientIp(req.headers['x-forwarded-for'], req.socket.remoteAddress, this.config.trustProxy);
     if (this.clients.size >= MAX_CLIENT_LEGS) {
@@ -245,7 +242,7 @@ export class Bridge {
       this.hsConcurrent.release(ip);
     };
     socket.once('close', release);
-    const cookieToken = this.originAllowsCookie(req) ? sessionTokenFromCookie(req.headers.cookie) : undefined;
+    const cookieToken = originAllowsCookie(req, this.config) ? sessionTokenFromCookie(req.headers.cookie) : undefined;
     const deviceParam = url.searchParams.get('device') || undefined;
     this.wssClient.handleUpgrade(req, socket, head, (ws) => this.onClient(ws, { ip, cookieToken, deviceParam, release }));
   }
@@ -302,24 +299,13 @@ export class Bridge {
     if (!res.ok || res.envelope.type !== 'auth.hello') return fail(WS_CLOSE.UNAUTHORIZED, 'auth required');
     const hello = res.envelope;
     const payloadToken = typeof hello.payload.device_token === 'string' ? hello.payload.device_token : undefined;
-    const token = payloadToken || ctx.cookieToken;
-    const v = this.auth.verify(token);
-    if (!v.ok) return fail(v.reason === 'revoked' ? WS_CLOSE.REVOKED : WS_CLOSE.UNAUTHORIZED, v.reason === 'revoked' ? 'revoked' : 'unauthorized');
-    if (ctx.deviceParam && ctx.deviceParam !== v.claims.device_id) return fail(WS_CLOSE.UNAUTHORIZED, 'device mismatch');
-    const allowed = this.config.allowedEmails;
-    // Browser sessions (cookie) must be allowlisted Google sign-ins whenever Google Sign-In is configured;
-    // this retires older pairing cookies and enforces allowlist removals on every reconnect.
-    const webGoogleRequired = Boolean(this.config.firebaseWeb);
-    if (!payloadToken && ctx.cookieToken && webGoogleRequired) {
-      const email = v.claims.email;
-      if (v.claims.kind !== 'google' || typeof email !== 'string' || !allowed.includes(email.toLowerCase())) {
-        return fail(WS_CLOSE.FORBIDDEN, 'forbidden');
-      }
-    }
-    if (v.claims.kind === 'google' && v.claims.email && allowed.length > 0 && !allowed.includes(v.claims.email.toLowerCase())) {
-      return fail(WS_CLOSE.FORBIDDEN, 'forbidden');
-    }
-    const leg: ClientLeg = { ws, alive: true, deviceId: v.claims.device_id, kind: v.claims.kind, ip: ctx.ip };
+    const authRes = verifyClientAuth(this.auth, this.config, {
+      payloadToken,
+      cookieToken: ctx.cookieToken,
+      deviceParam: ctx.deviceParam,
+    });
+    if (!authRes.ok) return fail(authRes.closeCode, authRes.reason);
+    const leg: ClientLeg = { ws, alive: true, deviceId: authRes.claims.device_id, kind: authRes.claims.kind, ip: ctx.ip };
     this.clients.add(leg);
     send(
       ws,
@@ -559,6 +545,7 @@ export class Bridge {
     if (cur) this.drain(cur);
 
     this.revokeDevices(hello.revoked_device_ids);
+    this._revocationsSynced = true;
     if (hello.last_inbound_id) {
       const idx = this.queue.findIndex((q) => q.id === hello.last_inbound_id);
       if (idx >= 0) this.queue.splice(0, idx + 1);
@@ -718,6 +705,7 @@ export class Bridge {
         c.ws.close(WS_CLOSE.REVOKED, 'revoked');
       }
     }
+    this.onDevicesRevoked?.(ids);
   }
 
   // ───────────────────────────── timers / lifecycle ─────────────────────────────

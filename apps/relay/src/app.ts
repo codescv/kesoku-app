@@ -10,6 +10,8 @@ import { createFirebaseVerifier, isEmailAllowed, type IdTokenVerifier } from './
 import { clearSessionCookies, sessionCookie } from './auth/cookie';
 import { Pairing } from './pair';
 import { Bridge } from './bridge';
+import { SttBridge, type SttUpstreamFactory } from './stt/sttBridge';
+import type { AccessTokenProvider } from './stt/gcpToken';
 import { GcsMedia, LocalDiskMedia, MediaService, localMediaHandler, type MediaBackend } from './media';
 import { SlidingWindowLimiter, clientIp } from './ratelimit';
 import { securityHeaders } from './security';
@@ -21,12 +23,17 @@ export interface RelayDeps {
   idTokenVerifier?: IdTokenVerifier;
   /** Media backend override (default: GCS when MEDIA_BUCKET, local disk when LOCAL_MEDIA_DIR). */
   media?: MediaBackend;
+  /** Override GCP OAuth2 token provider for `/stt` (tests). */
+  sttTokenProvider?: AccessTokenProvider;
+  /** Override upstream Vertex AI WebSocket factory for `/stt` (tests). */
+  sttUpstreamFactory?: SttUpstreamFactory;
   logger?: Logger;
 }
 
 export interface Relay {
   server: Server;
   bridge: Bridge;
+  stt: SttBridge;
   auth: DeviceAuth;
   pairing: Pairing;
   app: Hono<NodeEnv>;
@@ -98,7 +105,24 @@ export function createRelay(config: RelayConfig, deps: RelayDeps = {}): Relay {
   // pairing, no pairing cookie); native shells keep pairing and carry the token in the secure store.
   const googleLoginEnabled = Boolean(config.firebaseWeb && verifier);
 
-  const bridge = new Bridge({ config, auth, pairing, media, logger: log });
+  let sttRef: SttBridge | null = null;
+  const bridge = new Bridge({
+    config,
+    auth,
+    pairing,
+    media,
+    logger: log,
+    onDevicesRevoked: (ids) => sttRef?.revokeDevices(ids),
+  });
+  const stt = new SttBridge({
+    config,
+    auth,
+    logger: log,
+    isRevocationsSynced: () => bridge.revocationsSynced,
+    tokenProvider: deps.sttTokenProvider,
+    upstreamFactory: deps.sttUpstreamFactory,
+  });
+  sttRef = stt;
   const pairLimiter = new SlidingWindowLimiter(L.pairIpLimit, L.pairIpWindowMs);
   const googleLimiter = new SlidingWindowLimiter(L.authGoogleIpLimit, L.authGoogleIpWindowMs);
   const secHeaders = securityHeaders(config);
@@ -238,7 +262,7 @@ export function createRelay(config: RelayConfig, deps: RelayDeps = {}): Relay {
   if (local) app.on(['GET', 'HEAD', 'PUT'], '/local-media/*', localMediaHandler(local));
 
   // Reserved API paths never fall through to the SPA.
-  for (const p of ['/ws', '/engine', '/auth/*', '/local-media/*']) app.all(p, (c) => c.json({ error: 'NOT_FOUND' }, 404));
+  for (const p of ['/ws', '/stt', '/engine', '/auth/*', '/local-media/*']) app.all(p, (c) => c.json({ error: 'NOT_FOUND' }, 404));
   app.all('/pair', (c) => c.json({ error: 'METHOD_NOT_ALLOWED' }, 405));
 
   app.get('*', staticHandler(config.staticDir));
@@ -247,7 +271,7 @@ export function createRelay(config: RelayConfig, deps: RelayDeps = {}): Relay {
   const server = createAdaptorServer({ fetch: app.fetch }) as Server;
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => undefined);
-    if (!bridge.handleUpgrade(req, socket, head)) {
+    if (!bridge.handleUpgrade(req, socket, head) && !stt.handleUpgrade(req, socket, head)) {
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       socket.destroy();
     }
@@ -266,6 +290,7 @@ export function createRelay(config: RelayConfig, deps: RelayDeps = {}): Relay {
   return {
     server,
     bridge,
+    stt,
     auth,
     pairing,
     app,
@@ -283,10 +308,12 @@ export function createRelay(config: RelayConfig, deps: RelayDeps = {}): Relay {
       });
     },
     async shutdown() {
+      stt.shutdown();
       await bridge.shutdown();
       await closeServer();
     },
     async close() {
+      stt.close();
       bridge.close();
       await closeServer();
     },

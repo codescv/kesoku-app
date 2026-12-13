@@ -501,6 +501,14 @@ const UI_GLYPHS = {
       </>
     ),
   },
+  dictate: {
+    tint: <rect x="7" y="5" width="10" height="14" rx="5" />,
+    ink: <path d="M4.5 9.5v5M8.25 6.5v11M12 4v16M15.75 6.5v11M19.5 9.5v5" />,
+  },
+  stop: {
+    tint: <rect x="6" y="6" width="12" height="12" rx="2.5" />,
+    ink: <rect x="6" y="6" width="12" height="12" rx="2.5" />,
+  },
   send: {
     tint: <path d="M20.5 3.5L3.5 10l7 3.5 3.5 7Z" />,
     ink: <path d="M20.5 3.5L3.5 10l7 3.5 3.5 7ZM20.5 3.5l-10 10" />,

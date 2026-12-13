@@ -29,6 +29,32 @@ export interface RelayLimits {
   avatarSourceMaxBytes: number;
   mediaPutTtlS: number;
   mediaGetTtlS: number;
+  sttUpgradesPerMinutePerIp: number;
+  sttHandshakeConcurrentPerIp: number;
+  sttMaxPendingGlobal: number;
+  sttMaxConcurrentPerUser: number;
+  sttMaxGlobalSessions: number;
+  sttMaxFrameBytes: number;
+  sttMaxAudioBytesPerSec: number;
+  sttMaxAudioFramesPerSec: number;
+  sttMaxDurationMs: number;
+  sttIdleTimeoutMs: number;
+  sttSetupTimeoutMs: number;
+  sttFlushTimeoutMs: number;
+  sttGraceFlushMs: number;
+  sttMaxVocabTerms: number;
+  sttMaxVocabTermChars: number;
+  sttMaxVocabTotalBytes: number;
+  sttUpstreamMaxPayloadBytes: number;
+}
+
+export type SttLocation = 'us' | 'eu';
+
+export interface SttConfig {
+  enabled: boolean;
+  project?: string;
+  location: SttLocation;
+  model: string;
 }
 
 export interface FirebaseWebConfig {
@@ -58,6 +84,8 @@ export interface RelayConfig {
   cloudRun: boolean;
   /** Local (offline) mode: LOCAL_MEDIA_DIR set → CSP also allows loopback http/ws. */
   localMode: boolean;
+  /** Live voice dictation (Vertex AI streaming STT) config; enabled only when VERTEX_STT_PROJECT is set. */
+  stt: SttConfig;
   limits: RelayLimits;
 }
 
@@ -86,7 +114,34 @@ export const DEFAULT_LIMITS: RelayLimits = Object.freeze({
   avatarSourceMaxBytes: LIMITS.AVATAR_SOURCE_MAX_BYTES,
   mediaPutTtlS: LIMITS.MEDIA_PUT_TTL_S,
   mediaGetTtlS: LIMITS.MEDIA_GET_TTL_S,
+  sttUpgradesPerMinutePerIp: 20,
+  sttHandshakeConcurrentPerIp: 3,
+  sttMaxPendingGlobal: 32,
+  sttMaxConcurrentPerUser: 2,
+  sttMaxGlobalSessions: 8,
+  sttMaxFrameBytes: 65_536,
+  sttMaxAudioBytesPerSec: 64_000,
+  sttMaxAudioFramesPerSec: 30,
+  sttMaxDurationMs: 570_000,
+  sttIdleTimeoutMs: 45_000,
+  sttSetupTimeoutMs: 10_000,
+  sttFlushTimeoutMs: 4_000,
+  sttGraceFlushMs: 300,
+  sttMaxVocabTerms: 100,
+  sttMaxVocabTermChars: 64,
+  sttMaxVocabTotalBytes: 4_096,
+  sttUpstreamMaxPayloadBytes: 1_048_576,
 });
+
+export const DEFAULT_STT_CONFIG: SttConfig = Object.freeze({
+  enabled: false,
+  location: 'us',
+  model: 'gemini-transcribe-live-1',
+});
+
+const STT_PROJECT_RE = /^[a-z][a-z0-9-]{4,29}$/;
+const STT_MODEL_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const STT_LOCATIONS = new Set<SttLocation>(['us', 'eu']);
 
 export const DEFAULT_CORS_ORIGINS = ['capacitor://localhost', 'https://localhost', 'http://localhost'];
 
@@ -124,6 +179,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RelayConfig {
           projectId: firebaseProjectId,
         }
       : null;
+  const sttDisabled = env.STT_DISABLED === '1' || env.STT_DISABLED === 'true';
+  const rawSttProject = env.VERTEX_STT_PROJECT?.trim() || undefined;
+  if (rawSttProject && !STT_PROJECT_RE.test(rawSttProject)) {
+    throw new ConfigError('VERTEX_STT_PROJECT must be a valid GCP project id');
+  }
+  const rawSttLocation = (env.VERTEX_STT_LOCATION?.trim() || 'us') as SttLocation;
+  if (!STT_LOCATIONS.has(rawSttLocation)) {
+    throw new ConfigError('VERTEX_STT_LOCATION must be "us" or "eu"');
+  }
+  const sttModel = env.VERTEX_STT_MODEL?.trim() || DEFAULT_STT_CONFIG.model;
+  if (!STT_MODEL_RE.test(sttModel)) {
+    throw new ConfigError('VERTEX_STT_MODEL contains invalid characters');
+  }
+  const stt: SttConfig = {
+    enabled: Boolean(rawSttProject && !sttDisabled),
+    ...(rawSttProject ? { project: rawSttProject } : {}),
+    location: rawSttLocation,
+    model: sttModel,
+  };
   return {
     engineToken,
     deviceHmacKey,
@@ -138,6 +212,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RelayConfig {
     trustProxy: cloudRun || env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true',
     cloudRun,
     localMode: Boolean(localMediaDir),
+    stt,
     limits: { ...DEFAULT_LIMITS },
   };
 }

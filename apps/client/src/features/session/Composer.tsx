@@ -5,6 +5,14 @@ import { isImageMedia, putCachedImage } from '../../lib/mediaCache';
 import { clampChoiceForWire, formatChoiceText, formatPickedMessage, MAX_WIRE_CHOICE_CHARS } from '../../lib/pick';
 import { actions, appendDraftSnippets, useStore, type ComposerAction, type ComposerInsert } from '../../lib/store';
 import { compressImage, HoldRecorder } from '../../lib/files';
+import {
+  STT_CLIENT_FLUSH_TIMEOUT_MS,
+  STT_SEND_FLUSH_TIMEOUT_MS,
+  SttSession,
+  composeDictationDraft,
+  joinSpeechSegment,
+  type SttPhase,
+} from '../../lib/sttClient';
 import { MediaPickerSheet, type StagedPhoto } from './MediaPickerSheet';
 import { formatQuotedMessage } from './SelectionQuote';
 
@@ -25,6 +33,9 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const [dragOver, setDragOver] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
+  const [sttPhase, setSttPhase] = useState<SttPhase>('idle');
+  const [sttInterim, setSttInterim] = useState('');
+  const [sttSec, setSttSec] = useState(0);
   const [busy, setBusy] = useState(false);
   const online = useStore((s) => s.conn.status === 'online');
   const insert = useStore((s) => s.ui.composerInsert);
@@ -53,6 +64,19 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const t = useT();
   const taRef = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<HoldRecorder | null>(null);
+  const sttRef = useRef<SttSession | null>(null);
+  const sttBarRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const sttAnchorRef = useRef<{ origDraft: string; prefix: string; suffix: string } | null>(null);
+  const sttCommittedRef = useRef('');
+  const sttInterimRef = useRef('');
+  const sttHasFinalSinceInterimRef = useRef(false);
+  const sttLastComposedRef = useRef<string | null>(null);
+  const sttCancelledRef = useRef(false);
+  const sttCaretPosRef = useRef<number | null>(null);
+  const lastCaretRef = useRef<{ pos: number; valid: boolean }>({ pos: 0, valid: false });
+  const finishDictationRef = useRef<(timeoutMs?: number) => Promise<void>>(async () => {});
   const filesRef = useRef<StagedPhoto[]>(files);
   filesRef.current = files;
   const sessionIdRef = useRef<string | null>(sessionId);
@@ -67,12 +91,87 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const mountedRef = useRef(true);
   const meta = modeMeta(modeId, locale);
 
+  const updateDraft = useCallback((next: string) => {
+    textRef.current = next;
+    setText(next);
+  }, []);
+
+  const clearDictationState = useCallback(() => {
+    sttRef.current = null;
+    sttAnchorRef.current = null;
+    sttCommittedRef.current = '';
+    sttInterimRef.current = '';
+    sttHasFinalSinceInterimRef.current = false;
+    sttLastComposedRef.current = null;
+    if (mountedRef.current) {
+      setSttPhase('idle');
+      setSttInterim('');
+      setSttSec(0);
+    }
+  }, []);
+
+  const stopDictationSilently = useCallback(() => {
+    const session = sttRef.current;
+    if (!session) return;
+    sttCancelledRef.current = true;
+    clearDictationState();
+    session.cancel();
+  }, [clearDictationState]);
+
+  const commitFallbackInterimIfNeeded = useCallback(() => {
+    if (sttCancelledRef.current) return;
+    const anchor = sttAnchorRef.current;
+    if (!anchor) return;
+    if (sttLastComposedRef.current !== null && textRef.current !== sttLastComposedRef.current) return;
+    const pending = sttInterimRef.current.trim();
+    if (!pending || sttHasFinalSinceInterimRef.current) return;
+    const merged = joinSpeechSegment(sttCommittedRef.current, sttInterimRef.current);
+    sttCommittedRef.current = merged;
+    sttInterimRef.current = '';
+    sttHasFinalSinceInterimRef.current = true;
+    const { text: nextText, caretPos } = composeDictationDraft(anchor.prefix, merged, anchor.suffix);
+    sttLastComposedRef.current = nextText;
+    sttCaretPosRef.current = caretPos;
+    lastCaretRef.current = { pos: caretPos, valid: true };
+    updateDraft(nextText);
+  }, [updateDraft]);
+
+  const finishDictation = useCallback(
+    async (timeoutMs = STT_CLIENT_FLUSH_TIMEOUT_MS) => {
+      const session = sttRef.current;
+      if (!session) return;
+      await session.finish(timeoutMs);
+      if (sttRef.current === session) {
+        commitFallbackInterimIfNeeded();
+        clearDictationState();
+      }
+    },
+    [commitFallbackInterimIfNeeded, clearDictationState],
+  );
+  finishDictationRef.current = finishDictation;
+
+  const cancelDictation = useCallback(() => {
+    const session = sttRef.current;
+    if (!session) return;
+    sttCancelledRef.current = true;
+    const anchor = sttAnchorRef.current;
+    const lastComposed = sttLastComposedRef.current;
+    clearDictationState();
+    session.cancel();
+    if (anchor && (lastComposed === null || textRef.current === lastComposed)) {
+      lastCaretRef.current = { pos: anchor.prefix.length, valid: true };
+      sttCaretPosRef.current = anchor.prefix.length;
+      updateDraft(anchor.origDraft);
+    }
+  }, [clearDictationState, updateDraft]);
+
   useEffect(() => {
     if (!insert || lastInsertRef.current === insert) return;
     lastInsertRef.current = insert;
     actions.setUi({ composerInsert: null });
     if (readOnly) return;
     if (insert.sessionId && insert.sessionId !== sessionId) return;
+    lastCaretRef.current.valid = false;
     setText((cur) => {
       // Appends skip snippets already in the draft (double taps / repeated panel chips never duplicate text).
       const next = insert.replace
@@ -81,6 +180,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
           : insert.text
         : appendDraftSnippets(cur, insert.parts?.length ? insert.parts : [insert.text]);
       if (next !== cur) caretEndRef.current = true;
+      textRef.current = next;
       return next;
     });
     const ta = taRef.current;
@@ -92,14 +192,29 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   }, [insert, readOnly, sessionId]);
 
   useLayoutEffect(() => {
+    const ta = taRef.current;
+    if (sttCaretPosRef.current !== null) {
+      const pos = sttCaretPosRef.current;
+      sttCaretPosRef.current = null;
+      if (ta && document.activeElement === ta) {
+        const clamped = Math.min(pos, ta.value.length);
+        ta.setSelectionRange(clamped, clamped);
+      }
+    }
     if (!caretEndRef.current) return;
     caretEndRef.current = false;
-    const ta = taRef.current;
     if (ta) {
       const end = ta.value.length;
       ta.setSelectionRange(end, end);
     }
   }, [text]);
+
+  // Stop active dictation immediately if the draft was modified outside dictation (typing, composerInsert, caption, post-send).
+  useEffect(() => {
+    if (sttRef.current && sttLastComposedRef.current !== null && text !== sttLastComposedRef.current) {
+      stopDictationSilently();
+    }
+  }, [text, stopDictationSilently]);
 
   useEffect(() => {
     if (!activeQuote) return;
@@ -152,10 +267,11 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     };
   }, []);
 
-  // Clear stale composer actions and close any open media picker when switching sessions.
+  // Clear stale composer actions, stop active dictation, and close any open media picker when switching sessions.
   useEffect(() => {
     if (prevSessionIdRef.current !== sessionId) {
       prevSessionIdRef.current = sessionId;
+      stopDictationSilently();
       setPickerOpen(false);
       const st = useStore.getState().ui;
       const clearAction = Boolean(st.composerAction);
@@ -183,16 +299,18 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     if (composerAction.kind === 'media') {
       if (!busy && !recording) {
         if (typeof composerAction.caption === 'string') {
-          setText(composerAction.caption);
+          lastCaretRef.current.valid = false;
+          updateDraft(composerAction.caption);
         }
         setPickerOpen(true);
       }
     } else if (composerAction.kind === 'voice') {
       if (!busy && !recording && !recRef.current && online) {
+        stopDictationSilently();
         void startRecordingRef.current();
       }
     }
-  }, [composerAction, readOnly, sessionId, busy, recording, online]);
+  }, [composerAction, readOnly, sessionId, busy, recording, online, stopDictationSilently, updateDraft]);
 
   useEffect(() => {
     if (!recording) return;
@@ -201,20 +319,42 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     return () => clearInterval(timer);
   }, [recording]);
 
-  // Leaving the screen mid-recording discards it (and releases the microphone).
+  useEffect(() => {
+    if (sttPhase === 'idle') return;
+    const timer = setInterval(() => setSttSec((x) => x + 1), 1000);
+    return () => clearInterval(timer);
+  }, [sttPhase !== 'idle']);
+
+  // Backgrounding the app/tab finishes dictation gracefully (keeps transcript and releases the OS mic).
+  useEffect(() => {
+    if (sttPhase === 'idle' || typeof document === 'undefined') return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden' && sttRef.current) {
+        void finishDictationRef.current();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [sttPhase !== 'idle']);
+
+  // Leaving the screen mid-recording or mid-dictation discards it (and releases the microphone).
   useEffect(
     () => () => {
       recRef.current?.cancel();
       recRef.current = null;
+      sttRef.current?.cancel();
+      sttRef.current = null;
     },
     [],
   );
 
+  const dictating = sttPhase !== 'idle';
+  const hasSttInterim = dictating && sttInterim.trim().length > 0;
   const hasText = text.trim().length > 0;
   const hasFiles = files.length > 0;
   const hasPick = Boolean(activePick && activePick.items.length > 0);
-  const canSend = online && !busy && (hasText || hasFiles || hasPick);
-  const rowStateClass = hasText ? ' has-text' : hasFiles ? ' has-files' : hasPick ? ' has-pick' : ' is-empty';
+  const canSend = online && !busy && (hasText || hasFiles || hasPick || hasSttInterim);
+  const rowStateClass = hasText || hasSttInterim ? ' has-text' : hasFiles ? ' has-files' : hasPick ? ' has-pick' : ' is-empty';
 
   const placeholder = activeQuote
     ? t('composer.replyQuotePlaceholder')
@@ -288,16 +428,23 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
 
   async function send(extraFiles: File[] = []) {
     if (!online || sendingRef.current) return;
-    const body = text.trim();
     const stagedSnapshot = filesRef.current;
     const all = [...stagedSnapshot.map((f) => f.file), ...extraFiles];
     const pickSnapshot = activePick;
     const quoteSnapshot = activeQuote;
     const formattedChoices = pickSnapshot ? pickSnapshot.items.map(formatChoiceText).filter(Boolean) : [];
-    if (!body && !all.length && !formattedChoices.length) return;
+    const hasPendingDictation = Boolean(sttRef.current);
+    const initialBody = textRef.current.trim();
+    if (!initialBody && !hasPendingDictation && !all.length && !formattedChoices.length) return;
     sendingRef.current = true;
     setBusy(true);
+    let body = initialBody;
     try {
+      if (sttRef.current) {
+        await finishDictation(STT_SEND_FLUSH_TIMEOUT_MS);
+      }
+      body = textRef.current.trim();
+      if (!body && !all.length && !formattedChoices.length) return;
       const sid = sessionId ?? (await kesoku.ensureSession());
       const fitsUiPick = formattedChoices.every((c) => c.length <= MAX_WIRE_CHOICE_CHARS);
       // Case A: pure choice send (no note, no attachments, no quote, and choices fit ui.pick's 500-char limit) -> ui.pick RPC.
@@ -344,7 +491,8 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
       const sentSet = new Set(stagedSnapshot);
       stagedSnapshot.forEach((f) => URL.revokeObjectURL(f.preview));
       filesRef.current = filesRef.current.filter((f) => !sentSet.has(f));
-      setText('');
+      lastCaretRef.current.valid = false;
+      updateDraft('');
       setFiles((cur) => cur.filter((f) => !sentSet.has(f)));
       setPickerOpen(false);
       const clearQuote = Boolean(quoteSnapshot);
@@ -413,8 +561,111 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     }
   }
 
+  function startDictation() {
+    if (sttRef.current || recording || busy || !online) return;
+    if (!SttSession.supported()) {
+      actions.toast(t('composer.dictateUnsupported'));
+      return;
+    }
+    setPickerOpen(false);
+    const origDraft = textRef.current;
+    const ta = taRef.current;
+    let anchorPos = origDraft.length;
+    if (ta && document.activeElement === ta) {
+      anchorPos = ta.selectionEnd ?? origDraft.length;
+    } else if (lastCaretRef.current.valid) {
+      anchorPos = Math.min(lastCaretRef.current.pos, origDraft.length);
+    }
+
+    sttAnchorRef.current = {
+      origDraft,
+      prefix: origDraft.slice(0, anchorPos),
+      suffix: origDraft.slice(anchorPos),
+    };
+    sttCommittedRef.current = '';
+    sttInterimRef.current = '';
+    sttHasFinalSinceInterimRef.current = false;
+    sttLastComposedRef.current = origDraft;
+    sttCancelledRef.current = false;
+    setSttInterim('');
+    setSttSec(0);
+
+    const vocab = [...new Set([roleName, 'Kesoku'].map((s) => s.trim()).filter((s) => s.length > 0 && s.length <= 64))];
+    const session = new SttSession({
+      mode: 'SMART',
+      customVocabulary: vocab,
+      onPhase: (phase) => {
+        if (sttRef.current !== session) return;
+        if (mountedRef.current) setSttPhase(phase);
+      },
+      onLevel: (rms) => {
+        if (sttRef.current !== session) return;
+        const level = Math.min(1, Math.max(0, rms * 3.5));
+        sttBarRef.current?.style.setProperty('--stt-level', level.toFixed(3));
+      },
+      onInterim: (interimText) => {
+        if (sttRef.current !== session) return;
+        if (sttLastComposedRef.current !== null && textRef.current !== sttLastComposedRef.current) {
+          stopDictationSilently();
+          return;
+        }
+        sttInterimRef.current = interimText;
+        sttHasFinalSinceInterimRef.current = false;
+        if (mountedRef.current) setSttInterim(interimText);
+      },
+      onFinal: (finalText, mode) => {
+        if (sttRef.current !== session) return;
+        if (sttLastComposedRef.current !== null && textRef.current !== sttLastComposedRef.current) {
+          stopDictationSilently();
+          return;
+        }
+        sttCommittedRef.current = mode === 'SMART' ? finalText : joinSpeechSegment(sttCommittedRef.current, finalText);
+        sttInterimRef.current = '';
+        sttHasFinalSinceInterimRef.current = true;
+        if (mountedRef.current) setSttInterim('');
+        const anchor = sttAnchorRef.current;
+        if (anchor) {
+          const { text: nextText, caretPos } = composeDictationDraft(anchor.prefix, sttCommittedRef.current, anchor.suffix);
+          sttLastComposedRef.current = nextText;
+          sttCaretPosRef.current = caretPos;
+          lastCaretRef.current = { pos: caretPos, valid: true };
+          updateDraft(nextText);
+        }
+      },
+      onDone: (reason) => {
+        if (sttRef.current !== session) return;
+        commitFallbackInterimIfNeeded();
+        clearDictationState();
+        if (reason === 'max_duration') {
+          actions.toast(t('composer.dictateMaxDuration'));
+        }
+      },
+      onError: (reason) => {
+        if (sttRef.current !== session) return;
+        commitFallbackInterimIfNeeded();
+        clearDictationState();
+        if (reason === 'mic_denied') actions.toast(t('composer.micDenied'), 'error');
+        else if (reason === 'unavailable') actions.toast(t('composer.dictateUnavailable'));
+        else if (reason === 'rate_limited') actions.toast(t('composer.dictateRateLimited'));
+        else if (reason === 'unsupported') actions.toast(t('composer.dictateUnsupported'));
+        else actions.toast(t('composer.dictateFailed'), 'error');
+      },
+    });
+    sttRef.current = session;
+    setSttPhase('connecting');
+    session.start();
+  }
+
+  function toggleDictation() {
+    if (sttRef.current) {
+      void finishDictation();
+    } else {
+      startDictation();
+    }
+  }
+
   async function startRecording() {
-    if (recording || recRef.current) return;
+    if (recording || recRef.current || sttRef.current) return;
     if (!HoldRecorder.supported()) return actions.toast(t('composer.recordingUnsupported'));
     setPickerOpen(false);
     const rec = new HoldRecorder();
@@ -540,6 +791,58 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
           ))}
         </div>
       )}
+      {dictating && !recording && (
+        <div
+          ref={sttBarRef}
+          className={'k-stt-bar is-' + sttPhase}
+          data-testid="composer-stt-bar"
+          style={{ ['--stt-level' as string]: '0.15' }}
+        >
+          <div className="k-stt-indicator" aria-hidden="true">
+            <span className="k-stt-dot" />
+            <span className="k-stt-bars">
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+          </div>
+          <div className="k-stt-status" role="status" aria-live="polite">
+            {sttInterim ? (
+              <span className="k-stt-interim">{sttInterim}</span>
+            ) : (
+              <span className="k-stt-label">
+                {sttPhase === 'connecting'
+                  ? t('composer.dictateConnecting')
+                  : sttPhase === 'finalizing'
+                    ? t('composer.dictateFinalizing')
+                    : t('composer.dictateListening')}
+              </span>
+            )}
+          </div>
+          <span className="k-stt-time" aria-hidden="true">
+            {fmtSec(sttSec)}
+          </span>
+          <button
+            type="button"
+            className="k-stt-cancel"
+            aria-label={t('composer.cancelDictateAria')}
+            onClick={cancelDictation}
+          >
+            <UiIcon name="close" size={16} />
+          </button>
+          <button
+            type="button"
+            className="k-stt-done"
+            aria-label={t('composer.finishDictateAria')}
+            disabled={sttPhase === 'finalizing'}
+            onClick={() => void finishDictation()}
+          >
+            <UiIcon name="check" size={16} />
+            <span>{t('composer.dictateDone')}</span>
+          </button>
+        </div>
+      )}
       {recording ? (
         <div className="k-composer-row k-rec-bar" data-testid="composer-recording-bar">
           <button type="button" className="k-rec-cancel" aria-label={t('composer.cancelRecordAria')} onClick={cancelRecording}>
@@ -565,11 +868,25 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             enterKeyHint="enter"
             onChange={(e) => {
               caretEndRef.current = false;
-              setText(e.target.value);
+              lastCaretRef.current = { pos: e.target.selectionEnd ?? e.target.value.length, valid: true };
+              updateDraft(e.target.value);
+            }}
+            onSelect={(e) => {
+              const el = e.currentTarget;
+              lastCaretRef.current = { pos: el.selectionEnd ?? el.value.length, valid: true };
+            }}
+            onBlur={(e) => {
+              const el = e.currentTarget;
+              lastCaretRef.current = { pos: el.selectionEnd ?? el.value.length, valid: true };
             }}
             onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
+                if (sttRef.current) {
+                  e.preventDefault();
+                  cancelDictation();
+                  return;
+                }
                 if (activeQuote) {
                   e.preventDefault();
                   actions.setUi({ composerQuote: null });
@@ -605,8 +922,25 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
               </span>
             )}
           </button>
-          <button type="button" className="k-composer-btn k-composer-mic" aria-label={t('composer.startVoiceAria')} onClick={() => void startRecording()} disabled={busy || !online}>
+          <button
+            type="button"
+            className="k-composer-btn k-composer-mic"
+            aria-label={t('composer.startVoiceAria')}
+            onClick={() => void startRecording()}
+            disabled={busy || !online || dictating}
+          >
             <UiIcon name="mic" size={22} />
+          </button>
+          <button
+            type="button"
+            className={'k-composer-btn k-composer-dictate' + (dictating ? ' is-dictating' : '')}
+            aria-label={dictating ? t('composer.stopDictateAria') : t('composer.startDictateAria')}
+            aria-pressed={dictating}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleDictation}
+            disabled={busy || !online || sttPhase === 'finalizing'}
+          >
+            <UiIcon name={dictating ? 'stop' : 'dictate'} size={dictating ? 20 : 22} />
           </button>
           <button
             type="button"

@@ -15,6 +15,9 @@
 #   EXTRA_CORS_ORIGINS extra origins for the media bucket CORS policy (comma-separated)
 #   FIREBASE_WEB_API_KEY public Firebase web API key (enables the Web "Sign in with Google" popup)
 #   FIREBASE_AUTH_DOMAIN default <FIREBASE_PROJECT_ID>.firebaseapp.com
+#   VERTEX_STT_PROJECT   optional GCP project ID to enable /stt live voice dictation (Vertex AI)
+#   VERTEX_STT_LOCATION  optional Vertex AI MREP location ("us" or "eu", default "us")
+#   VERTEX_STT_MODEL     optional Vertex AI STT model (default "gemini-transcribe-live-1")
 #
 # Flags:
 #   --bootstrap   create (idempotently) the bucket, service account, IAM bindings, Artifact Registry repo
@@ -58,7 +61,7 @@ if [[ -z "${IMAGE_TAG:-}" ]]; then
 fi
 IMAGE="${REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${SERVICE_NAME}:${IMAGE_TAG}"
 
-g() { gcloud --project="$GCP_PROJECT_ID" "$@"; }
+g() { gcloud --project="${GCLOUD_PROJECT:-$GCP_PROJECT_ID}" "$@"; }
 
 random_secret() {
   # 64 random bytes, base64url, no newline. Never echoed to the terminal.
@@ -80,6 +83,12 @@ if [[ "$BOOTSTRAP" == 1 ]]; then
   # Self-signing V4 URLs without a key file.
   g iam service-accounts add-iam-policy-binding "$SERVICE_ACCOUNT" \
     --member="serviceAccount:${SERVICE_ACCOUNT}" --role=roles/iam.serviceAccountTokenCreator >/dev/null
+  if [[ -n "${VERTEX_STT_PROJECT:-}" ]]; then
+    echo "==> bootstrap: Vertex AI live dictation on ${VERTEX_STT_PROJECT}"
+    GCLOUD_PROJECT="$VERTEX_STT_PROJECT" g services enable aiplatform.googleapis.com >/dev/null
+    GCLOUD_PROJECT="$VERTEX_STT_PROJECT" g projects add-iam-policy-binding "$VERTEX_STT_PROJECT" \
+      --member="serviceAccount:${SERVICE_ACCOUNT}" --role=roles/aiplatform.user --condition=None >/dev/null
+  fi
 
   echo "==> bootstrap: bucket gs://${MEDIA_BUCKET} (uniform access, no public read, 7-day lifecycle)"
   if ! g storage buckets describe "gs://${MEDIA_BUCKET}" >/dev/null 2>&1; then
@@ -126,6 +135,9 @@ fi
 ENV_VARS="ALLOWED_EMAILS=${ALLOWED_EMAILS};FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID};MEDIA_BUCKET=${MEDIA_BUCKET}"
 if [[ -n "${FIREBASE_WEB_API_KEY:-}" ]]; then
   ENV_VARS="${ENV_VARS};FIREBASE_WEB_API_KEY=${FIREBASE_WEB_API_KEY};FIREBASE_AUTH_DOMAIN=${FIREBASE_AUTH_DOMAIN:-${FIREBASE_PROJECT_ID}.firebaseapp.com}"
+fi
+if [[ -n "${VERTEX_STT_PROJECT:-}" ]]; then
+  ENV_VARS="${ENV_VARS};VERTEX_STT_PROJECT=${VERTEX_STT_PROJECT};VERTEX_STT_LOCATION=${VERTEX_STT_LOCATION:-us};VERTEX_STT_MODEL=${VERTEX_STT_MODEL:-gemini-transcribe-live-1}"
 fi
 
 echo "==> deploy ${SERVICE_NAME} (${REGION})"
