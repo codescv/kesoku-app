@@ -704,20 +704,27 @@ describe('kesoku.resolveMedia single-flight dedup & LIFO concurrency (D20)', () 
     );
     await vi.waitFor(() => expect(callOrder).toEqual(['active-1.ogg', 'active-2.ogg', 'active-3.ogg', 'active-4.ogg', 'active-5.ogg', 'active-6.ogg']));
 
-    // 7..10 queue in normalQueue; aborting #9 while queued must result in 0 RPCs.
+    // Enqueue urgent FIRST (via priority: 'high' AND forceRefresh) BEFORE normal items so LIFO cannot mask urgentQueue.
+    const acUrgentAbort = new AbortController();
+    const urgent = kesoku.resolveMedia({ ref: 'urgent.ogg' }, { kind: 'audio', sessionId: 's1', priority: 'high' });
+    const urgentAborted = kesoku.resolveMedia(
+      { ref: 'urgent-aborted.ogg' },
+      { kind: 'audio', sessionId: 's1', forceRefresh: true, signal: acUrgentAbort.signal },
+    );
     const ac9 = new AbortController();
     const q7 = kesoku.resolveMedia({ ref: 'q-7.ogg' }, { kind: 'audio', sessionId: 's1' });
     const q8 = kesoku.resolveMedia({ ref: 'q-8.ogg' }, { kind: 'audio', sessionId: 's1' });
     const q9 = kesoku.resolveMedia({ ref: 'q-9.ogg' }, { kind: 'audio', sessionId: 's1', signal: ac9.signal });
     const q10 = kesoku.resolveMedia({ ref: 'q-10.ogg' }, { kind: 'audio', sessionId: 's1' });
-    // Urgent explicit click jumps ahead of normalQueue.
-    const urgent = kesoku.resolveMedia({ ref: 'urgent.ogg' }, { kind: 'audio', sessionId: 's1', forceRefresh: true });
 
+    // Aborting queued items (both normal and forceRefresh bypassing joinSharedFlight) resolves IMMEDIATELY to null BEFORE any slot is released.
     ac9.abort();
+    acUrgentAbort.abort();
     expect(await q9).toBeNull();
+    expect(await urgentAborted).toBeNull();
     expect(callOrder).toHaveLength(6);
 
-    // Release slots one by one -> urgent runs first, then LIFO (q-10, q-8, q-7).
+    // Release slots one by one -> urgent (enqueued FIRST) still runs first ahead of q-10/q-8/q-7, then LIFO (q-10, q-8, q-7).
     gates.get('active-1.ogg')!.resolve({ kind: 'audio', url: 'https://media.test/a1.ogg' });
     await vi.waitFor(() => expect(callOrder).toHaveLength(7));
     expect(callOrder[6]).toBe('urgent.ogg');
@@ -734,6 +741,7 @@ describe('kesoku.resolveMedia single-flight dedup & LIFO concurrency (D20)', () 
     await vi.waitFor(() => expect(callOrder).toHaveLength(10));
     expect(callOrder[9]).toBe('q-7.ogg');
     expect(callOrder).not.toContain('q-9.ogg');
+    expect(callOrder).not.toContain('urgent-aborted.ogg');
 
     // Finish remaining active RPCs cleanly.
     for (const [ref, g] of gates.entries()) {
@@ -829,5 +837,77 @@ describe('kesoku.resolveMedia permanent NOT_FOUND terminal expired cache (D40)',
     await expect(kesoku.resolveMedia({ ref: 'transient2.png' }, { sessionId: 's1' })).rejects.toBe(offlineErr);
     expect(useStore.getState().media['ref:transient1.png']).toBeUndefined();
     expect(useStore.getState().media['ref:transient2.png']).toBeUndefined();
+
+    // 4a. Active pending placeholder + ref fallback -> waitForMedia times out, direct hydrate gets permanent NOT_FOUND -> must NOT write expired.
+    actions.setMedia('ph_live_fb', { status: 'pending' });
+    vi.spyOn(kesoku, 'rpc').mockRejectedValueOnce(notFound);
+    const pLiveFb = kesoku.resolveMedia({ placeholder_id: 'ph_live_fb', ref: 'live_fallback.ogg' }, { kind: 'audio', sessionId: 's1' });
+    const liveFbOutcome = pLiveFb.then(
+      () => null,
+      (e) => e,
+    );
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(await liveFbOutcome).toBe(notFound);
+    expect(useStore.getState().media['ref:live_fallback.ogg']?.status).not.toBe('expired');
+
+    // 4b. ref.pending: true with failed placeholder -> hydrate gets permanent NOT_FOUND -> must NOT write expired.
+    actions.setMedia('ph_failed_p', { status: 'failed' });
+    vi.spyOn(kesoku, 'rpc').mockRejectedValueOnce(notFound);
+    await expect(
+      kesoku.resolveMedia({ placeholder_id: 'ph_failed_p', ref: 'still_pending.ogg', pending: true }, { kind: 'audio', sessionId: 's1' }),
+    ).rejects.toBe(notFound);
+    expect(useStore.getState().media['ref:still_pending.ogg']?.status).not.toBe('expired');
+  });
+
+  it('never downgrades a ready entry to expired if media.ready lands mid-flight before NOT_FOUND', async () => {
+    const gate = deferred<{ kind: string; url: string }>();
+    const rpc = vi.spyOn(kesoku, 'rpc').mockImplementationOnce(() => gate.promise as never);
+
+    const p = kesoku.resolveMedia({ ref: 'race_ready.ogg' }, { kind: 'audio', sessionId: 's1' });
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(1));
+
+    actions.setMedia('ref:race_ready.ogg', { status: 'ready', url: 'https://media.test/pushed.ogg' });
+    const notFound = new RpcError('NOT_FOUND', 'stale 404');
+    gate.reject(notFound);
+    await expect(p).rejects.toBe(notFound);
+    expect(useStore.getState().media['ref:race_ready.ogg']?.status).toBe('ready');
+    expect(useStore.getState().media['ref:race_ready.ogg']?.url).toBe('https://media.test/pushed.ogg');
+  });
+
+  it('forceRefresh clears expired from store even if re-query fails with transient TIMEOUT, so next normal call retries RPC', async () => {
+    const notFound = new RpcError('NOT_FOUND', 'gone');
+    const timeoutErr = new RpcError('TIMEOUT', 'timed out');
+    const rpc = vi
+      .spyOn(kesoku, 'rpc')
+      .mockRejectedValueOnce(notFound)
+      .mockRejectedValueOnce(timeoutErr)
+      .mockResolvedValueOnce({ kind: 'audio', url: 'https://media.test/recovered2.ogg' } as never);
+
+    await expect(kesoku.resolveMedia({ ref: 'clear_exp.ogg' }, { kind: 'audio', sessionId: 's1' })).rejects.toBe(notFound);
+    expect(useStore.getState().media['ref:clear_exp.ogg']?.status).toBe('expired');
+
+    // forceRefresh encounters transient TIMEOUT -> expired MUST already be cleared.
+    await expect(kesoku.resolveMedia({ ref: 'clear_exp.ogg' }, { kind: 'audio', sessionId: 's1', forceRefresh: true })).rejects.toBe(timeoutErr);
+    expect(useStore.getState().media['ref:clear_exp.ogg']).toBeUndefined();
+
+    // Subsequent normal call must NOT 0-RPC short-circuit to null; it re-queries and recovers.
+    const url = await kesoku.resolveMedia({ ref: 'clear_exp.ogg' }, { kind: 'audio', sessionId: 's1' });
+    expect(url).toBe('https://media.test/recovered2.ogg');
+    expect(rpc).toHaveBeenCalledTimes(3);
+  });
+
+  it('waitForPendingRef resolves immediately to null with 0 further probes when ref becomes expired', async () => {
+    vi.useFakeTimers(FAKE);
+    const rpc = vi.spyOn(kesoku, 'rpc').mockRejectedValue(pendingErr());
+
+    const p = kesoku.resolveMedia({ ref: 'wait_exp.ogg', pending: true }, { kind: 'audio', sessionId: 's1' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useStore.getState().media['ref:wait_exp.ogg']?.status).toBe('pending');
+    expect(rpc).not.toHaveBeenCalled();
+
+    actions.setMedia('ref:wait_exp.ogg', { status: 'expired' });
+    expect(await p).toBeNull();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(rpc).not.toHaveBeenCalled();
   });
 });
