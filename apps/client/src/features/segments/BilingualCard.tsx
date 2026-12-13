@@ -39,7 +39,7 @@ export {
 
 export interface BilingualCardProps {
   seg: BilingualSegment;
-  resolveVoice: () => Promise<string | null>;
+  resolveVoice: (opts?: { forceRefresh?: boolean }) => Promise<string | null>;
   /** Called when a word without a bundled token is tapped (→ `lexical.explain`). */
   explain: (text: string, token: string, offset?: number) => Promise<LexToken | null>;
   onWord?: (token: LexToken, sentence: string) => void;
@@ -171,13 +171,14 @@ export function BilingualCard({ seg, resolveVoice, explain, onWord, compact, inl
       (seg.voice?.placeholder_id ? s.media[seg.voice.placeholder_id] : undefined) ??
       (seg.voice?.ref ? s.media['ref:' + seg.voice.ref] : undefined),
   );
-  const vSettled = entry?.status === 'ready' || entry?.status === 'failed';
+  const vSettled = entry?.status === 'ready' || entry?.status === 'failed' || entry?.status === 'expired';
   const vPending =
     !seg.voice?.object &&
     !seg.voice?.url &&
     ((!!seg.voice?.placeholder_id && (entry?.status === 'pending' || (!entry && !seg.voice?.ref))) ||
       (seg.voice?.pending === true && !vSettled));
   const vFailed = entry?.status === 'failed';
+  const vExpired = entry?.status === 'expired';
   const readyKey = entry?.url || seg.voice?.object || seg.voice?.url || '';
   const parts = useMemo(() => resolveRubyParts(seg as never), [seg]);
   const plain = useMemo(() => parts.map((p) => p.base).join(''), [parts]);
@@ -243,7 +244,8 @@ export function BilingualCard({ seg, resolveVoice, explain, onWord, compact, inl
             resolveUrl={resolveVoice}
             pending={vPending}
             failed={vFailed}
-            preload={!vPending && !vFailed && Boolean(readyKey || preloadVoice)}
+            expired={vExpired}
+            preload={!vPending && !vFailed && !vExpired && Boolean(readyKey || preloadVoice)}
             preloadKey={readyKey || seg.voice?.ref || ''}
             durationMs={seg.voice?.duration_ms ?? entry?.duration_ms}
           />

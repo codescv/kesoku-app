@@ -25,7 +25,7 @@ import { clearSessionScrolls, deleteSessionScroll } from './scrollMemory';
 const GAMES_FILE = 'game/games.json';
 
 export interface MediaEntry {
-  status: 'pending' | 'ready' | 'failed';
+  status: 'pending' | 'ready' | 'failed' | 'expired';
   url?: string;
   object?: string;
   rev?: string;

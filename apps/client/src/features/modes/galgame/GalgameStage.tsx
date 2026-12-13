@@ -16,6 +16,7 @@ import { RubyText, Sheet, UiIcon, VoicePill, parseRubyNotation, resolveRubyParts
 import type { ChatItem, StreamPreview } from '../../../lib/types';
 import { explainLexical, useLexicalPrefetch } from '../../../lib/lexical';
 import { useStore } from '../../../lib/store';
+import { sanitizeMediaRev } from '../../../lib/mediaCache';
 import type { CardContext, MediaRef } from '../../cards/types';
 import { toMediaRef, useImageUrl } from '../../cards/util';
 import { LexCard, explainLexCached, findToken, mergeTokens, toWordUnits, useSentenceLex } from '../../segments/BilingualCard';
@@ -58,15 +59,20 @@ function isImageSeg(s: AnySeg): boolean {
 type MediaStatusMap = Record<string, { status?: string } | undefined>;
 
 /**
- * Generation status of one CG image segment: its live placeholder's `pending` / `failed`, or the engine's
- * `pending: true` flag (history / reload while still generating) until a `ref:` / placeholder entry settles.
+ * Generation status of one CG image segment: its live placeholder's `pending` / `failed` / `expired`, or the
+ * engine's `pending: true` flag (history / reload while still generating) until a `ref:` / placeholder settles.
  */
-function cgSegStatus(s: AnySeg, media?: MediaStatusMap): 'pending' | 'failed' | null {
+function cgSegStatus(s: AnySeg, media?: MediaStatusMap): 'pending' | 'failed' | 'expired' | null {
   const pid = typeof s.placeholder_id === 'string' ? s.placeholder_id : '';
   const st = pid ? media?.[pid]?.status : undefined;
-  if (st === 'pending' || st === 'failed') return st;
+  if (st === 'pending' || st === 'failed' || st === 'expired') return st;
+  const refKey = typeof s.ref === 'string' && s.ref ? 'ref:' + s.ref : '';
+  const rev = sanitizeMediaRev(typeof s.rev === 'string' ? s.rev : undefined);
+  const refSt =
+    (refKey && rev ? media?.[`${refKey}@${rev}`]?.status : undefined) ??
+    (refKey && (!rev || (media?.[refKey] as { rev?: string } | undefined)?.rev === rev) ? media?.[refKey]?.status : undefined);
+  if (refSt === 'expired') return 'expired';
   if (s.pending !== true || st === 'ready') return null;
-  const refSt = typeof s.ref === 'string' && s.ref ? media?.['ref:' + s.ref]?.status : undefined;
   if (refSt === 'ready') return null;
   return refSt === 'failed' ? 'failed' : 'pending';
 }
@@ -109,7 +115,7 @@ function newestCgSeg(items: ChatItem[]): AnySeg | null {
 }
 
 /** Generation status of the newest assistant turn's scene illustration (non-sticker image). */
-export function pendingCgStatus(items: ChatItem[], media?: MediaStatusMap): 'pending' | 'failed' | null {
+export function pendingCgStatus(items: ChatItem[], media?: MediaStatusMap): 'pending' | 'failed' | 'expired' | null {
   const s = newestCgSeg(items);
   return s ? cgSegStatus(s, media) : null;
 }
@@ -463,10 +469,11 @@ function SpeechVoice({ seg, ctx }: { seg: BilingualSegment; ctx: CardContext }) 
   if (!ref) return null;
   return (
     <VoicePill
-      resolveUrl={() => ctx.resolveMedia(ref)}
+      resolveUrl={(opts) => (opts?.forceRefresh ? ctx.resolveMedia(ref, { forceRefresh: true, priority: 'high' }) : ctx.resolveMedia(ref))}
       pending={st.pending}
       failed={st.failed}
-      preload={!st.pending && !st.failed}
+      expired={st.expired}
+      preload={!st.pending && !st.failed && !st.expired}
       preloadKey={st.preloadKey}
       durationMs={typeof v?.duration_ms === 'number' ? v.duration_ms : st.entry?.duration_ms}
     />
@@ -1273,11 +1280,13 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
               className={'gg-cg-status is-' + cgStatus}
               role="status"
               data-testid="gg-cg-status"
-              aria-label={cgStatus === 'pending' ? t('galgame.cgPending') : t('galgame.cgFailed')}
-              title={cgStatus === 'pending' ? t('galgame.cgPending') : t('galgame.cgFailed')}
+              aria-label={cgStatus === 'pending' ? t('galgame.cgPending') : cgStatus === 'expired' ? t('media.expired') : t('galgame.cgFailed')}
+              title={cgStatus === 'pending' ? t('galgame.cgPending') : cgStatus === 'expired' ? t('media.expired') : t('galgame.cgFailed')}
             >
               <UiIcon name={cgStatus === 'pending' ? 'palette' : 'image'} size={16} />
-              <span className="gg-hud-lbl">{cgStatus === 'pending' ? t('galgame.cgPending') : t('galgame.cgFailed')}</span>
+              <span className="gg-hud-lbl">
+                {cgStatus === 'pending' ? t('galgame.cgPending') : cgStatus === 'expired' ? t('media.expired') : t('galgame.cgFailed')}
+              </span>
             </span>
           )}
           <SceneChips scene={stateFiles['game/scene.json']} glass />

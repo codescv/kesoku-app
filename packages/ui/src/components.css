@@ -50,6 +50,10 @@ button.k-pill { cursor: pointer; min-height: 36px; }
 .k-voice.is-pending .k-voice-icon, .k-voice.is-queued .k-voice-icon { animation: k-voice-pulse 1.4s ease-in-out infinite; }
 .k-voice.is-queued { opacity: 1; border-style: solid; }
 .k-voice.is-failed { font: 700 13px/1 var(--font-sans, inherit); opacity: 0.7; cursor: not-allowed; border-style: dashed; }
+.k-voice.is-expired,
+.k-vp-expired { font: 600 13px/1 var(--font-sans, inherit); color: var(--ink-3, var(--ink-2)); background: var(--subcard, transparent); border-color: var(--line, currentColor); border-style: dashed; opacity: 0.75; }
+.k-voice.is-expired:hover,
+.k-vp-expired:hover { opacity: 0.95; }
 @keyframes k-voice-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
 
 .k-sheet-root { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; }

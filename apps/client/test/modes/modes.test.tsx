@@ -209,6 +209,8 @@ describe('GalgameStage', () => {
     expect(pendingHistoryCgRef(items)).toBe('cg_new.png');
     expect(pendingCgStatus(items, { 'ref:cg_new.png': { status: 'pending' } })).toBe('pending');
     expect(pendingCgStatus(items, { 'ref:cg_new.png': { status: 'failed' } })).toBe('failed');
+    expect(pendingCgStatus(items, { 'ref:cg_new.png': { status: 'expired' } })).toBe('expired');
+    expect(latestCg(items, { 'ref:cg_new.png': { status: 'expired' } })).toEqual({ ref: 'cg_old.png' });
     expect(pendingHistoryCgRef(items, { 'ref:cg_new.png': { status: 'failed' } })).toBeNull();
     expect(latestCg(items, { 'ref:cg_new.png': { status: 'ready' } })).toEqual({ ref: 'cg_new.png' });
     expect(pendingCgStatus(items, { 'ref:cg_new.png': { status: 'ready' } })).toBeNull();
@@ -216,8 +218,29 @@ describe('GalgameStage', () => {
     const live: ChatItem[] = [assistant('c', [{ type: 'file', placeholder_id: 'ph_cg', ref: 'cg.png', mime: 'image/png', pending: true } as Segment])];
     expect(pendingCgStatus(live)).toBe('pending');
     expect(pendingHistoryCgRef(live)).toBeNull();
+    expect(pendingCgStatus(live, { ph_cg: { status: 'expired' } })).toBe('expired');
+    expect(latestCg(live, { ph_cg: { status: 'expired' } })).toBeNull();
     expect(pendingCgStatus(live, { ph_cg: { status: 'ready' } })).toBeNull();
     expect(latestCg(live, { ph_cg: { status: 'ready' } })).toEqual({ placeholder_id: 'ph_cg', ref: 'cg.png' });
+  });
+
+  it('GalgameStage HUD displays localized media.expired and skips expired newest CG', async () => {
+    const items: ChatItem[] = [
+      assistant('h1', [{ type: 'file', ref: 'cg_old.png', mime: 'image/png' } as Segment]),
+      assistant('h2', [{ type: 'file', ref: 'cg_expired.png', mime: 'image/png' } as Segment]),
+    ];
+    useStore.setState({ media: { 'ref:cg_expired.png': { status: 'expired' } } });
+    try {
+      const { ctx } = stage({ items });
+      await act(async () => {});
+      const statusEl = screen.getByTestId('gg-cg-status');
+      expect(statusEl.textContent).toBe('媒体已过期');
+      expect(statusEl.getAttribute('aria-label')).toBe('媒体已过期');
+      expect(ctx.resolveMedia).toHaveBeenCalledWith({ ref: 'cg_old.png' }, expect.anything());
+      expect(ctx.resolveMedia).not.toHaveBeenCalledWith({ ref: 'cg_expired.png' }, expect.anything());
+    } finally {
+      useStore.setState({ media: {} });
+    }
   });
 
   it('history reload while the CG is generating shows 插画生成中, resolves it in the background and aborts on unmount', async () => {

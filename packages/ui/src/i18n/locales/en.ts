@@ -662,6 +662,7 @@ export const en = {
   'media.usePhoto': 'Use Photo',
   'media.chooseFromFile': 'Choose from Library',
   'media.limitReachedToast': 'You can attach up to {max} photos per message',
+  'media.expired': 'Media expired',
   'msg.sendingAria': 'Sending',
   'msg.failedRetry': 'Not delivered · Tap to retry',
   'msg.loadOlder': 'Load earlier messages',

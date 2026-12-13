@@ -37,13 +37,15 @@ function usePortraitUrl(avatar: string, avatarRev: string | undefined, ctx: Card
   const direct = DIRECT_URL.test(avatar) ? avatar : null;
   const unversionedKey = 'ref:' + avatar;
   const refKey = rev ? `ref:${avatar}@${rev}` : unversionedKey;
-  const cached = useStore((s) => {
+  const entry = useStore((s) => {
     if (direct) return null;
     const hit = s.media[refKey];
-    if (hit) return freshUrl(hit);
-    if (rev && s.media[unversionedKey]?.rev === rev) return freshUrl(s.media[unversionedKey]);
+    if (hit) return hit;
+    if (rev && s.media[unversionedKey]?.rev === rev) return s.media[unversionedKey];
     return null;
   });
+  const cached = entry ? freshUrl(entry) : null;
+  const expired = entry?.status === 'expired';
   const [localState, setLocalState] = useState<{ key: string; url: string | null }>({ key: refKey, url: null });
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -75,7 +77,7 @@ function usePortraitUrl(avatar: string, avatarRev: string | undefined, ctx: Card
   }, [local, refKey]);
 
   useEffect(() => {
-    if (direct || cached || failed) return;
+    if (direct || cached || failed || expired) return;
     let alive = true;
     const targetKey = refKey;
     resolveRef.current(rev ? { ref: avatar, rev } : { ref: avatar }).then(
@@ -111,7 +113,7 @@ function usePortraitUrl(avatar: string, avatarRev: string | undefined, ctx: Card
     });
   }
 
-  return { url: failed ? null : url, failed, onImgError };
+  return { url: failed || expired ? null : url, failed: failed || expired, onImgError };
 }
 
 interface CharacterCardProps {

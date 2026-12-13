@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { setUiLanguage, VoicePill } from '@kesoku/ui';
 import type { BilingualSegment, Segment } from '@kesoku/protocol';
 import { BilingualCard, clearLexCacheForTest, findToken, toWordUnits, tokenSpans } from '../src/features/segments/BilingualCard';
 import { Markdown, parseBlocks } from '../src/features/segments/Markdown';
@@ -771,6 +772,119 @@ describe('<SegmentList>', () => {
       expect(pills()[0]).toBe('failed');
       await act(async () => useStore.setState((s) => ({ media: { ...s.media, 'ref:bi.wav': { status: 'ready', url: 'https://media.test/bi.ogg' } } })));
       expect(pills()[3]).not.toBe('pending');
+    } finally {
+      useStore.setState({ media: {} });
+    }
+  });
+
+  it('MediaImage renders localized expired badge in zh-CN/en/ja with 0 auto RPCs, and tap triggers forceRefresh', async () => {
+    try {
+      useStore.setState({ media: { 'ref:old/expired.png': { status: 'expired' } } });
+      const resolveMedia = vi.fn(async () => 'https://media.test/recovered.png');
+
+      for (const [lang, expectedText] of [
+        ['zh-CN', '媒体已过期'],
+        ['en', 'Media expired'],
+        ['ja', 'メディアの期限が切れました'],
+      ] as const) {
+        setUiLanguage(lang);
+        const { container, unmount } = render(
+          <SegmentList
+            segments={[{ type: 'file', ref: 'old/expired.png', mime: 'image/png' }]}
+            env={env({ ctx: ctx({ resolveMedia }), preloadVoice: true })}
+          />,
+        );
+        await act(async () => {});
+        const badge = container.querySelector('.k-media-expired') as HTMLElement | null;
+        expect(badge).toBeTruthy();
+        expect(badge?.textContent).toContain(expectedText);
+        expect(container.querySelector('.k-media-failed')).toBeNull();
+        expect(resolveMedia).not.toHaveBeenCalled();
+        unmount();
+      }
+
+      // Discreet tap triggers forceRefresh: true re-check.
+      setUiLanguage('zh-CN');
+      const { container } = render(
+        <SegmentList
+          segments={[{ type: 'file', ref: 'old/expired.png', mime: 'image/png' }]}
+          env={env({ ctx: ctx({ resolveMedia }) })}
+        />,
+      );
+      fireEvent.click(container.querySelector('.k-media-expired') as HTMLButtonElement);
+      await vi.waitFor(() => expect(resolveMedia).toHaveBeenCalledTimes(1));
+      expect(resolveMedia).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: 'old/expired.png' }),
+        expect.objectContaining({ forceRefresh: true }),
+      );
+    } finally {
+      setUiLanguage('zh-CN');
+      useStore.setState({ media: {} });
+    }
+  });
+
+  it('VoicePill & BilingualCard show soft expired state with 0 auto preload, and portraits never show expired copy', async () => {
+    try {
+      useStore.setState({
+        media: {
+          'ref:old/voice.ogg': { status: 'expired' },
+          'ref:old/bi.ogg': { status: 'expired' },
+          'ref:roles/char_a/avatar.webp': { status: 'expired' },
+        },
+      });
+      const resolveVoice = vi.fn(async () => 'https://media.test/voice-recovered.ogg');
+      const resolveMedia = vi.fn(async () => 'https://media.test/seg-recovered.ogg');
+
+      // 1. VoicePill direct & BilingualCard: soft expired state, 0 preload, tap passes forceRefresh.
+      const { container } = render(
+        <>
+          <VoicePill resolveUrl={resolveVoice} expired preload />
+          <BilingualCard
+            seg={{ ...seg, voice: { ref: 'old/bi.ogg', duration_ms: 3000 } }}
+            resolveVoice={resolveVoice}
+            explain={vi.fn()}
+            preloadVoice
+          />
+          <SegmentList
+            segments={[
+              { type: 'voice', ref: 'old/voice.ogg' },
+              {
+                type: 'question',
+                prompt: 'Pick one',
+                choices: ['Alpha'],
+                multi: false,
+                choice_items: [{ value: 'Alpha', name: 'Alpha', avatar: 'roles/char_a/avatar.webp' }],
+              },
+            ]}
+            env={env({ ctx: ctx({ resolveMedia }), preloadVoice: true })}
+          />
+        </>,
+      );
+      await act(async () => {});
+      expect(resolveVoice).not.toHaveBeenCalled();
+      expect(resolveMedia).not.toHaveBeenCalled();
+
+      const expiredPills = container.querySelectorAll('.k-vp-expired');
+      expect(expiredPills).toHaveLength(3);
+      for (const pill of expiredPills) {
+        expect(pill.getAttribute('data-state')).toBe('expired');
+        expect(pill.textContent).toContain('媒体已过期');
+      }
+
+      // Portrait fell back to initial badge ('A') and never displays "媒体已过期".
+      const cpick = container.querySelector('[data-testid="cpick-card"]') as HTMLElement;
+      expect(cpick.querySelector('[data-testid="cpick-initial"]')?.textContent).toBe('A');
+      expect(cpick.textContent).not.toContain('媒体已过期');
+
+      // Tapping an expired VoicePill triggers forceRefresh: true.
+      await act(async () => {
+        fireEvent.click(expiredPills[2] as HTMLButtonElement);
+      });
+      expect(resolveMedia).toHaveBeenCalledTimes(1);
+      expect(resolveMedia).toHaveBeenCalledWith(
+        expect.objectContaining({ ref: 'old/voice.ogg' }),
+        expect.objectContaining({ forceRefresh: true }),
+      );
     } finally {
       useStore.setState({ media: {} });
     }

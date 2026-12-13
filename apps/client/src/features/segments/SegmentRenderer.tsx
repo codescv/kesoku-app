@@ -273,6 +273,7 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
       if (objKey && s.media[objKey]) return s.media[objKey];
       if (versionedRefKey && s.media[versionedRefKey]) return s.media[versionedRefKey];
       if (segRev && refKey && s.media[refKey]?.rev === segRev) return s.media[refKey];
+      if (!segRev && !seg.pending && refKey && s.media[refKey]?.status === 'expired') return s.media[refKey];
       return undefined;
     }
     if (objKey && s.media[objKey]) return s.media[objKey];
@@ -360,6 +361,7 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
     }
     if (lazyOnly || url) return;
     if (entry?.status === 'failed') return setStatusState({ key: mediaKey, status: 'failed' });
+    if (entry?.status === 'expired') return setStatusState({ key: mediaKey, status: 'idle' });
     if (seg.placeholder_id && entry?.status !== 'ready' && !seg.object && !seg.ref) return;
     let alive = true;
     const ac = new AbortController();
@@ -399,6 +401,7 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
       }
     }
     const aliases = buildMediaAliases({ object: seg.object ?? entry?.object, ref: seg.ref, sessionId: ctx.sessionId, rev: segRev });
+    setInView(true);
     setLoadedUrl(null);
     setUrl(null, targetKey);
     setState('loading', targetKey);
@@ -430,6 +433,33 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
     });
   }
 
+  if (entry?.status === 'expired' && state !== 'loading') {
+    const canRefresh = Boolean(seg.ref || seg.object || entry?.object || seg.placeholder_id);
+    if (canRefresh) {
+      return (
+        <button
+          type="button"
+          className={['k-media', 'k-media-expired', sticker && 'is-sticker', className].filter(Boolean).join(' ')}
+          onClick={(e) => {
+            e.stopPropagation();
+            retryCountRef.current = 0;
+            retryLoad();
+          }}
+        >
+          <span className="k-ico-label">
+            <UiIcon name={sticker ? 'sticker' : 'image'} size={16} /> {t('media.expired')}
+          </span>
+        </button>
+      );
+    }
+    return (
+      <div className={['k-media', 'k-media-expired', sticker && 'is-sticker', className].filter(Boolean).join(' ')}>
+        <span className="k-ico-label">
+          <UiIcon name={sticker ? 'sticker' : 'image'} size={16} /> {t('media.expired')}
+        </span>
+      </div>
+    );
+  }
   // A pending store entry (engine says "still generating") never renders as failed, even if a fallback probe threw.
   if (entry?.status === 'failed' || (state === 'failed' && entry?.status !== 'pending')) {
     const canRetry = Boolean(seg.ref || seg.object || entry?.object || seg.placeholder_id);
@@ -528,7 +558,7 @@ export function StickerThumb({ seg, ctx }: { seg: FileSegment; ctx: CardContext 
   return <MediaImage seg={seg} ctx={ctx} className="k-sticker-thumb" autoHydrate />;
 }
 
-/** Pending/failed/ready status of a voice clip, from the media placeholder store. */
+/** Pending/failed/expired/ready status of a voice clip, from the media placeholder store. */
 export function useVoiceStatus(
   v: { placeholder_id?: string; object?: string; url?: string; ref?: string; pending?: boolean } | undefined,
   preloadVoice?: boolean,
@@ -536,18 +566,20 @@ export function useVoiceStatus(
   const pid = v?.placeholder_id;
   const refKey = v?.ref ? 'ref:' + v.ref : undefined;
   const entry = useStore((s) => (pid ? s.media[pid] : undefined) ?? (refKey ? s.media[refKey] : undefined));
-  const settled = entry?.status === 'ready' || entry?.status === 'failed';
+  const settled = entry?.status === 'ready' || entry?.status === 'failed' || entry?.status === 'expired';
   const pending =
     !v?.object &&
     !v?.url &&
     ((!!pid && (entry?.status === 'pending' || (!entry && !v?.ref))) || (v?.pending === true && !settled));
   const failed = entry?.status === 'failed';
+  const expired = entry?.status === 'expired';
   const readyKey = entry?.url || v?.object || v?.url || '';
   return {
     entry,
     pending,
     failed,
-    preload: !pending && !failed && Boolean(readyKey || preloadVoice),
+    expired,
+    preload: !pending && !failed && !expired && Boolean(readyKey || preloadVoice),
     preloadKey: readyKey || v?.ref || '',
   };
 }
@@ -559,12 +591,14 @@ function VoiceSegment({ seg, ctx, preloadVoice }: { seg: FileSegment; ctx: CardC
       <VoicePill
         pending={st.pending}
         failed={st.failed}
+        expired={st.expired}
         preload={st.preload}
         preloadKey={st.preloadKey}
         durationMs={seg.duration_ms ?? st.entry?.duration_ms}
-        resolveUrl={() =>
-          ctx.resolveMedia({ placeholder_id: seg.placeholder_id, object: seg.object, ref: seg.ref, url: seg.url, ...(seg.pending ? { pending: true } : {}) })
-        }
+        resolveUrl={(opts) => {
+          const refArg = { placeholder_id: seg.placeholder_id, object: seg.object, ref: seg.ref, url: seg.url, ...(seg.pending ? { pending: true } : {}) };
+          return opts?.forceRefresh ? ctx.resolveMedia(refArg, { forceRefresh: true, priority: 'high' }) : ctx.resolveMedia(refArg);
+        }}
       />
     </div>
   );
@@ -592,15 +626,16 @@ export function SegmentView({ seg, env }: { seg: Segment; env: SegmentEnv }) {
           onWord={env.onWord}
           inlineLex={env.inlineLex}
           preloadVoice={env.preloadVoice}
-          resolveVoice={() =>
-            env.ctx.resolveMedia({
+          resolveVoice={(opts) => {
+            const refArg = {
               placeholder_id: seg.voice?.placeholder_id,
               object: seg.voice?.object,
               ref: seg.voice?.ref,
               url: seg.voice?.url,
               ...(seg.voice?.pending ? { pending: true } : {}),
-            })
-          }
+            };
+            return opts?.forceRefresh ? env.ctx.resolveMedia(refArg, { forceRefresh: true, priority: 'high' }) : env.ctx.resolveMedia(refArg);
+          }}
         />
       );
     case 'question':

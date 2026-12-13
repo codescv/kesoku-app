@@ -664,6 +664,7 @@ export const zhCN = {
   'media.usePhoto': '使用照片',
   'media.chooseFromFile': '从相册选择',
   'media.limitReachedToast': '每条消息最多添加 {max} 张图片',
+  'media.expired': '媒体已过期',
   'msg.sendingAria': '发送中',
   'msg.failedRetry': '未送达 · 点击重试',
   'msg.loadOlder': '加载更早的消息',

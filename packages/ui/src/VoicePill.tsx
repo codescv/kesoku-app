@@ -3,7 +3,7 @@ import { useT } from './i18n';
 
 export interface VoicePillProps {
   /** Resolves the (signed) audio URL. Called on tap, or eagerly in the background when `preload` is set. */
-  resolveUrl: () => Promise<string | null>;
+  resolveUrl: (opts?: { forceRefresh?: boolean }) => Promise<string | null>;
   durationMs?: number;
   label?: string;
   className?: string;
@@ -13,6 +13,8 @@ export interface VoicePillProps {
   pending?: boolean;
   /** Backend TTS failed: disabled `⚠️ 语音失败`. */
   failed?: boolean;
+  /** Old session media file missing/expired on disk: soft muted badge; tapping re-checks via `forceRefresh`. */
+  expired?: boolean;
   /**
    * Eagerly resolve the URL and buffer the audio bytes in memory (never plays). Default `false` so
    * surfaces such as role previews do not fetch anything on mount.
@@ -36,7 +38,18 @@ function fmt(ms: number): string {
  * With `preload`, the URL is resolved and the clip buffered in the background so the tap plays instantly.
  * Only one pill plays at a time.
  */
-export function VoicePill({ resolveUrl, durationMs, label, className, createAudio, pending, failed, preload = false, preloadKey }: VoicePillProps) {
+export function VoicePill({
+  resolveUrl,
+  durationMs,
+  label,
+  className,
+  createAudio,
+  pending,
+  failed,
+  expired,
+  preload = false,
+  preloadKey,
+}: VoicePillProps) {
   const t = useT();
   const [state, setState] = useState<PillState>('idle');
   const [elapsed, setElapsed] = useState(0);
@@ -71,12 +84,12 @@ export function VoicePill({ resolveUrl, durationMs, label, className, createAudi
   }, []);
 
   /** Resolve + build the audio element once; concurrent callers share the in-flight promise. */
-  function prepare(): Promise<HTMLAudioElement> {
-    if (audioRef.current) return Promise.resolve(audioRef.current);
-    if (prepPromiseRef.current) return prepPromiseRef.current;
+  function prepare(forceRefresh = false): Promise<HTMLAudioElement> {
+    if (!forceRefresh && audioRef.current) return Promise.resolve(audioRef.current);
+    if (!forceRefresh && prepPromiseRef.current) return prepPromiseRef.current;
     const gen = genRef.current;
     const p = (async () => {
-      const url = await resolveRef.current();
+      const url = await resolveRef.current(forceRefresh ? { forceRefresh: true } : undefined);
       if (!url) throw new Error('no url');
       const stale = gen !== genRef.current;
       if (!stale && audioRef.current) return audioRef.current;
@@ -134,19 +147,19 @@ export function VoicePill({ resolveUrl, durationMs, label, className, createAudi
 
   // Background preload: resolve + buffer, never play.
   useEffect(() => {
-    if (!preload || pending || failed || audioRef.current) return;
+    if (!preload || pending || failed || expired || audioRef.current) return;
     prepare().catch(() => {
       /* a tap will retry */
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preload, pending, failed, preloadKey]);
+  }, [preload, pending, failed, expired, preloadKey]);
 
-  async function play() {
+  async function play(forceRefresh = false) {
     if (current && current !== selfRef.current) current.stop();
     current = selfRef.current;
-    setState(audioRef.current ? 'playing' : 'loading');
+    setState(!forceRefresh && audioRef.current ? 'playing' : 'loading');
     try {
-      const audio = await prepare();
+      const audio = await prepare(forceRefresh);
       if (!aliveRef.current) return;
       if (current !== selfRef.current) return setState('idle'); // another pill took over meanwhile
       await audio.play();
@@ -163,10 +176,10 @@ export function VoicePill({ resolveUrl, durationMs, label, className, createAudi
     wasPending.current = pending;
     if (was && !pending && queuedPlay) {
       setQueuedPlay(false);
-      if (!failed) void play();
+      if (!failed && !expired) void play();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending, failed, queuedPlay]);
+  }, [pending, failed, expired, queuedPlay]);
 
   function onClick() {
     if (failed) return;
@@ -187,38 +200,63 @@ export function VoicePill({ resolveUrl, durationMs, label, className, createAudi
       return;
     }
     if (state === 'loading') return;
-    void play();
+    void play(Boolean(expired));
   }
 
-  const view: 'failed' | 'queued' | 'pending' | PillState = failed ? 'failed' : pending ? (queuedPlay ? 'queued' : 'pending') : state;
+  const view: 'failed' | 'expired' | 'queued' | 'pending' | PillState = failed
+    ? 'failed'
+    : expired && state !== 'loading' && state !== 'playing'
+      ? 'expired'
+      : pending
+        ? queuedPlay
+          ? 'queued'
+          : 'pending'
+        : state;
   const total = durationMs ?? detectedMs ?? 0;
   const text =
     view === 'failed'
       ? t('voice.failed')
-      : view === 'queued'
-        ? t('voice.queued')
-        : view === 'pending'
-          ? t('voice.pending')
+      : view === 'expired'
+        ? t('media.expired')
+        : view === 'queued'
+          ? t('voice.queued')
+          : view === 'pending'
+            ? t('voice.pending')
+            : view === 'playing'
+              ? fmt(elapsed)
+              : total
+                ? fmt(total)
+                : (label ?? '');
+  const icon =
+    view === 'failed'
+      ? '⚠️'
+      : view === 'expired'
+        ? '↻'
+        : view === 'queued' || view === 'pending'
+          ? '⏳'
           : view === 'playing'
-            ? fmt(elapsed)
-            : total
-              ? fmt(total)
-              : (label ?? '');
-  const icon = view === 'failed' ? '⚠️' : view === 'queued' || view === 'pending' ? '⏳' : view === 'playing' ? '❚❚' : view === 'loading' ? '…' : view === 'error' ? '↻' : '▶';
+            ? '❚❚'
+            : view === 'loading'
+              ? '…'
+              : view === 'error'
+                ? '↻'
+                : '▶';
   const aria =
     view === 'failed'
       ? t('voice.ariaFailed')
-      : view === 'pending'
-        ? t('voice.ariaPending')
-        : view === 'queued'
-          ? t('voice.ariaQueued')
-          : view === 'playing'
-            ? t('voice.ariaPlaying')
-            : t('voice.ariaPlay');
+      : view === 'expired'
+        ? t('media.expired')
+        : view === 'pending'
+          ? t('voice.ariaPending')
+          : view === 'queued'
+            ? t('voice.ariaQueued')
+            : view === 'playing'
+              ? t('voice.ariaPlaying')
+              : t('voice.ariaPlay');
   return (
     <button
       type="button"
-      className={['k-voice', `is-${view}`, className].filter(Boolean).join(' ')}
+      className={['k-voice', `is-${view}`, view === 'expired' && 'k-vp-expired', className].filter(Boolean).join(' ')}
       aria-label={aria}
       data-state={view}
       disabled={view === 'failed'}
@@ -230,7 +268,7 @@ export function VoicePill({ resolveUrl, durationMs, label, className, createAudi
       <span className="k-voice-icon" aria-hidden>
         {icon}
       </span>
-      {view !== 'failed' && view !== 'pending' && view !== 'queued' && (
+      {view !== 'failed' && view !== 'expired' && view !== 'pending' && view !== 'queued' && (
         <span className="k-wave" aria-hidden>
           <i />
           <i />

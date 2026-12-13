@@ -338,6 +338,30 @@ describe('FileBrowser · CRUD', () => {
     expect(pre.querySelector('.hl-sec')?.textContent).toBe('# Hello band');
   });
 
+  it('MediaPreview skips media.hydrate (0 RPCs) and renders unavailable when ref is expired', async () => {
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.read' && payload.rel_path === 'cover.png') {
+        return Promise.resolve({
+          rel_path: 'cover.png',
+          name: 'cover.png',
+          kind: 'media',
+          size: 2048,
+          updated_at: 100,
+          mime: 'image/png',
+          ref: 'cover.png',
+          writable: false,
+        });
+      }
+      return defaultRpc(type, payload);
+    });
+    useStore.setState({ media: { 'ref:cover.png': { status: 'expired' } } });
+    await renderRoot();
+    fireEvent.click(screen.getByText('cover.png'));
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+    expect(screen.getByText('媒体预览暂不可用')).toBeTruthy();
+    expect(calls('media.hydrate')).toHaveLength(0);
+  });
+
   it('validEntryName rejects empty, slash and dot-dot names', () => {
     expect(validEntryName('')).toBeNull();
     expect(validEntryName('  ')).toBeNull();
