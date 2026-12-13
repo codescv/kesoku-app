@@ -19,6 +19,7 @@ import type { SocketStatus } from './ws';
 import type { ChatItem, InspectorPanel, PolicyState, StreamPreview, TurnEvent } from './types';
 import { applyClear, applyDelta, fromActiveTurn, type DeltaPayload } from '../features/stream/previewBuffer';
 import { sanitizeMediaRev } from './mediaCache';
+import { rewriteHostMediaUrl } from './hostBridge';
 import { clearSessionScrolls, deleteSessionScroll } from './scrollMemory';
 
 const GAMES_FILE = 'game/games.json';
@@ -684,7 +685,10 @@ export const actions = {
         case 'media.ready': {
           const p = payload as EngineToClientPayload<'media.ready'>;
           const nowSec = Date.now() / 1000;
-          const freshUrl = p.url && (!p.expires_at || p.expires_at < 1_000_000_000 || p.expires_at - 30 > nowSec) ? p.url : undefined;
+          const freshUrl =
+            p.url && (!p.expires_at || p.expires_at < 1_000_000_000 || p.expires_at - 30 > nowSec)
+              ? rewriteHostMediaUrl(p.url, 'get')
+              : undefined;
           const rev = sanitizeMediaRev(p.rev);
           const entry: MediaEntry = {
             status: 'ready',

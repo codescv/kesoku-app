@@ -1,5 +1,6 @@
 import { LIMITS } from '@kesoku/protocol';
 import { db } from './db';
+import { isSameOriginUrl, rewriteHostMediaUrl } from './hostBridge';
 
 /** Default persistent image cache cap: 1 GiB (configurable for tests). */
 export const MAX_MEDIA_CACHE_BYTES = 1024 * 1024 * 1024;
@@ -717,38 +718,43 @@ export async function fetchAndCacheImage(
   }
 
   const promise: Promise<string> = (async (): Promise<string> => {
+    const fetchUrl = rewriteHostMediaUrl(url, 'get');
+    const sameOrigin = isSameOriginUrl(fetchUrl);
     try {
-      const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
-      if (myEpoch !== cacheEpoch || !res || !res.ok) return url;
+      const res = await fetch(fetchUrl, {
+        mode: sameOrigin ? 'same-origin' : 'cors',
+        credentials: sameOrigin ? 'same-origin' : 'omit',
+      });
+      if (myEpoch !== cacheEpoch || !res || !res.ok) return fetchUrl;
 
       const contentLength = Number(res.headers?.get?.('content-length') ?? '');
       if (Number.isFinite(contentLength) && contentLength > MAX_SINGLE_IMAGE_BYTES) {
-        return url;
+        return fetchUrl;
       }
 
       const headerMime = normalizeMime(res.headers?.get?.('content-type'));
       if (headerMime && (REJECTED_MIME_RE.test(headerMime) || headerMime.includes('xml') || headerMime.includes('html'))) {
-        return url;
+        return fetchUrl;
       }
       const candidateMime = headerMime && headerMime !== 'application/octet-stream' ? headerMime : normalizeMime(opts.mime);
       if (!isCacheableImageMime(candidateMime, keys, url)) {
-        return url;
+        return fetchUrl;
       }
 
       const blob = await res.blob();
       if (myEpoch !== cacheEpoch || !blob || blob.size <= 0 || blob.size > MAX_SINGLE_IMAGE_BYTES) {
-        return url;
+        return fetchUrl;
       }
       const blobMime = normalizeMime(blob.type);
       if (blobMime && (REJECTED_MIME_RE.test(blobMime) || blobMime.includes('xml') || blobMime.includes('html'))) {
-        return url;
+        return fetchUrl;
       }
       const finalMime = candidateMime || blobMime || 'image/octet-stream';
       const cachedUrl = await putCachedImageInternal(keys, blob, finalMime, myEpoch, authKeys);
-      if (myEpoch !== cacheEpoch) return url;
-      return cachedUrl ?? url;
+      if (myEpoch !== cacheEpoch) return fetchUrl;
+      return cachedUrl ?? fetchUrl;
     } catch {
-      return url;
+      return fetchUrl;
     }
   })().finally(() => {
     for (const alias of lookupKeys) {

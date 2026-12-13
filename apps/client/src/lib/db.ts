@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import type { SessionSummary } from '@kesoku/protocol';
 import type { ChatItem } from './types';
 import { purgeSessionMediaCache } from './mediaCache';
+import { getHostBridge } from './hostBridge';
 
 export interface SessionRow {
   session_id: string;
@@ -129,6 +130,9 @@ export async function kvGet<T>(key: string, fallback: T): Promise<T> {
 
 export async function kvSet(key: string, value: unknown): Promise<void> {
   await db.kv.put({ key, value });
+  if (key === 'settings' && value && typeof value === 'object' && !Array.isArray(value)) {
+    void Promise.resolve(getHostBridge()?.saveSettings?.(value as Record<string, unknown>)).catch(() => {});
+  }
 }
 
 /** Completely purge a deleted session and its messages/cursors/states/last_session pointer from IndexedDB. */

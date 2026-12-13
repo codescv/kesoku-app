@@ -2,6 +2,7 @@ import { t } from '@kesoku/ui';
 import { getPlatform, isNative } from '../native/platform';
 import { secureStore } from '../native/secureStore';
 import { db, kvGet, kvSet } from './db';
+import { getHostBridge } from './hostBridge';
 import { clearMediaCache } from './mediaCache';
 import { clearLexicalCache } from './lexicalCache';
 import { clearSessionScrolls } from './scrollMemory';
@@ -58,17 +59,26 @@ export async function setRelayBase(url: string): Promise<void> {
 }
 
 export async function wsUrl(): Promise<string> {
+  const hostWs = await getHostBridge()?.getWsUrl?.();
+  if (typeof hostWs === 'string' && hostWs.trim()) return hostWs.trim();
   const base = await getRelayBase();
   return base.replace(/^http/, 'ws') + '/ws';
 }
 
-/** Native: token from Keychain / EncryptedSharedPreferences. Web: `null` (HttpOnly cookie carries it). */
+/** Native / embedded host: token from secure storage or host bridge. Web: `null` (HttpOnly cookie carries it). */
 export async function getDeviceToken(): Promise<string | null> {
+  const host = getHostBridge();
+  if (host?.getDeviceToken) return (await host.getDeviceToken()) ?? null;
   if (!isNative()) return null;
   return secureStore.get(TOKEN_KEY);
 }
 
 export async function getAuthInfo(): Promise<AuthInfo | null> {
+  const host = getHostBridge();
+  if (host?.getAuthInfo) {
+    const info = await host.getAuthInfo();
+    if (info) return info;
+  }
   return kvGet<AuthInfo | null>('auth', null);
 }
 
@@ -96,9 +106,30 @@ async function persist(device_id: string, token: string | undefined, kind: AuthI
 }
 
 /** Redeem a 6-digit pairing code from `kesoku app pair`. */
-export async function pair(code: string, name?: string): Promise<AuthInfo> {
+export async function pair(code: string, name?: string, relayOverride?: string): Promise<AuthInfo> {
   const clean = code.replace(/\D/g, '');
   if (clean.length !== 6) throw new AuthError('BAD_CODE', t('auth.enterSixDigits'));
+  const host = getHostBridge();
+  if (host?.pair) {
+    try {
+      const res = await host.pair(clean, relayOverride, name ?? defaultDeviceName());
+      await kvSet('auth', res satisfies AuthInfo).catch(() => {});
+      return res;
+    } catch (err) {
+      if (err instanceof AuthError) throw err;
+      const codeStr =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : 'PAIR_FAILED';
+      const status =
+        err && typeof err === 'object' && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+          ? (err as { status: number }).status
+          : 0;
+      if (status === 429 || codeStr === 'RATE_LIMITED') throw new AuthError('RATE_LIMITED', t('auth.rateLimited10m'), 429);
+      const msg = err instanceof Error && err.message ? err.message : t('auth.pairFailed');
+      throw new AuthError(codeStr, msg, status);
+    }
+  }
   const { status, data } = await postJson('/pair', {
     code: clean,
     device: { platform: getPlatform(), model: navigator.userAgent.slice(0, 64), name: name ?? defaultDeviceName() },
@@ -121,6 +152,7 @@ let cachedAuthConfig: AuthConfig | null = null;
 let cachedAuthBase = '';
 
 export async function getAuthConfig(): Promise<AuthConfig> {
+  if (getHostBridge()?.preferPairing) return NO_AUTH_CONFIG;
   try {
     const base = await getRelayBase();
     if (cachedAuthConfig && cachedAuthBase === base) return cachedAuthConfig;
@@ -225,10 +257,19 @@ export async function googleLogin(preloadedCfg?: AuthConfig): Promise<AuthInfo> 
 }
 
 export async function logout(): Promise<void> {
-  try {
-    await postJson('/auth/logout', {});
-  } catch {
-    /* offline: still clear locally */
+  const host = getHostBridge();
+  if (host?.logout) {
+    try {
+      await host.logout();
+    } catch {
+      /* offline: still clear locally */
+    }
+  } else {
+    try {
+      await postJson('/auth/logout', {});
+    } catch {
+      /* offline: still clear locally */
+    }
   }
   if (isNative()) await secureStore.remove(TOKEN_KEY);
   await db.kv.delete('auth');
@@ -238,6 +279,8 @@ export async function logout(): Promise<void> {
 }
 
 export async function hasCredentials(): Promise<boolean> {
+  const host = getHostBridge();
+  if (host?.getDeviceToken) return Boolean(await host.getDeviceToken());
   if (isNative()) return !!(await secureStore.get(TOKEN_KEY));
   return !!(await getAuthInfo());
 }

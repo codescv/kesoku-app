@@ -14,6 +14,7 @@ import {
 import { getUiLocale, t } from '@kesoku/ui';
 import { getPlatform } from '../native/platform';
 import { getDeviceToken, wsUrl } from './auth';
+import { getHostBridge, isSameOriginUrl, rewriteHostMediaUrl } from './hostBridge';
 import { allCursors, db, kvSet, purgeSessionFromDb, reconcileSessionsInDb, saveMessages, setCursor } from './db';
 import {
   buildAuthoritativeMediaAliases,
@@ -236,6 +237,7 @@ function onStatus(status: SocketStatus, info?: { retryInMs?: number; deviceId?: 
     // required): drop the local marker so the next boot shows the sign-in screen instead of retrying.
     useStore.setState({ auth: 'needed', authKind: null, email: null });
     void db.kv.delete('auth').catch(() => {});
+    void Promise.resolve(getHostBridge()?.logout?.()).catch(() => {});
     clearLexicalCache();
     void clearMediaCache().catch(() => {});
   }
@@ -834,7 +836,14 @@ export const kesoku = {
       filename,
       ...(sessionId ? { session_id: sessionId } : {}),
     });
-    const res = await fetch(ticket.put_url, { method: 'PUT', body: file, headers: { 'Content-Type': mime, ...(ticket.headers ?? {}) } });
+    const putUrl = rewriteHostMediaUrl(ticket.put_url, 'put');
+    const sameOrigin = isSameOriginUrl(putUrl);
+    const res = await fetch(putUrl, {
+      method: 'PUT',
+      body: file,
+      ...(sameOrigin ? { credentials: 'same-origin' as const } : {}),
+      headers: { 'Content-Type': mime, ...(ticket.headers ?? {}) },
+    });
     if (!res.ok) throw new Error(`upload failed (${res.status})`);
     return { object: ticket.object, mime, filename, bytes: file.size };
   },
@@ -915,6 +924,7 @@ export const kesoku = {
       extra: { object?: string; mime?: string; kind?: string; rev?: string; prune?: boolean } = {},
     ): Promise<string | null> => {
       if (!url) return null;
+      const resolvedUrl = rewriteHostMediaUrl(url, 'get');
       const finalObj = ref.object || extra.object;
       const finalRev = sanitizeMediaRev(extra.rev) ?? effRev;
       const shouldCache =
@@ -922,7 +932,7 @@ export const kesoku = {
         (isImage ||
           extra.kind === 'image' ||
           isImageMedia({ mime: ctx.mime || extra.mime, object: finalObj, ref: ref.ref, url }));
-      if (!shouldCache) return url;
+      if (!shouldCache) return resolvedUrl;
       const aliases = buildMediaAliases({
         object: finalObj,
         ref: ref.ref,
@@ -937,7 +947,7 @@ export const kesoku = {
         avatarRev: ctx.avatarRev,
         rev: finalRev,
       });
-      if (!aliases.length) return url;
+      if (!aliases.length) return resolvedUrl;
       const cachedUrl = await fetchAndCacheImage(url, aliases, {
         mime: ctx.mime || extra.mime,
         authoritative,

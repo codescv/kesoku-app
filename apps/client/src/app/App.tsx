@@ -3,6 +3,7 @@ import { getUiLocale, refreshSystemLanguage, setUiLanguage, t } from '@kesoku/ui
 import { kesoku } from '../lib/client';
 import { actions, DEFAULT_SETTINGS, useStore, type Screen, type Settings } from '../lib/store';
 import { getAuthInfo, hasCredentials } from '../lib/auth';
+import { getHostBridge } from '../lib/hostBridge';
 import { db, kvGet, kvSet, loadMessages, purgeSessionFromDb, reconcileSessionsInDb } from '../lib/db';
 import { deleteSessionScroll, hydrateSessionScrolls } from '../lib/scrollMemory';
 import { AuthScreen } from '../features/auth/AuthScreen';
@@ -87,7 +88,9 @@ const RESTORABLE_SCREENS = new Set<Screen>(['chat', 'tools', 'workout', 'notes',
 
 async function restoreLocal() {
   const settings = await kvGet<Settings>('settings', DEFAULT_SETTINGS);
-  actions.setSettings({ ...DEFAULT_SETTINGS, ...settings });
+  const hostSettings = await Promise.resolve(getHostBridge()?.loadSettings?.()).catch(() => null);
+  const mergedHost = hostSettings && typeof hostSettings === 'object' && !Array.isArray(hostSettings) ? (hostSettings as Partial<Settings>) : {};
+  actions.setSettings({ ...DEFAULT_SETTINGS, ...settings, ...mergedHost });
   const rows = await db.sessions.toArray().catch(() => []);
   if (rows.length) actions.setSessions(rows.map((r) => r.data));
   await hydrateSessionScrolls().catch(() => {});
@@ -127,7 +130,7 @@ export function App() {
       if (ok) {
         useStore.setState({ auth: 'ok' });
         void kesoku.start();
-      } else if (!isNative()) {
+      } else if (!isNative() && !getHostBridge()?.preferPairing) {
         // Web: the HttpOnly session cookie may still be valid even without the local marker — probe it.
         void kesoku.start();
         setTimeout(() => {

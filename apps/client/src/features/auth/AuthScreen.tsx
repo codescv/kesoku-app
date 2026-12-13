@@ -3,18 +3,23 @@ import { parseDeepLink } from '../../native/deeplinks';
 import { isNative } from '../../native/platform';
 import { tryNativeQrScan } from '../../native/qr';
 import { AuthError, getAuthConfig, getRelayBase, googleLogin, pair, preloadGoogleAuth, setRelayBase, type AuthConfig } from '../../lib/auth';
+import { getHostBridge } from '../../lib/hostBridge';
 import { QrScannerModal } from './QrScannerModal';
 import { UiIcon, useT } from '@kesoku/ui';
 
 export function AuthScreen({ onDone, initialCode, initialRelay }: { onDone: () => void; initialCode?: string; initialRelay?: string }) {
   const tr = useT();
   const native = isNative();
+  const host = getHostBridge();
+  const hostPairing = !native && Boolean(host?.preferPairing);
+  const showRelayField = native || hostPairing;
+  const hideQrScanner = Boolean(host?.hideQrScanner);
   const [code, setCode] = useState(initialCode ?? '');
-  const [relay, setRelay] = useState(initialRelay ?? '');
+  const [relay, setRelay] = useState(initialRelay ?? (hostPairing ? (host?.defaultRelayUrl ?? '') : ''));
   const [google, setGoogle] = useState(false);
   const [authCfg, setAuthCfg] = useState<AuthConfig | null>(null);
   // Web: hold rendering until /auth/config answers so the pairing form never flashes.
-  const [loadingConfig, setLoadingConfig] = useState(!native);
+  const [loadingConfig, setLoadingConfig] = useState(!native && !hostPairing);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -22,6 +27,10 @@ export function AuthScreen({ onDone, initialCode, initialRelay }: { onDone: () =
   useEffect(() => {
     if (native) {
       void getRelayBase().then((u) => setRelay((cur) => cur || u));
+      return;
+    }
+    if (hostPairing) {
+      setLoadingConfig(false);
       return;
     }
     let alive = true;
@@ -46,7 +55,7 @@ export function AuthScreen({ onDone, initialCode, initialRelay }: { onDone: () =
     setBusy(true);
     try {
       if (native) await setRelayBase(targetRelay.trim());
-      await pair(targetCode);
+      await pair(targetCode, undefined, hostPairing ? targetRelay.trim() || undefined : undefined);
       onDone();
     } catch (x) {
       setErr(x instanceof AuthError ? x.message : tr('auth.networkError'));
@@ -152,17 +161,21 @@ export function AuthScreen({ onDone, initialCode, initialRelay }: { onDone: () =
         {showPairing && (
           <>
             <p className="k-auth-sub">{tr('auth.pairSub')}</p>
-            <button
-              type="button"
-              className="k-btn k-btn-primary k-btn-block k-btn-lg k-qr-scan-btn"
-              disabled={busy}
-              onClick={() => void handleStartQrScan()}
-            >
-              <UiIcon name="qr" size={22} /> {tr('auth.scanQrPair')}
-            </button>
-            <div className="k-auth-or">{tr('auth.orManualCode')}</div>
+            {!hideQrScanner && (
+              <>
+                <button
+                  type="button"
+                  className="k-btn k-btn-primary k-btn-block k-btn-lg k-qr-scan-btn"
+                  disabled={busy}
+                  onClick={() => void handleStartQrScan()}
+                >
+                  <UiIcon name="qr" size={22} /> {tr('auth.scanQrPair')}
+                </button>
+                <div className="k-auth-or">{tr('auth.orManualCode')}</div>
+              </>
+            )}
             <form onSubmit={submitPair} className="k-auth-form">
-              {native && (
+              {showRelayField && (
                 <label className="k-field">
                   <span>{tr('auth.relayUrl')}</span>
                   <input

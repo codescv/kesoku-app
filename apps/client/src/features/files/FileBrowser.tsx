@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { EngineToClientPayload } from '@kesoku/protocol';
 import { UiIcon, fileIconName, formatLocaleDate, t as tGlobal, useLocale, useT, type UiIconName, type ResolvedLocale, type MessageKey } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { getHostBridge, isSameOriginUrl, rewriteHostMediaUrl } from '../../lib/hostBridge';
 import { actions, useStore } from '../../lib/store';
 import { Markdown } from '../segments/Markdown';
 import { CodeHighlight } from './CodeHighlight';
@@ -76,6 +77,18 @@ function base64ToBlob(b64: string, mime: string): Blob {
 }
 
 function saveBlob(blob: Blob, name: string): void {
+  const hostDownload = getHostBridge()?.downloadBlob;
+  if (typeof hostDownload === 'function') {
+    void Promise.resolve(hostDownload(blob, name)).then((handled) => {
+      if (handled) return;
+      saveBlobAnchor(blob, name);
+    });
+    return;
+  }
+  saveBlobAnchor(blob, name);
+}
+
+function saveBlobAnchor(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -93,14 +106,18 @@ function saveBlob(blob: Blob, name: string): void {
 
 /** Large files come back as a signed URL: fetch it into a Blob, or fall back to opening the URL. */
 async function downloadUrl(url: string, name: string): Promise<void> {
+  const handled = await Promise.resolve(getHostBridge()?.downloadUrl?.(url, name)).catch(() => false);
+  if (handled) return;
+  const fetchUrl = rewriteHostMediaUrl(url, 'get');
+  const sameOrigin = isSameOriginUrl(fetchUrl);
   try {
-    const resp = await fetch(url);
+    const resp = sameOrigin ? await fetch(fetchUrl, { credentials: 'same-origin' }) : await fetch(fetchUrl);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     saveBlob(await resp.blob(), name);
   } catch {
     // CORS-blocked or offline fetch: let the browser handle the signed URL directly.
     const a = document.createElement('a');
-    a.href = url;
+    a.href = fetchUrl;
     a.download = name;
     a.target = '_blank';
     a.rel = 'noopener';
