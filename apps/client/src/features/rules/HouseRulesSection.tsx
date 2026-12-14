@@ -19,7 +19,7 @@ export interface HouseRulesSectionProps {
 }
 
 /**
- * Compact active house-rules preview card rendered in the right workbench panel and mode panels.
+ * Compact active session-rules preview card rendered in the right workbench panel and mode panels.
  * Click any rule item to jump straight to it in `HouseRulesModal`, or use the empty CTA to add one.
  */
 export function HouseRulesSection({

@@ -24,7 +24,7 @@ import {
   SessionSummarySchema,
   UserProfileSchema,
 } from './common';
-import { ERROR_CODES } from './constants';
+import { ERROR_CODES, LIMITS } from './constants';
 
 const sid = z.string().min(1).max(64);
 const empty = z.object({}).passthrough();
@@ -33,7 +33,7 @@ const utf8Encoder = new TextEncoder();
 function utf8ByteLength(s: string): number {
   return utf8Encoder.encode(s).length;
 }
-/** A session house rule entry stored in `game/rules.json` and returned by `rules.update.result`. */
+/** A session rule entry stored in `game/rules.json` and returned by `rules.update.result`. */
 export const RuleActionSchema = z.enum(['add', 'update', 'retire', 'revive', 'pin']);
 export type RuleAction = z.infer<typeof RuleActionSchema>;
 
@@ -57,10 +57,6 @@ export type RuleRecord = z.infer<typeof RuleRecordSchema>;
 /** One equipped item sold when an off-field party member is dismissed (`party.update` `dismiss`). */
 const PartySoldItemSchema = z
   .object({ slot: z.string().max(32).optional(), name: z.string().max(120), price: z.number().int().nonnegative() })
-  .passthrough();
-/** Result of `session.notes.get` / `session.notes.put` (the session's pinned `notes.md`). */
-const SessionNotesResultSchema = z
-  .object({ session_id: z.string(), content: z.string(), bytes: z.number().nonnegative(), updated_at: z.number().nullable().optional() })
   .passthrough();
 
 // ───────────────────────────── Client → Engine (via relay) ─────────────────────────────
@@ -94,10 +90,6 @@ export const ClientToEngine = {
   'session.open': z.object({ session_id: sid }),
   'session.rename': z.object({ session_id: sid, title: z.string().min(1).max(120) }),
   'session.delete': z.object({ session_id: sid }),
-  /** Read the session's pinned notes (`notes.md`, injected as `<context name="notes">` on every turn). */
-  'session.notes.get': z.object({ session_id: sid }),
-  /** Overwrite the session's pinned notes (empty string clears them). */
-  'session.notes.put': z.object({ session_id: sid, content: z.string().max(64 * 1024) }),
   'session.search': z.object({
     q: z.string().min(1).max(200),
     role: z.string().optional(),
@@ -152,14 +144,16 @@ export const ClientToEngine = {
       text: z
         .string()
         .min(1)
-        .max(400)
-        .refine((s) => utf8ByteLength(s) <= 400, { message: 'text must be <= 400 UTF-8 bytes' })
+        .max(LIMITS.RULE_TEXT_MAX_BYTES)
+        .refine((s) => utf8ByteLength(s) <= LIMITS.RULE_TEXT_MAX_BYTES, {
+          message: `text must be <= ${LIMITS.RULE_TEXT_MAX_BYTES} UTF-8 bytes`,
+        })
         .optional(),
       scope: z
         .string()
         .regex(/^[A-Za-z0-9_.-]{1,64}$/)
         .optional(),
-      reason: z.string().max(200).optional(),
+      reason: z.string().max(LIMITS.RULE_REASON_MAX_CHARS).optional(),
       pinned: z.boolean().optional(),
       force_revive: z.boolean().optional(),
     })
@@ -429,8 +423,6 @@ export const EngineToClient = {
   'session.list.result': z.object({ sessions: z.array(SessionSummarySchema), next_cursor: z.string().nullable().optional() }).passthrough(),
   'session.rename.result': ok,
   'session.delete.result': ok,
-  'session.notes.get.result': SessionNotesResultSchema,
-  'session.notes.put.result': SessionNotesResultSchema,
   'session.search.result': z.object({ hits: z.array(SearchHitSchema) }).passthrough(),
   'history.page.result': z.object({ session_id: z.string(), messages: z.array(MessageRecordSchema), has_more: z.boolean() }).passthrough(),
   'ui.pick.result': ok,

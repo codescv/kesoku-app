@@ -42,7 +42,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.70';
+export const APP_VERSION = '0.1.71';
 
 type Payload = Record<string, unknown>;
 
@@ -777,29 +777,6 @@ export const kesoku = {
       const msg = err instanceof RpcError && err.code ? `${t('client.deleteSessionFailed')} (${err.code})` : t('client.deleteSessionFailed');
       actions.toast(msg, 'error');
     }
-  },
-
-  // ── session pinned notes (`notes.md`, injected as <context name="notes"> every turn) ──
-  /** Fetch the session's pinned notes and mirror them into `stateFiles[sid]['notes.md']`. */
-  async getSessionNotes(sessionId: string): Promise<EngineToClientPayload<'session.notes.get.result'>> {
-    const res = await kesoku.rpc<EngineToClientPayload<'session.notes.get.result'>>(
-      'session.notes.get',
-      { session_id: sessionId },
-      { retryOnReconnect: true },
-    );
-    actions.setSessionNotes(sessionId, String(res?.content ?? ''));
-    return res;
-  },
-
-  /** Overwrite the session's pinned notes (empty string clears them) and mirror the saved content locally. */
-  async saveSessionNotes(sessionId: string, content: string): Promise<EngineToClientPayload<'session.notes.put.result'>> {
-    const res = await kesoku.rpc<EngineToClientPayload<'session.notes.put.result'>>(
-      'session.notes.put',
-      { session_id: sessionId, content },
-      { retryOnReconnect: true },
-    );
-    actions.setSessionNotes(sessionId, typeof res?.content === 'string' ? res.content : content);
-    return res;
   },
 
   // ── memory policies (V1.2) ──

@@ -5,7 +5,9 @@ import { __test, kesoku } from '../../src/lib/client';
 import { actions, initialState, useStore } from '../../src/lib/store';
 import { KesokuSocket, RpcError } from '../../src/lib/ws';
 import {
+  RULE_REASON_MAX_CHARS,
   RULE_TEXT_MAX_BYTES,
+  RULE_TEXT_WARN_BYTES,
   countVisibleActiveRules,
   extractAvailableScopes,
   extractTombstoneConflict,
@@ -150,10 +152,13 @@ describe('rulesModel', () => {
   it('computes accurate UTF-8 byte lengths for ASCII, CJK, and multi-byte chars', () => {
     expect(utf8ByteLength('')).toBe(0);
     expect(utf8ByteLength('abc')).toBe(3);
-    expect(utf8ByteLength('房规')).toBe(6);
-    expect(utf8ByteLength('规'.repeat(133))).toBe(399);
-    expect(utf8ByteLength('规'.repeat(134))).toBe(402);
-    expect(RULE_TEXT_MAX_BYTES).toBe(400);
+    expect(utf8ByteLength('规则')).toBe(6);
+    expect(utf8ByteLength('规'.repeat(160))).toBe(480);
+    expect(utf8ByteLength('规'.repeat(200))).toBe(600);
+    expect(utf8ByteLength('规'.repeat(201))).toBe(603);
+    expect(RULE_TEXT_MAX_BYTES).toBe(600);
+    expect(RULE_TEXT_WARN_BYTES).toBe(480);
+    expect(RULE_REASON_MAX_CHARS).toBe(200);
   });
 
   it('extracts RULE_TOMBSTONE_CONFLICT details cleanly', () => {
@@ -168,7 +173,7 @@ describe('rulesModel', () => {
 
   it('formats scope labels across zh-CN, en, and ja', () => {
     setUiLanguage('zh-CN');
-    expect(formatScopeLabel('global')).toBe('本局通用');
+    expect(formatScopeLabel('global')).toBe('全会话通用');
     expect(formatScopeLabel('trpg')).toBe('桌面跑团');
     expect(formatScopeLabel('custom_scope')).toBe('custom_scope');
 

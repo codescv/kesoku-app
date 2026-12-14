@@ -373,17 +373,19 @@ describe('v0.1.27 · TopBar declutter, pinned Notes polish & inline 角色与形
     expect(gradle).toContain(`versionName "${APP_VERSION}"`);
   });
 
-  it('mobile role sheet in a mode session: roles + 置顶 Notes only, without 退出当前模式', () => {
+  it('mobile role sheet in a mode session: roles + Rules row only, without 退出当前模式 or standalone topbar-rules-btn', () => {
     useStore.setState({ sessions: { s1: { session_id: 's1', title: '跑团', role: 'coder', mode_id: 'trpg', updated_at: Date.now() / 1000 } as never } });
     render(<RoleModeCapsule sessionId="s1" modeId="trpg" />);
+    expect(screen.queryByTestId('topbar-rules-btn')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
     const sheet = screen.getByRole('dialog');
     expect(sheet.querySelectorAll('.k-rm-role')).toHaveLength(PERSONAS.length);
     expect(sheet.querySelectorAll('.k-link-row')).toHaveLength(1);
-    expect(screen.getByTestId('topbar-session-notes-btn')).toBeTruthy();
+    expect(screen.getByTestId('capsule-rules-btn')).toBeTruthy();
+    expect(screen.queryByTestId('topbar-session-notes-btn')).toBeNull();
     expect(screen.queryByTestId('topbar-mode-section')).toBeNull();
     expect(screen.queryByTestId('topbar-stop-mode')).toBeNull();
-    expect(sheet.textContent).not.toMatch(/退出当前模式|切换模式|记忆库|角色与形象工坊|简易便签|当前模式记忆/);
+    expect(sheet.textContent).not.toMatch(/退出当前模式|切换模式|记忆库|角色与形象工坊|简易便签|置顶便签|当前模式记忆/);
   });
 
   it('mobile Shell renders 角色与形象工坊 inside .k-col-center like other secondary screens', () => {
@@ -396,24 +398,19 @@ describe('v0.1.27 · TopBar declutter, pinned Notes polish & inline 角色与形
     expect(document.querySelector('.k-topbar')).toBeNull();
   });
 
-  it('global.css: role sheet drops exit-mode rules; pinned Notes uses sans typography without the subtitle', () => {
+  it('global.css & rules.css: drop retired exit-mode, snotes, notes-scope, and topbar-rules styles', () => {
+    const rulesCss = readFileSync(resolve(__dirname, '../src/features/rules/rules.css'), 'utf8');
     expect(globalCss).not.toContain('.k-rm-policy');
     expect(globalCss).not.toContain('.k-sheet-note');
     expect(globalCss).not.toContain('.k-rm-actions');
     expect(globalCss).not.toContain('.k-rm-mode-row');
     expect(globalCss).not.toContain('.k-rm-mode-confirm');
-    expect(globalCss).not.toContain('.k-snotes-sub');
-    expect(globalCss).not.toContain('.k-snotes-label');
-    const input = globalCss.slice(globalCss.indexOf('.k-snotes-input {'), globalCss.indexOf('}', globalCss.indexOf('.k-snotes-input {')));
-    expect(input).toContain('font-family: var(--font-sans)');
-    expect(input).toContain('font-size: 15px');
-    expect(input).toContain('line-height: 1.6');
-    expect(input).toContain('background: var(--card)');
-    expect(input).not.toContain('--font-mono');
-    const preview = globalCss.slice(globalCss.indexOf('.k-snotes-preview {'), globalCss.indexOf('}', globalCss.indexOf('.k-snotes-preview {')));
-    expect(preview).toContain('var(--subcard');
-    expect(preview).toContain('font-family: var(--font-sans)');
-    expect(globalCss).not.toMatch(/\.k-snotes[^{]*\{[^}]*--font-mono/);
+    expect(globalCss).not.toContain('.k-snotes');
+    expect(globalCss).not.toContain('.k-notes-scope');
+    expect(globalCss).not.toContain('.k-link-row-session-notes');
+    expect(globalCss).toContain('.k-link-row-rules .k-pill');
+    expect(rulesCss).not.toContain('.k-topbar-rules-btn');
+    expect(rulesCss).not.toContain('.k-topbar-rules-badge');
   });
 
   it('persona.css: .ps-root no longer covers the viewport and .ps-top shrinks to 50px on mobile', () => {

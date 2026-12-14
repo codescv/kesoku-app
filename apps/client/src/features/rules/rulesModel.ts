@@ -1,4 +1,4 @@
-import type { ModeId, RuleRecord } from '@kesoku/protocol';
+import { LIMITS, type ModeId, type RuleRecord } from '@kesoku/protocol';
 import { normalizeModeId } from '@kesoku/hud';
 import { modeMeta, t, type ResolvedLocale } from '@kesoku/ui';
 
@@ -6,14 +6,14 @@ export const RULES_FILE = 'game/rules.json';
 export const INSTANCES_FILE = 'game/instances.json';
 export const GAMES_FILE = 'game/games.json';
 
-export const RULE_TEXT_MAX_BYTES = 400;
-export const RULE_TEXT_WARN_BYTES = 320;
-export const RULE_REASON_MAX_CHARS = 200;
+export const RULE_TEXT_MAX_BYTES = LIMITS.RULE_TEXT_MAX_BYTES;
+export const RULE_TEXT_WARN_BYTES = 480;
+export const RULE_REASON_MAX_CHARS = LIMITS.RULE_REASON_MAX_CHARS;
 
 const SCOPE_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const encoder = new TextEncoder();
 
-/** UTF-8 byte length of `str` (matches protocol / engine 400-byte validation). */
+/** UTF-8 byte length of `str` (matches protocol / engine 600-byte validation). */
 export function utf8ByteLength(str: string): number {
   return encoder.encode(str).length;
 }

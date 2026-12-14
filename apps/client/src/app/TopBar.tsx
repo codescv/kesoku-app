@@ -8,7 +8,6 @@ import { useAvatarUrl } from '../features/persona/avatar';
 import { fallbackRoleId, roleAvatarRef, roleFallbackName, sortRoles } from '../features/persona/model';
 import { countVisibleActiveRules } from '../features/rules/rulesModel';
 import { selectHasActiveWorkout, useWorkoutStore } from '../features/workout/store';
-import '../features/rules/rules.css';
 
 const MODEL_SHORT_LABEL: Record<string, string> = {
   'gemini-4-neon': 'Neon',
@@ -120,7 +119,8 @@ export function RoleModeCapsule({ sessionId, modeId, nestedTitle }: { sessionId:
   const effectiveMode = (pending && pending.sessionId === sessionId ? pending.modeId : modeId) as ModeId;
   const draftRole = useStore((s) => s.ui.draftRole);
   const roleFilter = useStore((s) => s.ui.roleFilter);
-  const sessionNotesPinned = useStore((s) => (sessionId ? String(s.stateFiles[sessionId]?.['notes.md'] ?? '').trim().length > 0 : false));
+  const stateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined));
+  const activeRuleCount = sessionId ? countVisibleActiveRules(stateFiles, effectiveMode) : 0;
   // New Session (no session yet): the role the user picked here / on the Launchpad starts the next session.
   const role = session?.role ?? draftRole ?? roleFilter ?? fallbackRoleId(personas);
   const persona = personas.find((p) => p.role_id === role);
@@ -173,16 +173,20 @@ export function RoleModeCapsule({ sessionId, modeId, nestedTitle }: { sessionId:
           {sessionId && (
             <button
               type="button"
-              className="k-link-row k-link-row-session-notes"
-              data-testid="topbar-session-notes-btn"
+              className="k-link-row k-link-row-rules"
+              data-testid="capsule-rules-btn"
               onClick={() => {
                 closeSheet();
-                actions.setUi({ sessionNotesId: sessionId });
+                actions.setUi({ houseRulesModal: { sessionId } });
               }}
             >
               <span>
-                <UiIcon name="pin" size={18} /> {tr('topbar.pinnedNotes')}
-                {sessionNotesPinned && <span className="k-pill k-pill-primary k-pill-sm">{tr('topbar.pinnedBadge')}</span>}
+                <UiIcon name="scroll" size={18} /> {tr('rules.title')}
+                {activeRuleCount > 0 && (
+                  <span className="k-pill k-pill-primary k-pill-sm" data-testid="capsule-rules-count">
+                    {activeRuleCount > 99 ? '99+' : activeRuleCount}
+                  </span>
+                )}
               </span>
               <UiIcon name="chevron-right" size={18} />
             </button>
@@ -196,9 +200,7 @@ export function RoleModeCapsule({ sessionId, modeId, nestedTitle }: { sessionId:
 export function TopBar({ sessionId, modeId, nestedTitle, onMenu, showMenu }: { sessionId: string | null; modeId: ModeId; nestedTitle?: string; onMenu: () => void; showMenu: boolean }) {
   const tr = useT();
   const screen = useStore((s) => s.ui.screen);
-  const stateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined));
   const hasActiveWorkout = useWorkoutStore(selectHasActiveWorkout);
-  const activeRuleCount = sessionId ? countVisibleActiveRules(stateFiles, modeId) : 0;
   return (
     <header className="k-topbar" style={{ ['--mode' as string]: modeMeta(modeId).color }}>
       {showMenu ? (
@@ -224,27 +226,6 @@ export function TopBar({ sessionId, modeId, nestedTitle, onMenu, showMenu }: { s
         >
           <UiIcon name="dumbbell" size={20} />
           <span className="k-topbar-workout-dot" aria-hidden />
-        </button>
-      )}
-      {sessionId && screen === 'chat' && (
-        <button
-          type="button"
-          className={'k-icon-btn k-topbar-rules-btn' + (activeRuleCount > 0 ? ' has-rules' : '')}
-          data-testid="topbar-rules-btn"
-          aria-label={
-            activeRuleCount > 0
-              ? tr('rules.openWithCountAria', { count: activeRuleCount })
-              : tr('rules.openAria')
-          }
-          title={tr('rules.title')}
-          onClick={() => actions.setUi({ houseRulesModal: { sessionId } })}
-        >
-          <UiIcon name="scroll" size={20} />
-          {activeRuleCount > 0 && (
-            <span className="k-topbar-rules-badge" data-testid="topbar-rules-count" aria-hidden="true">
-              {activeRuleCount > 99 ? '99+' : activeRuleCount}
-            </span>
-          )}
         </button>
       )}
       <ModelCapsule sessionId={sessionId} />

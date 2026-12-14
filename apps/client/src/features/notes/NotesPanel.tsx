@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Segmented, UiIcon, t as tGlobal, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
-import { actions, useStore } from '../../lib/store';
+import { actions } from '../../lib/store';
 import { Markdown } from '../segments/Markdown';
-import { SessionNotesEditor } from './SessionNotesSheet';
 
 export interface StickyNoteItem {
   id: string;
@@ -148,7 +147,6 @@ function isNotFoundError(err: unknown): boolean {
 }
 
 type ViewMode = 'cards' | 'raw';
-export type NotesScope = 'session' | 'global';
 
 /** Desktop Inspector tab strip (记忆库 | 便签) shown at the top of the embedded panel. */
 function NotesInspectorTabs() {
@@ -181,56 +179,8 @@ function NotesInspectorTabs() {
   );
 }
 
-/**
- * Notes screen / Inspector tab. With an open session, a scope switcher toggles between the
- * session's pinned notes (`session.notes.*`) and the global scratchpad (`$AWD/notes.md`, default).
- */
+/** Notes screen / Inspector tab for the global workspace scratchpad (`$AWD/notes.md`). */
 export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?: () => void }) {
-  const t = useT();
-  const currentSessionId = useStore((s) => s.currentSessionId);
-  const [scope, setScope] = useState<NotesScope>('global');
-  const switcher = currentSessionId ? (
-    <div className="k-notes-scope" data-testid="notes-scope-switcher">
-      <Segmented
-        ariaLabel={t('notes.scopeAria')}
-        size="sm"
-        value={scope}
-        onChange={setScope}
-        options={[
-          { value: 'session', label: t('notes.scopeSession') },
-          { value: 'global', label: t('notes.scopeGlobal') },
-        ]}
-      />
-    </div>
-  ) : null;
-
-  if (!currentSessionId || scope === 'global') return <GlobalNotesPanel embedded={embedded} onClose={onClose} scopeSwitcher={switcher} />;
-
-  return (
-    <div className={'k-notes' + (embedded ? ' is-embedded' : '')} data-testid="notes-panel" data-scope="session">
-      {embedded && <NotesInspectorTabs />}
-      <header className="k-notes-head">
-        <div className="k-notes-title-row">
-          {!embedded && onClose && (
-            <button type="button" className="k-icon-btn" aria-label={t('common.back')} onClick={onClose}>
-              <UiIcon name="arrow-left" size={20} />
-            </button>
-          )}
-          <h2 className="k-notes-title">
-            <UiIcon name="pin" size={embedded ? 18 : 20} />
-            <span>{t('notes.scopeSession')}</span>
-          </h2>
-        </div>
-      </header>
-      {switcher}
-      <div className="k-notes-body">
-        <SessionNotesEditor sessionId={currentSessionId} embedded={embedded} />
-      </div>
-    </div>
-  );
-}
-
-function GlobalNotesPanel({ embedded, onClose, scopeSwitcher }: { embedded?: boolean; onClose?: () => void; scopeSwitcher?: ReactNode }) {
   const t = useT();
   const [viewMode, setViewMode] = useState<ViewMode>('cards');
   const [items, setItems] = useState<StickyNoteItem[]>([]);
@@ -457,8 +407,6 @@ function GlobalNotesPanel({ embedded, onClose, scopeSwitcher }: { embedded?: boo
           </button>
         </div>
       </header>
-
-      {scopeSwitcher}
 
       {loadError && (
         <div className="k-notes-error" role="alert">

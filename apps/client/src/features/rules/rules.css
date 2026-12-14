@@ -1,39 +1,4 @@
-/* House Rules (`房规`) section & modal — Warm Washi Light × Frosted Night Dark */
-
-/* ── TopBar 1-tap rules entry button ── */
-.k-topbar-rules-btn {
-  position: relative;
-  width: var(--topbar-ctrl-h, var(--hit));
-  height: var(--topbar-ctrl-h, var(--hit));
-  min-width: 40px;
-  min-height: 40px;
-  box-sizing: border-box;
-  flex-shrink: 0;
-  color: var(--ink);
-}
-.k-topbar-rules-btn.has-rules {
-  color: var(--primary-strong);
-  border-color: var(--primary-border);
-  background: var(--primary-soft);
-}
-.k-topbar-rules-badge {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--primary-strong);
-  color: #fff;
-  font-size: 10.5px;
-  font-weight: 800;
-  line-height: 17px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  border: 1.5px solid var(--bg);
-  pointer-events: none;
-}
+/* Session Rules section & modal — Warm Washi Light × Frosted Night Dark */
 
 /* ── Side-panel / Mode HUD compact preview section ── */
 .kr-sec {
@@ -305,6 +270,23 @@
   font-weight: 800;
   color: var(--ink);
   line-height: 1.25;
+}
+.kr-session-pill {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kr-loading {
+  padding: 18px 14px;
+  border-radius: 14px;
+  background: var(--subcard);
+  border: 1px dashed var(--line-strong);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: center;
 }
 .kr-close-btn {
   width: 36px;

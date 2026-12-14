@@ -44,10 +44,11 @@ export interface HouseRulesModalProps {
 const EMPTY_FILES: Record<string, unknown> = {};
 
 /**
- * Chronicle-inspired House Rules (`房规`) modal (desktop) / bottom sheet (mobile).
- * Supports adding, inline editing with IME-safe 400 B UTF-8 byte counter, scope selection,
+ * Session Rules modal (desktop) / bottom sheet (mobile).
+ * Supports adding, inline editing with IME-safe 600 B UTF-8 byte counter, scope selection,
  * pinning, 2-step inline retire with reason, collapsible retired archive with 1-click restore,
- * and tombstone conflict recovery (`RULE_TOMBSTONE_CONFLICT` → `force_revive`).
+ * unopened-session hydration (`openSession(..., { keepUi: true })`), and tombstone conflict
+ * recovery (`RULE_TOMBSTONE_CONFLICT` → `force_revive`).
  */
 export function HouseRulesModal({
   open,
@@ -61,7 +62,10 @@ export function HouseRulesModal({
   const tr = useT();
   const locale = useLocale();
   const titleId = useId();
-  const stateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined)) ?? EMPTY_FILES;
+  const rawStateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined));
+  const stateFiles = rawStateFiles ?? EMPTY_FILES;
+  const currentSessionId = useStore((s) => s.currentSessionId);
+  const sessionTitle = useStore((s) => (sessionId ? s.sessions[sessionId]?.title?.trim() || '' : ''));
   const storeStreaming = useStore((s) => Boolean(sessionId && s.previews[sessionId] && !s.previews[sessionId]?.interrupted));
   const isStreaming = isStreamingProp ?? storeStreaming;
 
@@ -94,12 +98,54 @@ export function HouseRulesModal({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [hydrating, setHydrating] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const sessionIdRef = useRef<string | null>(sessionId);
   sessionIdRef.current = sessionId;
+  const hydrateSeqRef = useRef(0);
   const backdropDownRef = useRef(false);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const triggerHydrate = useCallback((reqSessionId: string) => {
+    const seq = ++hydrateSeqRef.current;
+    setHydrating(true);
+    setLoadFailed(false);
+    void kesoku.openSession(reqSessionId, { keepUi: true }).then(
+      () => {
+        if (hydrateSeqRef.current !== seq || sessionIdRef.current !== reqSessionId) return;
+        setHydrating(false);
+      },
+      () => {
+        if (hydrateSeqRef.current !== seq || sessionIdRef.current !== reqSessionId) return;
+        setHydrating(false);
+        setLoadFailed(true);
+      },
+    );
+  }, []);
+
+  // Hydrate unopened sessions on demand without disturbing currentSessionId / screen / drawer.
+  useEffect(() => {
+    hydrateSeqRef.current += 1;
+    if (!open || !sessionId) {
+      setHydrating(false);
+      setLoadFailed(false);
+      return;
+    }
+    if (useStore.getState().stateFiles[sessionId] === undefined) {
+      triggerHydrate(sessionId);
+    } else {
+      setHydrating(false);
+      setLoadFailed(false);
+    }
+    return () => {
+      hydrateSeqRef.current += 1;
+    };
+  }, [open, sessionId, triggerHydrate]);
+
+  const showLoading = hydrating && rawStateFiles === undefined;
+  const showLoadError = loadFailed && rawStateFiles === undefined;
 
   // Always reset all draft, scope, busy, and transient state when the target session changes.
   useEffect(() => {
@@ -459,9 +505,16 @@ export function HouseRulesModal({
             <h2 id={titleId} className="kr-head-title">
               {tr('rules.title')}
             </h2>
-            <span className="kr-sec-cnt" data-testid="house-rules-active-count">
-              {tr('rules.activeCount', { count: visibleActiveCount })}
-            </span>
+            {sessionId !== currentSessionId && sessionTitle && (
+              <span className="k-pill k-pill-sm k-pill-neutral kr-session-pill" data-testid="house-rules-session-pill">
+                {sessionTitle}
+              </span>
+            )}
+            {!showLoading && !showLoadError && (
+              <span className="kr-sec-cnt" data-testid="house-rules-active-count">
+                {tr('rules.activeCount', { count: visibleActiveCount })}
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -501,7 +554,22 @@ export function HouseRulesModal({
             </div>
           )}
 
-          {errorText && (
+          {showLoadError && (
+            <div className="kr-notice kr-notice-warn" role="alert" data-testid="house-rules-error">
+              <UiIcon name="alert" size={16} />
+              <span className="kr-notice-body">{tr('rules.loadFailed')}</span>
+              <button
+                type="button"
+                className="k-btn k-btn-sm k-btn-ghost"
+                data-testid="house-rules-retry"
+                onClick={() => triggerHydrate(sessionId)}
+              >
+                {tr('common.retry')}
+              </button>
+            </div>
+          )}
+
+          {!showLoadError && errorText && (
             <div className="kr-notice kr-notice-warn" role="alert" data-testid="house-rules-error">
               <UiIcon name="alert" size={16} />
               <span className="kr-notice-body">{errorText}</span>
@@ -516,7 +584,13 @@ export function HouseRulesModal({
             </div>
           )}
 
-          {/* Active rules list */}
+          {showLoading ? (
+            <div className="kr-loading" data-testid="house-rules-loading">
+              {tr('rules.loading')}
+            </div>
+          ) : !showLoadError ? (
+            <>
+              {/* Active rules list */}
           {active.length > 0 ? (
             <div className="kr-list" data-testid="house-rules-active-list">
               {active.map((rule) => {
@@ -933,6 +1007,8 @@ export function HouseRulesModal({
               )}
             </div>
           )}
+            </>
+          ) : null}
         </div>
       </div>
     </div>
