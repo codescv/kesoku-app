@@ -129,6 +129,8 @@ export const LIMITS = Object.freeze({
   BIO_MAX_BYTES: 2048,
   PROFILE_MD_MAX_BYTES: 12 * 1024,
   PROPOSAL_TEXT_MAX: 500,
+  RULE_TEXT_MAX_BYTES: 600,
+  RULE_REASON_MAX_CHARS: 200,
 });
 
 export const SESSION_COOKIE_SECURE = '__Host-kesoku_session';

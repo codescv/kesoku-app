@@ -194,9 +194,7 @@ export interface KesokuState {
     composerQuote: ComposerQuote | null;
     /** Active staged question choice(s) attached to the composer bar before sending. */
     composerPick: ComposerPick | null;
-    /** Session whose pinned notes (`notes.md`) sheet is open, or null. */
-    sessionNotesId: string | null;
-    /** Session whose House Rules (`game/rules.json`) modal is open, or null. */
+    /** Session whose Rules (`game/rules.json`) modal is open, or null. */
     houseRulesModal: { sessionId: string; focusRuleId?: string } | null;
   };
   toasts: Toast[];
@@ -248,7 +246,7 @@ export function initialState(): KesokuState {
     avatarJobs: {},
     searchHits: [],
     settings: { ...DEFAULT_SETTINGS },
-    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerAction: null, composerQuote: null, composerPick: null, sessionNotesId: null, houseRulesModal: null },
+    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerAction: null, composerQuote: null, composerPick: null, houseRulesModal: null },
     toasts: [],
   };
 }
@@ -411,15 +409,6 @@ export const actions = {
       return { ui: { ...s.ui, composerInsert: insert } };
     });
   },
-  /** Mirror the session's pinned notes into `stateFiles[sid]['notes.md']` (blank content removes the entry). */
-  setSessionNotes(sessionId: string, content: string) {
-    set((s) => {
-      const files = { ...(s.stateFiles[sessionId] ?? {}) };
-      if (content.trim()) files['notes.md'] = content;
-      else delete files['notes.md'];
-      return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
-    });
-  },
   setSettings(patch: Partial<Settings>) {
     set((s) => ({ settings: { ...s.settings, ...patch } }));
     if (patch.language !== undefined) setUiLanguage(patch.language);
@@ -439,17 +428,15 @@ export const actions = {
       const clearPick = s.ui.composerPick?.sessionId === id;
       const clearAction = s.ui.composerAction?.sessionId === id;
       const clearInsert = s.ui.composerInsert?.sessionId === id;
-      const clearNotes = s.ui.sessionNotesId === id;
       const clearRules = s.ui.houseRulesModal?.sessionId === id;
       const uiPatch =
-        clearPick || clearAction || clearInsert || clearNotes || clearRules
+        clearPick || clearAction || clearInsert || clearRules
           ? {
               ui: {
                 ...s.ui,
                 ...(clearPick ? { composerPick: null } : {}),
                 ...(clearAction ? { composerAction: null } : {}),
                 ...(clearInsert ? { composerInsert: null } : {}),
-                ...(clearNotes ? { sessionNotesId: null } : {}),
                 ...(clearRules ? { houseRulesModal: null } : {}),
               },
             }

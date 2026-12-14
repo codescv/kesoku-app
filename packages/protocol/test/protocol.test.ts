@@ -356,31 +356,6 @@ describe('workspace CRUD frames', () => {
   });
 });
 
-describe('session pinned notes frames (v0.1.26)', () => {
-  it('session.notes.get / put validate session_id and the 64 KiB content cap', () => {
-    expect(validatePayload(ClientToEngine, 'session.notes.get', { session_id: 's1' })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'session.notes.get', { session_id: '' })?.ok).toBe(false);
-    expect(validatePayload(ClientToEngine, 'session.notes.get', {})?.ok).toBe(false);
-    expect(validatePayload(ClientToEngine, 'session.notes.put', { session_id: 's1', content: '' })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'session.notes.put', { session_id: 's1', content: '# 置顶\n- a' })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'session.notes.put', { session_id: 's1', content: 'x'.repeat(64 * 1024) })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'session.notes.put', { session_id: 's1', content: 'x'.repeat(64 * 1024 + 1) })?.ok).toBe(false);
-    expect(validatePayload(ClientToEngine, 'session.notes.put', { session_id: 's1' })?.ok).toBe(false);
-  });
-
-  it('session.notes.*.result carry content, bytes and a nullable updated_at', () => {
-    for (const t of ['session.notes.get.result', 'session.notes.put.result'] as const) {
-      const schema = EngineToClient[t];
-      expect(schema.safeParse({ session_id: 's1', content: 'a', bytes: 1, updated_at: 1_700_000_000 }).success).toBe(true);
-      expect(schema.safeParse({ session_id: 's1', content: '', bytes: 0, updated_at: null }).success).toBe(true);
-      expect(schema.safeParse({ session_id: 's1', content: '', bytes: 0 }).success).toBe(true);
-      expect(schema.safeParse({ session_id: 's1', content: '', bytes: -1 }).success).toBe(false);
-      expect(schema.safeParse({ session_id: 's1', bytes: 0 }).success).toBe(false);
-      expect((schema.parse({ session_id: 's1', content: '', bytes: 0, path: 'notes.md' }) as { path?: string }).path).toBe('notes.md');
-    }
-  });
-});
-
 describe('roster editor & mode defaults frames', () => {
   it('mirrors the 4 KiB MODE_PREFS_MAX_BYTES limit for custom casting policies', () => {
     expect(LIMITS.MODE_PREFS_MAX_BYTES).toBe(4096);
@@ -611,7 +586,16 @@ describe('lexical.explain prefetch & sense-group frames', () => {
   });
 });
 
-describe('house rules frames (rules.update)', () => {
+describe('session rules frames (rules.update)', () => {
+  it('exposes canonical rule limits and retires legacy session.notes.* frame schemas', () => {
+    expect(LIMITS.RULE_TEXT_MAX_BYTES).toBe(600);
+    expect(LIMITS.RULE_REASON_MAX_CHARS).toBe(200);
+    expect(validatePayload(ClientToEngine, 'session.notes.get', { session_id: 's1' })).toBeNull();
+    expect(validatePayload(ClientToEngine, 'session.notes.put', { session_id: 's1', content: '' })).toBeNull();
+    expect(validatePayload(EngineToClient, 'session.notes.get.result', { session_id: 's1', content: '', bytes: 0 })).toBeNull();
+    expect(validatePayload(EngineToClient, 'session.notes.put.result', { session_id: 's1', content: '', bytes: 0 })).toBeNull();
+  });
+
   it('includes RULE_TOMBSTONE_CONFLICT and VALIDATION_ERROR in ERROR_CODES and allows error details', () => {
     expect(ERROR_CODES).toContain('RULE_TOMBSTONE_CONFLICT');
     expect(ERROR_CODES).toContain('VALIDATION_ERROR');
@@ -637,11 +621,12 @@ describe('house rules frames (rules.update)', () => {
     expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a', reason: 'nope' })?.ok).toBe(false);
     expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a', pinned: true })?.ok).toBe(false);
 
-    // UTF-8 400 byte cap: 133 CJK chars = 399 bytes (ok), 134 CJK chars = 402 bytes (rejected)
-    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '规'.repeat(133) })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '规'.repeat(134) })?.ok).toBe(false);
-    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a'.repeat(400) })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a'.repeat(401) })?.ok).toBe(false);
+    // UTF-8 600 byte cap: 200 CJK chars = 600 bytes (ok), 200 CJK + '!' = 601 bytes & 201 CJK = 603 bytes (rejected)
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '规'.repeat(200) })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '规'.repeat(200) + '!' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: '规'.repeat(201) })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a'.repeat(600) })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'a'.repeat(601) })?.ok).toBe(false);
 
     // scope regex validation
     expect(validatePayload(ClientToEngine, 'rules.update', { session_id: 's1', action: 'add', text: 'x', scope: 'story_theater.v1-a' })?.ok).toBe(true);

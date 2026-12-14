@@ -84,7 +84,9 @@ describe('i18n core', () => {
     expect(zh['thinking.low']).toBe('低');
     expect(zh['thinking.medium']).toBe('中');
     expect(zh['thinking.high']).toBe('高');
-    expect(zh['topbar.pinnedNotes']).toBe('置顶便签');
+    expect(zh['rules.title']).toBe('规则');
+    expect(LOCALE_MESSAGES.en['rules.title']).toBe('Rules');
+    expect(LOCALE_MESSAGES.ja['rules.title']).toBe('ルール');
     expect(zh['card.stepCompare']).toBe('课本与地道对比');
     expect(zh['mode.galgame.title']).toBe('恋爱物语');
     expect(zh['mode.trpg.title']).toBe('桌面跑团');
@@ -93,6 +95,22 @@ describe('i18n core', () => {
     expect(zh['card.gradingPass']).not.toContain('PASS');
     expect(zh['settings.sessionSeqLabel'].replace(/\{seq\}/g, '')).not.toContain('seq');
     expect(zh['shell.takenOverBanner']).not.toContain('App');
+  });
+
+  it('uses unified Rules terminology across all locales with zero legacy house-rule or snotes keys', () => {
+    const legacyRe = /房规|house rule|ハウスルール/i;
+    for (const locale of RESOLVED_LOCALES) {
+      const dict = LOCALE_MESSAGES[locale] as Record<string, string>;
+      expect(dict['topbar.pinnedNotes']).toBeUndefined();
+      expect(dict['topbar.pinnedBadge']).toBeUndefined();
+      expect(dict['notes.scopeAria']).toBeUndefined();
+      expect(dict['notes.scopeSession']).toBeUndefined();
+      expect(dict['notes.scopeGlobal']).toBeUndefined();
+      for (const [k, v] of Object.entries(dict)) {
+        expect(k.startsWith('snotes.'), `${locale}.${k}`).toBe(false);
+        expect(legacyRe.test(v), `${locale}.${k} contains legacy term: ${v}`).toBe(false);
+      }
+    }
   });
 
   it('updates active locale, document.documentElement.lang, and live getters reactively', () => {

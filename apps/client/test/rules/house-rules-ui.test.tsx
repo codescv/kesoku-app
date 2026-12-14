@@ -68,8 +68,8 @@ afterEach(() => {
 describe('HouseRulesSection & TopBar / Shell entrypoints', () => {
   it('renders compact active rules sorted pinned-first, zero emojis, and opens modal focused on clicked rule', () => {
     const rules: RuleRecord[] = [
-      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '普通房规', pinned: false },
-      { id: 'R2', version: 2, scope: 'trpg', status: 'active', text: '置顶跑团房规', pinned: true },
+      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '普通规则', pinned: false },
+      { id: 'R2', version: 2, scope: 'trpg', status: 'active', text: '置顶跑团规则', pinned: true },
       { id: 'R3', version: 1, scope: 'global', status: 'retired', text: '已废除', retire_reason: '过期' },
     ];
     seedSession(rules);
@@ -97,7 +97,7 @@ describe('HouseRulesSection & TopBar / Shell entrypoints', () => {
     const onOpen = vi.fn();
     const { rerender } = render(<HouseRulesSection sessionId="s1" onOpen={onOpen} />);
     const cta = screen.getByTestId('house-rules-section-empty-cta');
-    expect(cta.textContent).toContain('暂无房规');
+    expect(cta.textContent).toContain('暂无规则');
     fireEvent.click(cta);
     expect(onOpen).toHaveBeenCalledWith(undefined);
 
@@ -106,29 +106,38 @@ describe('HouseRulesSection & TopBar / Shell entrypoints', () => {
     expect(screen.getByTestId('house-rules-section-empty-ro')).toBeTruthy();
   });
 
-  it('TopBar provides 1-tap House Rules button with active count badge and opens modal in Shell', () => {
-    seedSession([
-      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '保持悬疑基调' },
-    ], { modeId: 'chat' });
+  it('TopBar omits standalone topbar-rules-btn and exposes Rules entry with active count inside RoleModeCapsule sheet', () => {
+    seedSession(
+      [{ id: 'R1', version: 1, scope: 'global', status: 'active', text: '保持悬疑基调' }],
+      { modeId: 'chat' },
+    );
 
     render(<TopBar sessionId="s1" modeId="chat" onMenu={() => {}} showMenu={false} />);
-    const btn = screen.getByTestId('topbar-rules-btn');
+    expect(screen.queryByTestId('topbar-rules-btn')).toBeNull();
+    expect(screen.queryByTestId('topbar-rules-count')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
+    const btn = screen.getByTestId('capsule-rules-btn');
     expect(btn.querySelector('[data-ui-icon="scroll"]')).toBeTruthy();
-    expect(screen.getByTestId('topbar-rules-count').textContent).toBe('1');
+    expect(btn.textContent).toContain('规则');
+    expect(screen.getByTestId('capsule-rules-count').textContent).toBe('1');
     expect(btn.textContent).not.toMatch(EMOJI_RE);
 
     fireEvent.click(btn);
     expect(useStore.getState().ui.houseRulesModal).toEqual({ sessionId: 's1' });
   });
 
-  it('Shell opens portaled HouseRulesModal from TopBar tap across sessions', () => {
-    seedSession([
-      { id: 'R1', version: 1, scope: 'global', status: 'active', text: '每次回复两段以内' },
-    ], { modeId: 'galgame' });
+  it('Shell opens portaled HouseRulesModal from RoleModeCapsule sheet tap', () => {
+    seedSession(
+      [{ id: 'R1', version: 1, scope: 'global', status: 'active', text: '每次回复两段以内' }],
+      { modeId: 'galgame' },
+    );
     mockRpc(() => ({ ok: true }));
 
     render(<Shell />);
-    fireEvent.click(screen.getByTestId('topbar-rules-btn'));
+    expect(screen.queryByTestId('topbar-rules-btn')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
+    fireEvent.click(screen.getByTestId('capsule-rules-btn'));
     const modal = screen.getByTestId('house-rules-modal');
     expect(modal.getAttribute('role')).toBe('dialog');
     expect(modal.getAttribute('aria-modal')).toBe('true');
@@ -137,7 +146,7 @@ describe('HouseRulesSection & TopBar / Shell entrypoints', () => {
 });
 
 describe('HouseRulesModal full interactive flows', () => {
-  it('adds a rule with scope selection, IME-safe 400B UTF-8 counter, Ctrl+Enter shortcut, and similar_tombstone notice', async () => {
+  it('adds a rule with scope selection, IME-safe 600B UTF-8 counter (480B warn), Ctrl+Enter shortcut, and similar_tombstone notice', async () => {
     seedSession([], {
       modeId: 'trpg',
       instances: [{ id: 'i1', game: 'trpg', active: true }],
@@ -166,10 +175,24 @@ describe('HouseRulesModal full interactive flows', () => {
     const scopeSel = screen.getByTestId('rules-add-scope') as HTMLSelectElement;
 
     expect(submit.disabled).toBe(true);
-    expect(bytesEl.textContent).toBe('0 / 400 B');
+    expect(bytesEl.textContent).toBe('0 / 600 B');
 
-    // Exceed 400 UTF-8 bytes with 134 CJK characters (402 bytes) -> disables submit & marks over-limit
-    fireEvent.change(textarea, { target: { value: '规'.repeat(134) } });
+    // Warning state at 480 UTF-8 bytes (160 CJK chars) -> warns but keeps submit enabled
+    fireEvent.change(textarea, { target: { value: '规'.repeat(160) } });
+    expect(bytesEl.textContent).toBe('480 / 600 B');
+    expect(bytesEl.className).toContain('is-warn');
+    expect(bytesEl.className).not.toContain('is-over');
+    expect(submit.disabled).toBe(false);
+
+    // Exact 600 UTF-8 bytes (200 CJK chars) -> still valid
+    fireEvent.change(textarea, { target: { value: '规'.repeat(200) } });
+    expect(bytesEl.textContent).toBe('600 / 600 B');
+    expect(bytesEl.className).toContain('is-warn');
+    expect(bytesEl.className).not.toContain('is-over');
+    expect(submit.disabled).toBe(false);
+
+    // Exceed 600 UTF-8 bytes (200 CJK + '!' = 601 bytes) -> disables submit & marks over-limit
+    fireEvent.change(textarea, { target: { value: '规'.repeat(200) + '!' } });
     fireEvent.compositionEnd(textarea);
     expect(bytesEl.className).toContain('is-over');
     expect(submit.disabled).toBe(true);
@@ -177,7 +200,7 @@ describe('HouseRulesModal full interactive flows', () => {
     // Valid CJK text + scope change
     fireEvent.change(scopeSel, { target: { value: 'trpg' } });
     fireEvent.change(textarea, { target: { value: '战斗先掷先攻' } });
-    expect(bytesEl.textContent).toBe('18 / 400 B');
+    expect(bytesEl.textContent).toBe('18 / 600 B');
     expect(submit.disabled).toBe(false);
 
     // IME Enter must be ignored
@@ -201,7 +224,7 @@ describe('HouseRulesModal full interactive flows', () => {
     expect(textarea.value).toBe('');
   });
 
-  it('supports inline editing with scope change, 400B validation, and Escape layering', async () => {
+  it('supports inline editing with scope change, 600B validation, and Escape layering', async () => {
     const r1: RuleRecord = { id: 'R1', version: 1, scope: 'global', status: 'active', text: '旧规则' };
     seedSession([r1], { modeId: 'trpg' });
     const updated: RuleRecord = { id: 'R1', version: 2, scope: 'trpg', status: 'active', text: '新规则' };
@@ -487,12 +510,14 @@ describe('HouseRulesModal full interactive flows', () => {
     const modal = screen.getByTestId('house-rules-modal');
     expect(modal.textContent).not.toMatch(CJK_RE);
     expect(modal.textContent).not.toMatch(EMOJI_RE);
-    expect(modal.textContent).toContain('House Rules');
+    expect(modal.textContent).toContain('Rules');
+    expect(modal.textContent).not.toContain('House Rules');
     expect(modal.textContent).toContain('Tabletop RPG');
 
     // Switch live to Japanese
     act(() => setUiLanguage('ja'));
-    expect(modal.textContent).toContain('ハウスルール');
+    expect(modal.textContent).toContain('ルール');
+    expect(modal.textContent).not.toContain('ハウスルール');
   });
 
   it('P1-1: resets draft/scope/busy on session switch and ignores stale in-flight responses from prior session', async () => {
@@ -588,7 +613,7 @@ describe('HouseRulesModal full interactive flows', () => {
     });
   });
 
-  it('P1-2: marks inactive-scope rules, excludes them from TopBar/Modal badge counts, and hides stopped game scopes', () => {
+  it('P1-2: marks inactive-scope rules, excludes them from Capsule/Section/Modal badge counts, and hides stopped game scopes', () => {
     const now = Date.now() / 1000;
     const rules: RuleRecord[] = [
       { id: 'R1', version: 1, scope: 'global', status: 'active', text: '通用规则' },
@@ -619,8 +644,11 @@ describe('HouseRulesModal full interactive flows', () => {
       </>,
     );
 
-    // Only R1 (global) is currently visible -> count is 1 across TopBar, Section, and Modal
-    expect(screen.getByTestId('topbar-rules-count').textContent).toBe('1');
+    expect(screen.queryByTestId('topbar-rules-btn')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
+
+    // Only R1 (global) is currently visible -> count is 1 across Capsule, Section, and Modal
+    expect(screen.getByTestId('capsule-rules-count').textContent).toBe('1');
     expect(screen.getByTestId('house-rules-section-count').textContent).toBe('1');
     expect(screen.getByTestId('house-rules-active-count').textContent).toBe('1 条生效');
 
@@ -690,12 +718,207 @@ describe('HouseRulesModal full interactive flows', () => {
     });
 
     render(<Shell />);
-    fireEvent.click(screen.getByTestId('topbar-rules-btn'));
+    fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
+    fireEvent.click(screen.getByTestId('capsule-rules-btn'));
     expect(screen.getByTestId('house-rules-modal')).toBeTruthy();
 
     act(() => {
       useStore.setState({ currentSessionId: 's2' });
     });
     expect(screen.queryByTestId('house-rules-modal')).toBeNull();
+  });
+
+  it('hydrates an unopened non-current session via openSession(keepUi: true), shows session pill, and keeps currentSessionId unchanged', async () => {
+    const now = Date.now() / 1000;
+    useStore.setState({
+      ...initialState(),
+      conn: { status: 'online', engineOnline: true, latencyMs: 10, deviceId: 'dev_1' },
+      personas: [{ role_id: 'asuka', display_name: '飞鸟', tagline: '同伴', builtin: true, avatar_rev: 0 }] as never,
+      currentSessionId: 's1',
+      sessions: {
+        s1: { session_id: 's1', title: '当前对话', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now } as never,
+        s2: { session_id: 's2', title: '未打开的会话', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now - 10 } as never,
+      },
+      stateFiles: {
+        s1: { 'game/rules.json': { counter: 0, rules: [] } },
+      },
+      ui: { ...initialState().ui, launchpad: false, screen: 'chat' },
+    });
+
+    let resolveSnap!: (env: ReturnType<typeof makeEnvelope>) => void;
+    const rpc = vi.fn((type: string, payload: Record<string, unknown>) => {
+      if (type === 'session.open' && payload.session_id === 's2') {
+        return new Promise<ReturnType<typeof makeEnvelope>>((r) => {
+          resolveSnap = r;
+        });
+      }
+      return Promise.resolve(makeEnvelope(`${type}.result`, { ok: true }));
+    });
+    __test.setSocket({ send: vi.fn(), rpc } as unknown as KesokuSocket);
+
+    render(<Shell />);
+    act(() => {
+      actions.setUi({ houseRulesModal: { sessionId: 's2' } });
+    });
+
+    // Shows loading indicator and cross-session title pill while openSession is in flight
+    expect(screen.getByTestId('house-rules-session-pill').textContent).toBe('未打开的会话');
+    expect(screen.getByTestId('house-rules-loading')).toBeTruthy();
+    expect(useStore.getState().currentSessionId).toBe('s1');
+    expect(rpc).toHaveBeenCalledWith('session.open', { session_id: 's2' }, { retryOnReconnect: true });
+
+    // Resolve snapshot -> rules appear, loading clears, currentSessionId remains s1
+    await act(async () => {
+      resolveSnap(
+        makeEnvelope('session.snapshot', {
+          session: { session_id: 's2', title: '未打开的会话', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now },
+          last_messages: [],
+          state_files: {
+            'game/rules.json': {
+              counter: 1,
+              rules: [{ id: 'R1', version: 1, scope: 'global', status: 'active', text: '远端加载的规则' }],
+            },
+          },
+          head_seq: 1,
+          origin_channel: 'app',
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('house-rules-loading')).toBeNull();
+      expect(screen.getByTestId('rule-card-R1').textContent).toContain('远端加载的规则');
+    });
+    expect(useStore.getState().currentSessionId).toBe('s1');
+  });
+
+  it('shows loadFailed error and retry button when unopened-session hydration fails', async () => {
+    const now = Date.now() / 1000;
+    useStore.setState({
+      ...initialState(),
+      conn: { status: 'online', engineOnline: true, latencyMs: 10, deviceId: 'dev_1' },
+      currentSessionId: 's1',
+      sessions: {
+        s1: { session_id: 's1', title: 'S1', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now } as never,
+        s2: { session_id: 's2', title: 'S2', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now - 5 } as never,
+      },
+      stateFiles: { s1: {} },
+    });
+
+    let attempt = 0;
+    const rpc = vi.fn(async (type: string) => {
+      if (type === 'session.open') {
+        attempt += 1;
+        if (attempt === 1) throw new Error('offline');
+        return makeEnvelope('session.snapshot', {
+          session: { session_id: 's2', title: 'S2', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now },
+          last_messages: [],
+          state_files: {
+            'game/rules.json': {
+              counter: 1,
+              rules: [{ id: 'R1', version: 1, scope: 'global', status: 'active', text: '重试后加载成功' }],
+            },
+          },
+          head_seq: 1,
+          origin_channel: 'app',
+        });
+      }
+      return makeEnvelope(`${type}.result`, { ok: true });
+    });
+    __test.setSocket({ send: vi.fn(), rpc } as unknown as KesokuSocket);
+
+    render(<HouseRulesModal open sessionId="s2" onClose={() => {}} />);
+    const errBanner = await screen.findByTestId('house-rules-error');
+    expect(errBanner.textContent).toContain('读取规则失败');
+
+    fireEvent.click(screen.getByTestId('house-rules-retry'));
+    expect(await screen.findByTestId('rule-card-R1')).toBeTruthy();
+    expect(screen.queryByTestId('house-rules-error')).toBeNull();
+  });
+
+  it('derives frame-0 modalReadOnly from SessionSummary for unopened foreign sessions (zero edit flash)', async () => {
+    const now = Date.now() / 1000;
+    useStore.setState({
+      ...initialState(),
+      conn: { status: 'online', engineOnline: true, latencyMs: 10, deviceId: 'dev_1' },
+      personas: [{ role_id: 'asuka', display_name: '飞鸟', tagline: '同伴', builtin: true, avatar_rev: 0 }] as never,
+      currentSessionId: 's1',
+      sessions: {
+        s1: { session_id: 's1', title: '本地会话', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now } as never,
+        sForeign: {
+          session_id: 'sForeign',
+          title: '外部群聊',
+          role: 'asuka',
+          mode_id: 'chat',
+          chatbot_id: 'discord',
+          origin_channel: 'discord',
+          app_bound: false,
+          updated_at: now - 5,
+        } as never,
+      },
+      stateFiles: { s1: {} },
+      // Notice: origin and takenOver have NEVER been populated for sForeign yet!
+      origin: {},
+      takenOver: {},
+      ui: { ...initialState().ui, launchpad: false, screen: 'chat' },
+    });
+
+    let resolveSnap!: (env: ReturnType<typeof makeEnvelope>) => void;
+    const rpc = vi.fn((type: string) => {
+      if (type === 'session.open') {
+        return new Promise<ReturnType<typeof makeEnvelope>>((r) => {
+          resolveSnap = r;
+        });
+      }
+      return Promise.resolve(makeEnvelope(`${type}.result`, { ok: true }));
+    });
+    __test.setSocket({ send: vi.fn(), rpc } as unknown as KesokuSocket);
+
+    render(<Shell />);
+    act(() => {
+      actions.setUi({ houseRulesModal: { sessionId: 'sForeign' } });
+    });
+
+    // Frame 0 while session.open is still pending: strictly read-only, zero edit controls
+    const modal = screen.getByTestId('house-rules-modal');
+    expect(modal.textContent).toContain('只读模式');
+    expect(screen.queryByTestId('house-rules-add-form')).toBeNull();
+    expect(screen.getByTestId('house-rules-loading')).toBeTruthy();
+
+    await act(async () => {
+      resolveSnap(
+        makeEnvelope('session.snapshot', {
+          session: {
+            session_id: 'sForeign',
+            title: '外部群聊',
+            role: 'asuka',
+            mode_id: 'chat',
+            chatbot_id: 'discord',
+            origin_channel: 'discord',
+            app_bound: false,
+            updated_at: now,
+          },
+          last_messages: [],
+          state_files: {
+            'game/rules.json': {
+              counter: 1,
+              rules: [{ id: 'R1', version: 1, scope: 'global', status: 'active', text: '外部只读规则' }],
+            },
+          },
+          head_seq: 1,
+          origin_channel: 'discord',
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('rule-card-R1').textContent).toContain('外部只读规则');
+    });
+    expect(screen.queryByTestId('house-rules-add-form')).toBeNull();
+    expect(screen.queryByTestId('rule-pin-R1')).toBeNull();
+    expect(screen.queryByTestId('rule-edit-R1')).toBeNull();
+    expect(screen.queryByTestId('rule-retire-R1')).toBeNull();
   });
 });

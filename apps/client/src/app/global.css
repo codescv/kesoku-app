@@ -1038,42 +1038,7 @@ html, body, #root { width: 100%; max-width: 100vw; overflow-x: hidden; }
 .k-note-edit-input { width: 100%; min-height: 88px; resize: vertical; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--accent); background: var(--subcard, var(--bg-elev)); color: var(--ink); font: 600 14.5px/1.5 var(--font-sans); }
 .k-note-edit-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
-/* Session pinned notes (SessionNotesSheet / NotesPanel 当前会话置顶 scope) */
-.k-notes-scope { padding: 10px 16px 0; max-width: 860px; width: 100%; margin: 0 auto; box-sizing: border-box; }
-.k-notes.is-embedded .k-notes-scope { padding: 0; max-width: none; }
-.k-notes-scope .k-seg { width: 100%; }
-.k-notes-scope .k-seg-item { flex: 1 1 0%; }
-.k-snotes { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.k-snotes-input {
-  display: block; width: 100%; box-sizing: border-box; min-height: 150px; resize: vertical;
-  padding: 12px 14px; border-radius: 16px; border: 1.5px solid var(--line); background: var(--card); color: var(--ink);
-  font-family: var(--font-sans); font-size: 15px; font-weight: 500; line-height: 1.6;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-.k-snotes-input::placeholder { color: var(--ink-3, var(--ink-2)); font-weight: 500; }
-.k-snotes-input:focus { outline: none; border-color: var(--primary-border, var(--primary)); box-shadow: 0 0 0 3px var(--primary-soft); }
-.k-snotes-input.is-err { border-color: var(--danger); }
-.k-snotes-preview {
-  padding: 12px 14px; border-radius: 16px; border: 1.5px solid var(--line); background: var(--subcard, var(--card));
-  font-family: var(--font-sans); font-size: 15px; line-height: 1.6; cursor: text;
-  max-height: min(52vh, 480px); overflow-y: auto; overflow-wrap: anywhere;
-  transition: border-color 0.15s ease;
-}
-.k-snotes-preview:hover, .k-snotes-preview:focus-visible { border-color: var(--primary-border, var(--line-strong)); outline: none; }
-.k-snotes-preview > :first-child, .k-snotes-preview .k-md > :first-child { margin-top: 0; }
-.k-snotes-preview > :last-child, .k-snotes-preview .k-md > :last-child { margin-bottom: 0; }
-.k-snotes-loading { padding: 18px 14px; border-radius: 16px; border: 1.5px dashed var(--line); color: var(--ink-2); font-size: 14px; font-weight: 600; text-align: center; }
-.k-snotes-limit { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--danger-soft, var(--subcard)); color: var(--danger); font-size: 13px; font-weight: 700; }
-.k-snotes-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.k-snotes-bar .k-btn { gap: 4px; }
-.k-snotes-spacer { flex: 1; }
-.k-snotes-clear:hover { color: var(--danger); }
-.k-snotes-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
-.k-snotes-title .k-icon, .k-snotes-title svg { flex-shrink: 0; color: var(--accent); }
-.k-snotes-title > span:not(.k-snotes-session) { flex-shrink: 0; }
-.k-snotes-session { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-snotes-sheet .k-sheet-body { padding-bottom: calc(16px + var(--safe-b, 0px)); }
-.k-link-row-session-notes .k-pill { margin-left: 2px; }
+.k-link-row-rules .k-pill { margin-left: 4px; }
 
 .k-notes-raw-wrap { flex: 1; display: flex; flex-direction: column; gap: 10px; min-height: 300px; }
 .k-notes-raw-editor { width: 100%; min-height: 320px; flex: 1; resize: vertical; padding: 14px; border-radius: 16px; border: 1.5px solid var(--line-strong); background: var(--card, var(--bg-card)); color: var(--ink); font: 500 14px/1.6 var(--font-mono); }

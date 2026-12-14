@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { makeEnvelope } from '@kesoku/protocol';
 import { ICON_STYLE_KEY } from '@kesoku/ui';
 import { initialState, actions, useStore } from '../src/lib/store';
@@ -7,6 +7,7 @@ import { kvGet } from '../src/lib/db';
 import { __test, kesoku } from '../src/lib/client';
 import type { KesokuSocket } from '../src/lib/ws';
 import { App, THEME_COLORS, applyThemeChrome, resolveTheme } from '../src/app/App';
+import { Shell } from '../src/app/Shell';
 import { RoleModeCapsule, ModelCapsule, TopBar } from '../src/app/TopBar';
 import { IconStyleCard, SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { SessionPanel } from '../src/features/session/SessionPanel';
@@ -87,22 +88,40 @@ describe('theme chrome sync (Item 5)', () => {
 });
 
 describe('TopBar (Items 1, 8, 10)', () => {
-  it('uses vector icons for menu / mode / model and no emoji', () => {
+  it('uses vector icons for menu / mode / model, omits standalone topbar-rules-btn, and has no emoji', () => {
     render(<TopBar sessionId="s1" modeId="trpg" onMenu={() => {}} showMenu />);
     const bar = document.querySelector('.k-topbar')!;
     expect(bar.querySelector('[data-ui-icon="menu"]')).toBeTruthy();
     expect(bar.querySelector('[data-ui-icon="spark"]')).toBeTruthy();
+    expect(screen.queryByTestId('topbar-rules-btn')).toBeNull();
+    expect(screen.queryByTestId('topbar-session-notes-btn')).toBeNull();
     expect(bar.textContent).not.toMatch(EMOJI);
   });
 
-  it('role sheet (v0.1.57) keeps roles and 置顶 Notes and removes 退出当前模式', () => {
+  it('role sheet keeps roles and Rules row (with active count when > 0) and removes 退出当前模式', () => {
+    useStore.setState({
+      stateFiles: {
+        s1: {
+          'game/rules.json': {
+            counter: 2,
+            rules: [
+              { id: 'R1', version: 1, scope: 'global', status: 'active', text: '简洁回答' },
+              { id: 'R2', version: 1, scope: 'global', status: 'active', text: '禁止剧透' },
+            ],
+          },
+        },
+      },
+    });
     render(<RoleModeCapsule sessionId="s1" modeId="jp_classroom" />);
     fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
     const sheet = screen.getByRole('dialog');
     expect(screen.queryByText(/Agent 目录/)).toBeNull();
     expect(screen.queryByText(/band/)).toBeNull();
-    for (const gone of ['角色与形象工坊', '记忆库', '简易便签', '切换模式', '当前模式记忆', '仅改当前模式', '退出当前模式']) expect(sheet.textContent).not.toContain(gone);
+    for (const gone of ['角色与形象工坊', '记忆库', '简易便签', '置顶便签', '切换模式', '当前模式记忆', '仅改当前模式', '退出当前模式']) {
+      expect(sheet.textContent).not.toContain(gone);
+    }
     expect(screen.queryByTestId('topbar-notes-btn')).toBeNull();
+    expect(screen.queryByTestId('topbar-session-notes-btn')).toBeNull();
     expect(screen.queryByTestId('topbar-mode-section')).toBeNull();
     expect(screen.queryByTestId('topbar-stop-mode')).toBeNull();
     expect(sheet.querySelector('.k-sheet-note')).toBeNull();
@@ -110,15 +129,20 @@ describe('TopBar (Items 1, 8, 10)', () => {
     expect(sheet.querySelector('[role="radiogroup"]')).toBeNull(); // no PolicySegmented
     expect(screen.getByText('切换角色')).toBeTruthy();
     expect(sheet.querySelector('.k-rm-roles')).toBeTruthy();
-    expect(screen.getByTestId('topbar-session-notes-btn').textContent).toContain('置顶便签');
+    const rulesRow = screen.getByTestId('capsule-rules-btn');
+    expect(rulesRow.textContent).toContain('规则');
+    expect(screen.getByTestId('capsule-rules-count').textContent).toBe('2');
+    fireEvent.click(rulesRow);
+    expect(useStore.getState().ui.houseRulesModal).toEqual({ sessionId: 's1' });
   });
 
-  it('role sheet omits mode exit section across all modes and before a session exists', () => {
+  it('role sheet omits mode exit section across all modes and hides Rules row before a session exists', () => {
     const { unmount } = render(<RoleModeCapsule sessionId="s1" modeId="chat" />);
     fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
     expect(screen.queryByTestId('topbar-mode-section')).toBeNull();
     expect(screen.queryByText('退出当前模式')).toBeNull();
-    expect(screen.getByTestId('topbar-session-notes-btn')).toBeTruthy();
+    expect(screen.getByTestId('capsule-rules-btn')).toBeTruthy();
+    expect(screen.queryByTestId('capsule-rules-count')).toBeNull();
     expect(document.querySelectorAll('.k-rm-section')).toHaveLength(1);
     unmount();
 
@@ -126,7 +150,7 @@ describe('TopBar (Items 1, 8, 10)', () => {
     fireEvent.click(screen.getByRole('button', { name: '角色与模式' }));
     expect(screen.getByText('选择对话角色')).toBeTruthy();
     expect(screen.queryByTestId('topbar-mode-section')).toBeNull();
-    expect(screen.queryByTestId('topbar-session-notes-btn')).toBeNull();
+    expect(screen.queryByTestId('capsule-rules-btn')).toBeNull();
     expect(screen.queryByText('切换模式')).toBeNull();
     expect(document.querySelectorAll('.k-rm-section')).toHaveLength(1);
   });
@@ -170,6 +194,70 @@ describe('SessionPanel (Items 1, 6, 7)', () => {
     for (const r of rows) expect(r.querySelector('.k-srow-mode [data-mode-icon]')).toBeTruthy();
     expect(document.querySelectorAll('.k-srow-mode [data-mode-icon="chat"]')).toHaveLength(2);
     expect(document.querySelector('.k-srow-mode [data-mode-icon="translator"]')).toBeTruthy();
+  });
+
+  it('session context menu exposes Rules action (replacing Pinned Notes) and opens houseRulesModal', () => {
+    const now = Date.now() / 1000;
+    useStore.setState({
+      sessions: {
+        s1: { session_id: 's1', title: '当前对话', mode_id: 'chat', updated_at: now } as never,
+        s2: { session_id: 's2', title: '目标对话', mode_id: 'trpg', updated_at: now - 5 } as never,
+      },
+      ui: { ...useStore.getState().ui, drawerOpen: true },
+    });
+    render(<SessionPanel />);
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('.k-srow'));
+    const targetRow = rows.find((r) => r.textContent?.includes('目标对话'))!;
+    fireEvent.contextMenu(targetRow.querySelector('.k-srow-main')!);
+    const menu = screen.getByTestId('session-edit-menu');
+    expect(within(menu).queryByTestId('session-action-notes')).toBeNull();
+    const rulesBtn = within(menu).getByTestId('session-action-rules');
+    expect(rulesBtn.textContent).toContain('规则');
+    fireEvent.click(rulesBtn);
+    expect(useStore.getState().ui.houseRulesModal).toEqual({ sessionId: 's2' });
+    expect(useStore.getState().ui.drawerOpen).toBe(false);
+  });
+});
+
+describe('Desktop Shell Inspector Rules placement', () => {
+  it('mounts HouseRulesSection in memory and ModePanel, and omits it in notes', () => {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('1024px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    fakeSocket({
+      'memory.list': { files: [] },
+      'workspace.read': { content: '', size: 0 },
+    });
+    const now = Date.now() / 1000;
+    useStore.setState({
+      ...initialState(),
+      conn: { status: 'online', engineOnline: true, latencyMs: 10, deviceId: 'dev_1' },
+      personas: [{ role_id: 'asuka', display_name: '飞鸟', tagline: '同伴', builtin: true, avatar_rev: 0 }] as never,
+      currentSessionId: 's1',
+      sessions: {
+        s1: { session_id: 's1', title: '测试', role: 'asuka', mode_id: 'chat', chatbot_id: 'app', updated_at: now } as never,
+      },
+      stateFiles: {
+        s1: { 'game/rules.json': { counter: 1, rules: [{ id: 'R1', version: 1, scope: 'global', status: 'active', text: '测试规则' }] } },
+      },
+      ui: { ...initialState().ui, launchpad: false, screen: 'chat', inspector: { kind: 'memory' } },
+    });
+
+    render(<Shell />);
+    const rightCol = document.querySelector<HTMLElement>('.k-col-right')!;
+    expect(within(rightCol).getByTestId('house-rules-section')).toBeTruthy();
+
+    // Switch Inspector to Notes -> NotesPanel only, NO HouseRulesSection
+    act(() => actions.setUi({ inspector: { kind: 'notes' } }));
+    expect(within(rightCol).getByTestId('notes-panel')).toBeTruthy();
+    expect(within(rightCol).queryByTestId('house-rules-section')).toBeNull();
+
+    // Switch Inspector to ModePanel (party) -> HouseRulesSection is kept
+    act(() => actions.setUi({ inspector: { kind: 'party' } }));
+    expect(within(rightCol).getByTestId('house-rules-section')).toBeTruthy();
   });
 });
 

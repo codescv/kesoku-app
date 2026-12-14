@@ -407,14 +407,14 @@ function SessionEditMenu({
             <button
               type="button"
               className="k-sedit-btn"
-              data-testid="session-action-notes"
+              data-testid="session-action-rules"
               onClick={() => {
                 onClose();
-                actions.setUi({ sessionNotesId: s.session_id, drawerOpen: false });
+                actions.setUi({ houseRulesModal: { sessionId: s.session_id }, drawerOpen: false });
               }}
             >
-              <UiIcon name="pin" size={20} />
-              {t('topbar.pinnedNotes')}
+              <UiIcon name="scroll" size={20} />
+              {t('rules.title')}
             </button>
             <button
               type="button"

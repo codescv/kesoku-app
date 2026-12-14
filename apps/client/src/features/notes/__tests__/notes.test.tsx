@@ -140,6 +140,24 @@ describe('NotesPanel interactions', () => {
     expect(screen.getByText(/还没有临时便签/)).toBeTruthy();
   });
 
+  it('renders pure global $AWD/notes.md with no scope switcher even when a session is active', async () => {
+    useStore.setState({ currentSessionId: 's1' });
+    rpcMock.mockImplementation(async (type: string) => {
+      if (type === 'workspace.read') return { content: '### 2026-12-14 10:00\n全局便签内容\n', size: 32 };
+      return {};
+    });
+
+    const { rerender } = render(<NotesPanel />);
+    await waitFor(() => expect(screen.getByText('全局便签内容')).toBeTruthy());
+    expect(screen.getByTestId('notes-panel').getAttribute('data-scope')).toBe('global');
+    expect(screen.queryByTestId('notes-scope-switcher')).toBeNull();
+    expect(screen.queryByText('当前会话置顶')).toBeNull();
+
+    rerender(<NotesPanel embedded />);
+    expect(screen.queryByTestId('notes-scope-switcher')).toBeNull();
+    expect(screen.getByTestId('notes-panel').getAttribute('data-scope')).toBe('global');
+  });
+
   it('supports quick-add (with pin), inline edit, pin toggle, copy, search, delete, and raw Markdown mode', async () => {
     let disk = `### 2026-11-15 18:00\n第一条旧便签\n\n---\n\n### 2026-11-15 17:00\n第二条旧便签\n`;
     rpcMock.mockImplementation(async (type: string, payload: Record<string, unknown>) => {
