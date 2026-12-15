@@ -1,6 +1,6 @@
 {
   "name": "@kesoku/hud",
-  "version": "0.1.71",
+  "version": "0.1.72",
   "private": true,
   "type": "module",
   "description": "Kesoku HUD registry: $STAGING_DIR/game/*.json state files → mode HUD components.",

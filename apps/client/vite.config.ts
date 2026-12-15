@@ -32,11 +32,27 @@ function formatterGuard(): Plugin {
   };
 }
 
+// Strip legacy .woff/.ttf @font-face fallbacks from KaTeX CSS: all target platforms
+// (Web PWA ES2022, iOS 17+ WKWebView, Android WebView) support .woff2 natively (~250 KB vs ~1.6 MB).
+function katexWoff2Only(): Plugin {
+  return {
+    name: 'kesoku-katex-woff2-only',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/katex(?:\.min)?\.css(?:$|\?)/.test(id)) return null;
+      return {
+        code: code.replace(/,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\("[^"]+"\)/g, ''),
+        map: null,
+      };
+    },
+  };
+}
+
 // Relay dev target for `pnpm dev` (proxy /ws, /auth, /pair, /local-media to a local relay).
 const RELAY = process.env.KESOKU_RELAY_DEV ?? 'http://127.0.0.1:8787';
 
 export default defineConfig({
-  plugins: [react(), formatterGuard()],
+  plugins: [katexWoff2Only(), react(), formatterGuard()],
   base: '/',
   // Keep production bundles compact: drop inline third-party license banners from the output.
   esbuild: { legalComments: 'none' },

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { setUiLanguage } from '@kesoku/ui';
 import '@kesoku/ui/tokens.css';
 import '@kesoku/ui/components.css';
+import 'katex/dist/katex.min.css';
 import './app/global.css';
 import { App } from './app/App';
 import { installWebDiagLog } from './features/settings/webDiagLog';

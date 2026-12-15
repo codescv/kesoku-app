@@ -22,6 +22,7 @@ export function buildCsp(localMode: boolean, googleSignIn = false): string {
     "default-src 'self'",
     `script-src 'self'${gsiScript}`,
     "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
     `img-src 'self' data: blob: https://storage.googleapis.com${gsiImg}${loop}`,
     `media-src 'self' blob: https://storage.googleapis.com${loop}`,
     `connect-src 'self' wss: https://storage.googleapis.com https://*.googleapis.com https://*.firebaseapp.com${gsiConnect}${loop}`,

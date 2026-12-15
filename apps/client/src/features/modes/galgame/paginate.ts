@@ -1,6 +1,7 @@
 import type { BilingualSegment, FileSegment, Segment } from '@kesoku/protocol';
 import { stripRubyNotation } from '@kesoku/ui';
 import type { ChatItem } from '../../../lib/types';
+import { scanInlineMathSpans } from '../../segments/Markdown';
 import { parseStreaming } from '../../stream/streamParser';
 
 export type StoryPage =
@@ -24,7 +25,7 @@ export type StoryPage =
 export const DEFAULT_PAGE_WEIGHT = 72;
 
 const FULL_WIDTH_RE = /[\u2e80-\u9fff\uf900-\ufaff\u3000-\u30ff\uff00-\uffef]/;
-const ATOMIC_BLOCK_RE = /(```|^\s*(?:[-*+]|\d+[.)])\s|^\s*>|^\s*#{1,6}\s|^\|.*\|)/m;
+const ATOMIC_BLOCK_RE = /(```|^\s*\$\$|^\s*\\\[|^\s*(?:[-*+]|\d+[.)])\s|^\s*>|^\s*#{1,6}\s|^\|.*\|)/m;
 
 /** Strip non-content markdown delimiters so emphasis markers do not skew length estimates. */
 function stripFormattingForWeight(text: string): string {
@@ -73,6 +74,9 @@ function buildProtectedMask(s: string): Uint8Array {
       mark(m.index, m.index + m[0].length);
       if (m[0].length === 0) re.lastIndex++;
     }
+  }
+  for (const span of scanInlineMathSpans(s)) {
+    mark(span.start, span.end);
   }
   return mask;
 }
@@ -185,20 +189,35 @@ function greedyPack(units: string[], sep: string, maxWeight: number): string[] {
   return out;
 }
 
-/** Split markdown into blank-line-separated blocks while keeping fenced code blocks intact. */
+/** Split markdown into blank-line-separated blocks while keeping fenced code and display math blocks intact. */
 function splitBlocks(markdown: string): string[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const blocks: string[] = [];
   let buf: string[] = [];
   let inFence = false;
+  let inDollarMath = false;
+  let inBracketMath = false;
   const flush = () => {
     const joined = buf.join('\n').trim();
     if (joined) blocks.push(joined);
     buf = [];
   };
   for (const line of lines) {
-    if (line.trim().startsWith('```')) inFence = !inFence;
-    if (!inFence && !line.trim()) {
+    const trimmed = line.trim();
+    if (!inDollarMath && !inBracketMath && trimmed.startsWith('```')) {
+      inFence = !inFence;
+    } else if (!inFence) {
+      if (inDollarMath) {
+        if (/(?<!\\)\$\$[ \t]*$/.test(line)) inDollarMath = false;
+      } else if (inBracketMath) {
+        if (/(?<!\\)\\\][ \t]*$/.test(line)) inBracketMath = false;
+      } else if (/^\s*\$\$/.test(line) && !/^\s*\$\$.*\$\$\s*$/.test(line)) {
+        inDollarMath = true;
+      } else if (/^\s*\\\[/.test(line) && !/^\s*\\\[.*\\\]\s*$/.test(line)) {
+        inBracketMath = true;
+      }
+    }
+    if (!inFence && !inDollarMath && !inBracketMath && !trimmed) {
       flush();
     } else {
       buf.push(line);

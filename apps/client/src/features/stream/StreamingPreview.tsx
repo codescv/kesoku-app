@@ -3,6 +3,7 @@ import { RubyText, parseRubyNotation, useT } from '@kesoku/ui';
 import type { StreamPreview, TurnEvent } from '../../lib/types';
 import { parseStreaming } from './streamParser';
 import { Markdown, renderLinesWithBreaks } from '../segments/Markdown';
+import { MathFormula } from '../segments/MathFormula';
 import { CardSkeleton } from '../segments/SegmentRenderer';
 
 /** Discord-style `● ● ●  Name Typing…` (or `Running <tool>…` while a tool runs). */
@@ -55,6 +56,10 @@ export function StreamingPreview({ preview, name, toolTitle }: { preview: Stream
           case 'text':
             return <Markdown key={i} text={b.text} />;
           case 'code':
+            if (b.lang === 'math' && b.closed && b.text.trim()) {
+              const tex = b.text.trim();
+              return <MathFormula key={i} tex={tex} raw={`$$\n${tex}\n$$`} display />;
+            }
             return (
               <pre key={i} className="k-code">
                 <code>{b.text}</code>
