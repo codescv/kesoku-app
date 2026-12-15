@@ -170,3 +170,14 @@ button.k-hud-chip:hover { filter: brightness(0.97); }
 /* v0.3.7 · never widen the mobile viewport */
 .k-hud { max-width: 100%; min-width: 0; overflow-x: clip; /* clip keeps the policy / version popovers visible below the HUD */ overflow-y: visible; }
 .k-hud-main { min-width: 0; flex-wrap: wrap; }
+
+/* Web typography & density refinement */
+:root[data-platform='web'] .k-hud-chip { min-height: 28px; padding: 3px 9px; font-size: 13px; }
+:root[data-platform='web'] .k-hud-policy-badge { min-height: 28px; padding: 3px 9px; font-size: 12px; }
+:root[data-platform='web'] .k-hud-lesson .k-progress-label { font-size: 13.5px; }
+:root[data-platform='web'] .k-hud-pair { min-height: 30px; font-size: 13.5px; }
+:root[data-platform='web'] .k-hud-quick { min-height: 30px; font-size: 13px; }
+:root[data-platform='web'] .k-hud-ver,
+:root[data-platform='web'] .k-hud-ver-opt,
+:root[data-platform='web'] .k-hud-pin-body { font-size: 13px; }
+:root[data-platform='web'] .k-hud-chapter { font-size: 13.5px; }

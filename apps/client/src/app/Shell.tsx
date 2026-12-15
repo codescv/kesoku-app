@@ -913,7 +913,7 @@ export function Shell() {
       )}
       <section className="k-col-center">{center}</section>
       {desktop && (
-        <aside className="k-col-right" aria-label={tr('shell.inspectorAria')}>
+        <aside className="k-col-right" aria-label={tr('shell.inspectorAria')} style={{ ['--mode' as string]: meta.color }}>
           <Inspector panel={inspectorPanel} sessionId={sid} modeId={modeId} readOnly={sessionReadOnly} />
         </aside>
       )}

@@ -10,7 +10,7 @@ import { AuthScreen } from '../features/auth/AuthScreen';
 import { workoutActions } from '../features/workout/store';
 import { workoutSync } from '../features/workout/sync';
 import { onDeepLink } from '../native/deeplinks';
-import { isNative } from '../native/platform';
+import { getPlatform, isNative } from '../native/platform';
 import { Shell } from './Shell';
 
 export const THEME_COLORS = { light: '#FAF8F5', dark: '#15171C' } as const;
@@ -49,6 +49,9 @@ export function applyThemeChrome(theme: Settings['theme']): 'light' | 'dark' {
 function useTheme() {
   const theme = useStore((s) => s.settings.theme);
   const fontSize = useStore((s) => s.settings.fontSize);
+  useEffect(() => {
+    document.documentElement.dataset.platform = getPlatform();
+  }, []);
   useEffect(() => {
     document.documentElement.dataset.fontsize = fontSize;
   }, [fontSize]);

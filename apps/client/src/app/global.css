@@ -2019,3 +2019,48 @@ html, body, #root { width: 100%; max-width: 100vw; overflow-x: hidden; }
     padding: 14px 10px;
   }
 }
+
+/* ── Web typography & density refinement (native mobile unchanged) ── */
+:root[data-platform='web'] .k-btn { font-size: 14px; padding: 0 14px; border-radius: 12px; }
+:root[data-platform='web'] .k-btn-sm { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
+:root[data-platform='web'] .k-btn-lg { min-height: 46px; font-size: 15.5px; }
+:root[data-platform='web'] .k-topbar { height: 54px; }
+:root[data-platform='web'] .k-model-capsule { font-size: 13px; padding: 0 12px; }
+:root[data-platform='web'] .k-assistant-name { font-size: 13.5px; }
+:root[data-platform='web'] .k-row-system { font-size: 13px; }
+:root[data-platform='web'] .k-md h2 { font-size: 18px; }
+:root[data-platform='web'] .k-md h3 { font-size: 16px; }
+:root[data-platform='web'] .k-md h4 { font-size: 15px; }
+:root[data-platform='web'] .k-code { font-size: 13px; }
+:root[data-platform='web'] .k-table { font-size: 13px; }
+:root[data-platform='web'] .k-typing { font-size: 13px; }
+:root[data-platform='web'] .k-think-pill,
+:root[data-platform='web'] .k-think-timeline { font-size: 13px; }
+:root[data-platform='web'] .k-bi-speaker { font-size: 12.5px; }
+:root[data-platform='web'] .k-bi-zh { font-size: 14px; }
+:root[data-platform='web'] .k-lex-surface { font-size: 19px; }
+:root[data-platform='web'] .k-lex-reading { font-size: 13.5px; }
+:root[data-platform='web'] .k-lex-grid { font-size: 13px; }
+:root[data-platform='web'] .k-choice { font-size: 14px; padding: 6px 14px; }
+:root[data-platform='web'] .k-proposal-title { font-size: 13.5px; }
+:root[data-platform='web'] .k-composer-input { height: 44px; min-height: 44px; padding: 10px 14px; line-height: 22px; border-radius: 14px; }
+:root[data-platform='web'] .k-composer-btn,
+:root[data-platform='web'] .k-composer-send { width: 44px; height: 44px; font-size: 18px; border-radius: 14px; }
+:root[data-platform='web'] .k-launch-head h1 { font-size: 22px; }
+:root[data-platform='web'] .k-launch-hint { font-size: 13px; }
+:root[data-platform='web'] .k-mode-title { font-size: 17px; }
+:root[data-platform='web'] .k-mode-sub { font-size: 12.5px; }
+:root[data-platform='web'] .k-spanel-search input { min-height: 38px; font-size: 13.5px; }
+:root[data-platform='web'] .k-new-session { min-height: 40px; font-size: 14px; }
+:root[data-platform='web'] .k-chip { min-height: 30px; font-size: 12.5px; }
+:root[data-platform='web'] .k-switch-row { min-height: 34px; font-size: 13px; }
+:root[data-platform='web'] .k-srow-main { padding: 8px 10px; }
+:root[data-platform='web'] .k-srow-title { font-size: 14px; }
+:root[data-platform='web'] .k-srow-meta { font-size: 12px; }
+:root[data-platform='web'] .k-foot-btn { min-height: 38px; font-size: 13.5px; }
+:root[data-platform='web'] .k-memory-head h2 { font-size: 15.5px; }
+:root[data-platform='web'] .k-memory-path { font-size: 13px; }
+:root[data-platform='web'] .k-inspector-word h2 { font-size: 15px; }
+:root[data-platform='web'] .k-inspector-sentence { font-size: 15.5px; }
+:root[data-platform='web'] .k-notes-title { font-size: 17px; }
+:root[data-platform='web'] .k-notes.is-embedded .k-notes-title { font-size: 15px; }

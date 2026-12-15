@@ -12,7 +12,13 @@
   min-width: 0;
 }
 .kr-sec-embedded {
-  margin: 10px 12px 12px;
+  margin: 12px 14px 14px;
+}
+.k-col-right > .kr-sec-embedded:first-child {
+  margin-top: calc(14px + var(--safe-t));
+}
+.k-col-right > .km-panel + .kr-sec-embedded {
+  margin: 4px 16px 16px;
 }
 .kr-sec-head {
   display: flex;
