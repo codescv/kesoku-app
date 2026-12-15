@@ -1,11 +1,13 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { parseRubyNotation, RubyText, useT } from '@kesoku/ui';
+import { MathFormula } from './MathFormula';
 
 /**
  * Minimal SAFE Markdown → React elements renderer. Never produces HTML strings: every text run is a
- * JSX child (auto-escaped). Supports headings, paragraphs, lists, block quotes, fenced code, inline code,
- * **bold**, *italic*, ~~strike~~, <spoiler>/||spoiler||, GFM tables, links (http/https/kesoku only) and
- * inline ruby `漢字(かな)` / `漢字（かな）`.
+ * JSX child (auto-escaped) and LaTeX math renders via KaTeX's pure-DOM `katex.render()` with `trust: false`.
+ * Supports headings, paragraphs, lists, block quotes, fenced code, inline code, LaTeX math
+ * (`$$...$$`, `\[...\]`, ```` ```math ````, `$...$`, `\(...\)`), **bold**, *italic*, ~~strike~~,
+ * <spoiler>/||spoiler||, GFM tables, links (http/https/kesoku only) and inline ruby `漢字(かな)` / `漢字（かな）`.
  */
 
 const SAFE_URL = /^(https?:\/\/|kesoku:\/\/)/i;
@@ -15,6 +17,303 @@ const HTML_BR_NORMALIZE_RE = /(?:(?<![ \t])[ \t]+)?<br\s*\/?>[ \t]*\n?/gi;
 const LEADING_BR_TEST_RE = /^(?:[ \t]*\r?\n)*[ \t]*<br\s*\/?>/i;
 const LEADING_BR_STRIP_RE = /^(?:[ \t]*\r?\n)*[ \t]*<br\s*\/?>[ \t]*(?:\r?\n)?/i;
 const TRAILING_BR_TEST_RE = /<br\s*\/?>[ \t]*(?:\r?\n[ \t]*)*$/i;
+
+/** True when `str[idx]` is preceded by an odd number of backslashes. */
+function isEscaped(str: string, idx: number): boolean {
+  let bs = 0;
+  for (let i = idx - 1; i >= 0 && str[i] === '\\'; i--) bs++;
+  return (bs & 1) === 1;
+}
+
+function findUnescaped(str: string, needle: string, from: number): number {
+  let pos = from;
+  while (pos < str.length) {
+    const hit = str.indexOf(needle, pos);
+    if (hit < 0) return -1;
+    if (!isEscaped(str, hit)) return hit;
+    pos = hit + 1;
+  }
+  return -1;
+}
+
+/** Find closing inline `$` for an opening `$` at `openIdx` (single-line, Pandoc/GFM currency-safe). */
+function findInlineDollarEnd(text: string, openIdx: number): number {
+  const next = text[openIdx + 1];
+  if (next === undefined || next === ' ' || next === '\t' || next === '\n' || next === '\r') return -1;
+  // Don't start inline math right after an ASCII digit (e.g. `5$ and 10$`).
+  if (openIdx > 0 && text[openIdx - 1]! >= '0' && text[openIdx - 1]! <= '9') return -1;
+  for (let j = openIdx + 1; j < text.length; j++) {
+    const ch = text[j]!;
+    if (ch === '\n' || ch === '\r') return -1;
+    // Never swallow an inline code span (`$5 and `$x$``).
+    if (ch === '`' && !isEscaped(text, j)) return -1;
+    if (ch === '$' && !isEscaped(text, j)) {
+      if (j === openIdx + 1) return -1;
+      const prev = text[j - 1]!;
+      if (prev === ' ' || prev === '\t') return -1;
+      if (text[j + 1] === '$') return -1;
+      const after = text[j + 1];
+      // Currency guard: `$5-$10` or `从$5到$10` has a digit right after the second `$`.
+      if (after !== undefined && after >= '0' && after <= '9') return -1;
+      return j + 1;
+    }
+  }
+  return -1;
+}
+
+/** Match a closing backtick run of exact length `ticks` on the same line, or -1 if unclosed. */
+function findClosingTicks(text: string, from: number, ticks: number): number {
+  if (ticks > 4) return -1;
+  let j = from;
+  while (j < text.length) {
+    const ch = text[j]!;
+    if (ch === '\n' || ch === '\r') return -1;
+    if (ch === '`') {
+      let run = 1;
+      while (j + run < text.length && text[j + run] === '`') run++;
+      if (run === ticks) return j + run;
+      j += run;
+      continue;
+    }
+    j++;
+  }
+  return -1;
+}
+
+export interface MathSpan {
+  start: number;
+  end: number;
+  tex: string;
+  raw: string;
+  display: boolean;
+}
+
+/**
+ * Find all inline/embedded math spans (`$$...$$`, `\[...\]`, `\(...\)`, `$...$`) outside inline
+ * backtick code and safe link URLs, in linear O(n) time. Shared by `Markdown`, `splitTableRow`,
+ * and `galgame/paginate`.
+ */
+export function scanInlineMathSpans(text: string): MathSpan[] {
+  if (!text.includes('$') && !text.includes('\\(') && !text.includes('\\[')) return [];
+  const spans: MathSpan[] = [];
+  let noDoubleDollar = false;
+  let noBracketMath = false;
+  let noParenMath = false;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '`') {
+      let ticks = 1;
+      while (i + ticks < text.length && text[i + ticks] === '`') ticks++;
+      const close = findClosingTicks(text, i + ticks, ticks);
+      i = close >= 0 ? close : i + ticks;
+      continue;
+    }
+    if (ch === ']' && text[i + 1] === '(') {
+      let j = i + 2;
+      while (j < text.length && !/[\s)]/.test(text[j]!)) j++;
+      if (j < text.length && text[j] === ')' && SAFE_URL.test(text.slice(i + 2, j))) {
+        i = j + 1;
+        continue;
+      }
+    }
+    if (ch === '\\' && text[i + 1] === '$' && !isEscaped(text, i)) {
+      i += 2;
+      continue;
+    }
+    if (ch === '$' && text[i + 1] === '$' && !isEscaped(text, i)) {
+      if (!noDoubleDollar) {
+        const close = findUnescaped(text, '$$', i + 2);
+        if (close < 0) {
+          noDoubleDollar = true;
+        } else {
+          const tex = text.slice(i + 2, close).trim();
+          if (tex) spans.push({ start: i, end: close + 2, tex, raw: text.slice(i, close + 2), display: true });
+          i = close + 2;
+          continue;
+        }
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '\\' && text[i + 1] === '[' && !isEscaped(text, i)) {
+      if (!noBracketMath) {
+        const close = findUnescaped(text, '\\]', i + 2);
+        if (close < 0) {
+          noBracketMath = true;
+        } else {
+          const tex = text.slice(i + 2, close).trim();
+          if (tex) spans.push({ start: i, end: close + 2, tex, raw: text.slice(i, close + 2), display: true });
+          i = close + 2;
+          continue;
+        }
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '\\' && text[i + 1] === '(' && !isEscaped(text, i)) {
+      if (!noParenMath) {
+        const close = findUnescaped(text, '\\)', i + 2);
+        if (close < 0) {
+          noParenMath = true;
+        } else {
+          const inner = text.slice(i + 2, close);
+          if (!/\r?\n[ \t]*\r?\n/.test(inner)) {
+            const tex = inner.trim();
+            if (tex) spans.push({ start: i, end: close + 2, tex, raw: text.slice(i, close + 2), display: false });
+            i = close + 2;
+            continue;
+          }
+        }
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '$' && text[i + 1] !== '$' && !isEscaped(text, i)) {
+      const end = findInlineDollarEnd(text, i);
+      if (end > i + 1) {
+        const tex = text.slice(i + 1, end - 1).trim();
+        if (tex) {
+          spans.push({ start: i, end, tex, raw: text.slice(i, end), display: false });
+          i = end;
+          continue;
+        }
+      }
+    }
+    i++;
+  }
+  return spans;
+}
+
+type InlineToken =
+  | { kind: 'math'; tex: string; raw: string; display: boolean }
+  | { kind: 'literal'; text: string };
+
+interface MaskedInline {
+  masked: string;
+  prefix: string;
+  tokens: InlineToken[];
+}
+
+const TOKEN_SUFFIX = '\uE001';
+
+/**
+ * Replace inline math spans and escaped `\$` with collision-free sentinel tokens BEFORE markdown
+ * inline emphasis/spoiler/ruby runs, so `*`, `_`, `||`, `<br>`, and `漢字(かな)` inside formulas
+ * are never corrupted while outer `**$x^*$**` / `<spoiler>$x$</spoiler>` still wrap cleanly.
+ */
+function maskInlineMath(text: string): MaskedInline | null {
+  if (!text.includes('$') && !text.includes('\\(') && !text.includes('\\[')) return null;
+  let nonce = 0;
+  let prefix = '\uE000m0:';
+  while (text.includes(prefix)) {
+    nonce++;
+    prefix = `\uE000m${nonce}:`;
+  }
+  const tokens: InlineToken[] = [];
+  const out: string[] = [];
+  let noDoubleDollar = false;
+  let noBracketMath = false;
+  let noParenMath = false;
+  let last = 0;
+  let i = 0;
+
+  const emitToken = (from: number, to: number, tok: InlineToken) => {
+    if (from > last) out.push(text.slice(last, from));
+    const idx = tokens.length;
+    tokens.push(tok);
+    out.push(`${prefix}${idx}${TOKEN_SUFFIX}`);
+    last = to;
+  };
+
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '`') {
+      let ticks = 1;
+      while (i + ticks < text.length && text[i + ticks] === '`') ticks++;
+      const close = findClosingTicks(text, i + ticks, ticks);
+      i = close >= 0 ? close : i + ticks;
+      continue;
+    }
+    if (ch === ']' && text[i + 1] === '(') {
+      let j = i + 2;
+      while (j < text.length && !/[\s)]/.test(text[j]!)) j++;
+      if (j < text.length && text[j] === ')' && SAFE_URL.test(text.slice(i + 2, j))) {
+        i = j + 1;
+        continue;
+      }
+    }
+    if (ch === '\\' && text[i + 1] === '$' && !isEscaped(text, i)) {
+      emitToken(i, i + 2, { kind: 'literal', text: '$' });
+      i += 2;
+      continue;
+    }
+    if (ch === '$' && text[i + 1] === '$' && !isEscaped(text, i)) {
+      if (!noDoubleDollar) {
+        const close = findUnescaped(text, '$$', i + 2);
+        if (close < 0) {
+          noDoubleDollar = true;
+        } else {
+          const tex = text.slice(i + 2, close).trim();
+          if (tex) emitToken(i, close + 2, { kind: 'math', tex, raw: text.slice(i, close + 2), display: true });
+          i = close + 2;
+          continue;
+        }
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '\\' && text[i + 1] === '[' && !isEscaped(text, i)) {
+      if (!noBracketMath) {
+        const close = findUnescaped(text, '\\]', i + 2);
+        if (close < 0) {
+          noBracketMath = true;
+        } else {
+          const tex = text.slice(i + 2, close).trim();
+          if (tex) emitToken(i, close + 2, { kind: 'math', tex, raw: text.slice(i, close + 2), display: true });
+          i = close + 2;
+          continue;
+        }
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '\\' && text[i + 1] === '(' && !isEscaped(text, i)) {
+      if (!noParenMath) {
+        const close = findUnescaped(text, '\\)', i + 2);
+        if (close < 0) {
+          noParenMath = true;
+        } else {
+          const inner = text.slice(i + 2, close);
+          if (!/\r?\n[ \t]*\r?\n/.test(inner)) {
+            const tex = inner.trim();
+            if (tex) emitToken(i, close + 2, { kind: 'math', tex, raw: text.slice(i, close + 2), display: false });
+            i = close + 2;
+            continue;
+          }
+        }
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '$' && text[i + 1] !== '$' && !isEscaped(text, i)) {
+      const end = findInlineDollarEnd(text, i);
+      if (end > i + 1) {
+        const tex = text.slice(i + 1, end - 1).trim();
+        if (tex) {
+          emitToken(i, end, { kind: 'math', tex, raw: text.slice(i, end), display: false });
+          i = end;
+          continue;
+        }
+      }
+    }
+    i++;
+  }
+
+  if (!tokens.length) return null;
+  if (last < text.length) out.push(text.slice(last));
+  return { masked: out.join(''), prefix, tokens };
+}
 
 /** Strip stray leading/trailing `<br>` tags right against a boundary without touching backticked `` `<br>` ``. */
 function stripBoundaryHtmlBreaks(text: string): string {
@@ -80,6 +379,47 @@ function renderRuby(text: string, key: string): ReactNode {
   return <Fragment key={key}>{out}</Fragment>;
 }
 
+/** Expand masked math/literal tokens inside a plain text run while running ruby only on plain text chunks. */
+function renderTextRun(text: string, masked: MaskedInline | null, key: string): ReactNode {
+  if (!masked || !text.includes(masked.prefix)) return renderRuby(text, key);
+  const out: ReactNode[] = [];
+  const { prefix, tokens } = masked;
+  let pos = 0;
+  let part = 0;
+  while (pos < text.length) {
+    const hit = text.indexOf(prefix, pos);
+    if (hit < 0) {
+      out.push(renderRuby(text.slice(pos), `${key}-p${part++}`));
+      break;
+    }
+    if (hit > pos) out.push(renderRuby(text.slice(pos, hit), `${key}-p${part++}`));
+    const end = text.indexOf(TOKEN_SUFFIX, hit + prefix.length);
+    if (end < 0) {
+      out.push(renderRuby(text.slice(hit), `${key}-p${part++}`));
+      break;
+    }
+    const idx = Number(text.slice(hit + prefix.length, end));
+    const tok = tokens[idx];
+    if (tok) {
+      if (tok.kind === 'literal') {
+        out.push(tok.text);
+      } else {
+        out.push(
+          <MathFormula
+            key={`${key}-math${part++}`}
+            tex={tok.tex}
+            raw={tok.raw}
+            display={tok.display}
+            inlineContainer
+          />,
+        );
+      }
+    }
+    pos = end + 1;
+  }
+  return <Fragment key={key}>{out}</Fragment>;
+}
+
 function Spoiler({ children, block }: { children: ReactNode; block?: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -107,45 +447,51 @@ function Spoiler({ children, block }: { children: ReactNode; block?: boolean }) 
 }
 
 const INLINE_SRC =
-  /(`[^`\n]+`)|(<spoiler>[\s\S]*?<\/spoiler>)|(\|\|[^|]+?\|\|)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))|((?:(?<![ \t])[ \t]+)?<br\s*\/?>[ \t]*(?:\r?\n)?)/gi;
+  /(`[^`\n]+`)|(<spoiler>[\s\S]*?<\/spoiler>)|(\|\|[^|]+?\|\|)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(\[[^[\]\n]+\]\([^)\s]+\))|((?:(?<![ \t])[ \t]+)?<br\s*\/?>[ \t]*(?:\r?\n)?)/gi;
 
-export function renderInline(text: string, keyPrefix = 'i'): ReactNode[] {
+function renderInlineMasked(text: string, masked: MaskedInline | null, keyPrefix: string): ReactNode[] {
   const out: ReactNode[] = [];
   let cursor = 0;
   let n = 0;
-  // Fresh regex per call: renderInline recurses, so a shared global lastIndex would loop forever.
+  // Fresh regex per call: renderInlineMasked recurses, so a shared global lastIndex would loop forever.
   const re = new RegExp(INLINE_SRC.source, 'gi');
   for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index > cursor) out.push(renderRuby(text.slice(cursor, m.index), `${keyPrefix}-t${n++}`));
+    if (m.index > cursor) out.push(renderTextRun(text.slice(cursor, m.index), masked, `${keyPrefix}-t${n++}`));
     const tok = m[0];
     const k = `${keyPrefix}-m${n++}`;
     if (m[1]) out.push(<code key={k}>{tok.slice(1, -1)}</code>);
     else if (m[2]) {
       const inner = tok.replace(/^<spoiler>/i, '').replace(/<\/spoiler>$/i, '');
-      out.push(<Spoiler key={k}>{renderInline(stripBoundaryHtmlBreaks(inner).trim(), k)}</Spoiler>);
+      out.push(<Spoiler key={k}>{renderInlineMasked(stripBoundaryHtmlBreaks(inner).trim(), masked, k)}</Spoiler>);
     } else if (m[3]) {
-      out.push(<Spoiler key={k}>{renderInline(stripBoundaryHtmlBreaks(tok.slice(2, -2)).trim(), k)}</Spoiler>);
-    } else if (m[4] || m[5]) out.push(<strong key={k}>{renderInline(tok.slice(2, -2), k)}</strong>);
-    else if (m[6]) out.push(<s key={k}>{renderInline(tok.slice(2, -2), k)}</s>);
-    else if (m[7]) out.push(<em key={k}>{renderInline(tok.slice(1, -1), k)}</em>);
+      out.push(<Spoiler key={k}>{renderInlineMasked(stripBoundaryHtmlBreaks(tok.slice(2, -2)).trim(), masked, k)}</Spoiler>);
+    } else if (m[4] || m[5]) out.push(<strong key={k}>{renderInlineMasked(tok.slice(2, -2), masked, k)}</strong>);
+    else if (m[6]) out.push(<s key={k}>{renderInlineMasked(tok.slice(2, -2), masked, k)}</s>);
+    else if (m[7]) out.push(<em key={k}>{renderInlineMasked(tok.slice(1, -1), masked, k)}</em>);
     else if (m[8]) {
       const lm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(tok);
       const label = lm?.[1] ?? tok;
       const href = lm?.[2] ?? '';
+      const labelNode = renderTextRun(label, masked, `${k}-lbl`);
       if (SAFE_URL.test(href)) {
         out.push(
           <a key={k} href={href} target="_blank" rel="noopener noreferrer nofollow">
-            {label}
+            {labelNode}
           </a>,
         );
-      } else out.push(<Fragment key={k}>{label}</Fragment>);
+      } else out.push(<Fragment key={k}>{labelNode}</Fragment>);
     } else if (m[9]) {
       out.push(<br key={k} />);
     }
     cursor = m.index + tok.length;
   }
-  if (cursor < text.length) out.push(renderRuby(text.slice(cursor), `${keyPrefix}-t${n++}`));
+  if (cursor < text.length) out.push(renderTextRun(text.slice(cursor), masked, `${keyPrefix}-t${n++}`));
   return out;
+}
+
+export function renderInline(text: string, keyPrefix = 'i'): ReactNode[] {
+  const masked = maskInlineMath(text);
+  return renderInlineMasked(masked ? masked.masked : text, masked, keyPrefix);
 }
 
 type Block =
@@ -155,15 +501,46 @@ type Block =
   | { t: 'ol'; items: string[]; start?: number; subLists?: Record<number, string[]> }
   | { t: 'quote'; lines: string[] }
   | { t: 'code'; lang: string; text: string }
+  | { t: 'math'; tex: string; raw: string }
   | { t: 'table'; headers: string[]; rows: string[][] }
   | { t: 'spoiler'; lines: string[]; body: string }
   | { t: 'hr' };
 
 const TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?::?-{2,}:?\s*)?$/;
 
+/** Split a GFM table row on unescaped `|` outside inline code spans and inline math formulas. */
 function splitTableRow(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((c) => c.trim());
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|') && !isEscaped(trimmed, trimmed.length - 1)) trimmed = trimmed.slice(0, -1);
+
+  const mathSpans = scanInlineMathSpans(trimmed);
+  let spanIdx = 0;
+  const cells: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < trimmed.length) {
+    while (spanIdx < mathSpans.length && mathSpans[spanIdx]!.end <= i) spanIdx++;
+    if (spanIdx < mathSpans.length && i >= mathSpans[spanIdx]!.start && i < mathSpans[spanIdx]!.end) {
+      i = mathSpans[spanIdx]!.end;
+      continue;
+    }
+    const ch = trimmed[i]!;
+    if (ch === '`') {
+      let ticks = 1;
+      while (i + ticks < trimmed.length && trimmed[i + ticks] === '`') ticks++;
+      const close = findClosingTicks(trimmed, i + ticks, ticks);
+      i = close >= 0 ? close : i + ticks;
+      continue;
+    }
+    if (ch === '|' && !isEscaped(trimmed, i)) {
+      cells.push(trimmed.slice(start, i).trim());
+      start = i + 1;
+    }
+    i++;
+  }
+  cells.push(trimmed.slice(start).trim());
+  return cells;
 }
 
 function isTableStart(lines: string[], idx: number): boolean {
@@ -207,9 +584,89 @@ function spoilerBlockAt(lines: string[], idx: number): { body: string[]; next: n
   return { body: cleaned ? cleaned.split('\n') : [], next: lines.length };
 }
 
+interface MathBlockState {
+  noDollarBefore: number;
+  noBracketBefore: number;
+}
+
+/**
+ * Block-level display math starting at `lines[idx]`:
+ *  - `$$...$$` (single-line or multi-line, including `$$\begin{aligned}...\end{aligned}$$`)
+ *  - `\[...\]` (single-line or multi-line)
+ * Unclosed openers return `null` so streaming text stays readable without swallowing later lines.
+ * High-water failure markers guarantee linear O(n) worst-case time across all lines.
+ */
+function mathBlockAt(lines: string[], idx: number, state: MathBlockState): { tex: string; raw: string; next: number } | null {
+  const first = lines[idx];
+  const trimmed = first.trim();
+
+  // 1. `$$ ... $$`
+  const dm = /^[ \t]*\$\$(.*)$/.exec(first);
+  if (dm) {
+    if (trimmed.length > 4 && trimmed.startsWith('$$') && trimmed.endsWith('$$') && !isEscaped(trimmed, trimmed.length - 2)) {
+      const inner = trimmed.slice(2, -2);
+      if (findUnescaped(inner, '$$', 0) < 0) {
+        const tex = inner.trim();
+        return tex ? { tex, raw: trimmed, next: idx + 1 } : null;
+      }
+      return null; // multiple `$$...$$` segments on one line → handle inline
+    }
+    const rest = dm[1];
+    if (findUnescaped(rest, '$$', 0) >= 0) return null; // closed mid-line with trailing prose → inline
+    if (idx < state.noDollarBefore) return null;
+    for (let j = idx + 1; j < lines.length; j++) {
+      if (/^\s*```/.test(lines[j])) {
+        state.noDollarBefore = Math.max(state.noDollarBefore, j);
+        return null;
+      }
+      const cm = /^(.*)\$\$[ \t]*$/.exec(lines[j]);
+      if (cm && !isEscaped(lines[j], cm[1].length)) {
+        const tex = [rest, ...lines.slice(idx + 1, j), cm[1]].join('\n').trim();
+        if (!tex) return null;
+        return { tex, raw: lines.slice(idx, j + 1).join('\n'), next: j + 1 };
+      }
+    }
+    state.noDollarBefore = lines.length;
+    return null;
+  }
+
+  // 2. `\[ ... \]`
+  const bm = /^[ \t]*\\\[(.*)$/.exec(first);
+  if (bm) {
+    if (trimmed.length > 4 && trimmed.startsWith('\\[') && trimmed.endsWith('\\]') && !isEscaped(trimmed, trimmed.length - 2)) {
+      const inner = trimmed.slice(2, -2);
+      if (findUnescaped(inner, '\\]', 0) < 0) {
+        const tex = inner.trim();
+        return tex ? { tex, raw: trimmed, next: idx + 1 } : null;
+      }
+      return null;
+    }
+    const rest = bm[1];
+    if (findUnescaped(rest, '\\]', 0) >= 0) return null;
+    if (idx < state.noBracketBefore) return null;
+    for (let j = idx + 1; j < lines.length; j++) {
+      if (/^\s*```/.test(lines[j])) {
+        state.noBracketBefore = Math.max(state.noBracketBefore, j);
+        return null;
+      }
+      const cm = /^(.*)\\\][ \t]*$/.exec(lines[j]);
+      if (cm && !isEscaped(lines[j], cm[1].length)) {
+        const tex = [rest, ...lines.slice(idx + 1, j), cm[1]].join('\n').trim();
+        if (!tex) return null;
+        return { tex, raw: lines.slice(idx, j + 1).join('\n'), next: j + 1 };
+      }
+    }
+    state.noBracketBefore = lines.length;
+    return null;
+  }
+
+  return null;
+}
+
 export function parseBlocks(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   const blocks: Block[] = [];
+  const mathState: MathBlockState = { noDollarBefore: -1, noBracketBefore: -1 };
   let i = 0;
   let nextOlNum = 1;
   while (i < lines.length) {
@@ -223,8 +680,22 @@ export function parseBlocks(src: string): Block[] {
       const body: string[] = [];
       i++;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i++]);
+      const closed = i < lines.length;
       i++;
-      blocks.push({ t: 'code', lang: fence[1], text: body.join('\n') });
+      const lang = fence[1];
+      const text = body.join('\n');
+      if (lang.toLowerCase() === 'math' && closed && text.trim()) {
+        const tex = text.trim();
+        blocks.push({ t: 'math', tex, raw: `$$\n${tex}\n$$` });
+      } else {
+        blocks.push({ t: 'code', lang, text });
+      }
+      continue;
+    }
+    const mb = mathBlockAt(lines, i, mathState);
+    if (mb) {
+      i = mb.next;
+      blocks.push({ t: 'math', tex: mb.tex, raw: mb.raw });
       continue;
     }
     const sp = spoilerBlockAt(lines, i);
@@ -322,6 +793,7 @@ export function parseBlocks(src: string): Block[] {
       i < lines.length &&
       !/^\s*$/.test(lines[i]) &&
       !/^\s*```/.test(lines[i]) &&
+      !mathBlockAt(lines, i, mathState) &&
       !spoilerBlockAt(lines, i) &&
       !isTableStart(lines, i) &&
       !/^#{1,4}\s/.test(lines[i]) &&
@@ -389,6 +861,8 @@ export function Markdown({ text, className }: { text: string; className?: string
                 <code>{b.text}</code>
               </pre>
             );
+          case 'math':
+            return <MathFormula key={k} tex={b.tex} raw={b.raw} display />;
           case 'spoiler':
             return (
               <div key={k} className="k-spoiler-block">

@@ -1,6 +1,6 @@
 {
   "name": "@kesoku/protocol",
-  "version": "0.1.71",
+  "version": "0.1.72",
   "private": true,
   "type": "module",
   "description": "Kesoku wire protocol V1.2: zod schemas + TypeScript types for the WS envelope and every event.",

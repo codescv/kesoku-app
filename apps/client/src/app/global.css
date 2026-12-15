@@ -111,6 +111,14 @@ h1, h2, h3, strong, b { font-weight: 800; }
 .k-md a { color: var(--primary-strong); font-weight: 700; }
 .k-code { margin: 6px 0; padding: 12px 14px; border-radius: 14px; background: var(--subcard); border: 1.5px solid var(--line); overflow-x: auto; font: 500 14px/1.5 var(--font-mono); }
 .k-code code { background: none; padding: 0; }
+.k-math { color: inherit; }
+.k-math-inline { display: inline; max-width: 100%; }
+.k-math-inline .katex { font-size: 1.06em; }
+.k-math-block { display: block; margin: 10px 0; padding: 4px 2px; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; text-align: center; max-width: 100%; }
+.k-math-block .katex { font-size: 1.1em; }
+.k-math-block .katex-display { margin: 0; overflow: visible; }
+.k-md p .k-math-block { margin: 8px 0; }
+.k-math-fallback { font-family: var(--font-mono); font-size: 0.9em; }
 .k-md hr { border: 0; border-top: 1.5px solid var(--line); margin: 10px 0; }
 .k-spoiler { display: inline-block; padding: 1px 8px; border-radius: 8px; background: var(--subcard); border: 1px dashed var(--line-strong); cursor: pointer; user-select: none; transition: background 0.15s, border-color 0.15s; }
 .k-spoiler.is-block { display: block; padding: 8px 12px; margin: 6px 0; border-radius: 12px; }

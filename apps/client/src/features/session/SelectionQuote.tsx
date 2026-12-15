@@ -19,7 +19,7 @@ export const DEFAULT_TOOLBAR_WIDTH = 304;
 const QUOTE_CONTAINER_SELECTOR = '.k-row-assistant, .k-row-user, .k-row-system, .gg-box-body';
 const EDITABLE_SELECTOR = 'input, textarea, [contenteditable="true"]';
 const CONTEXT_PASSTHROUGH_SELECTOR = 'input, textarea, [contenteditable="true"], a, img';
-const SKIP_SELECTOR = 'rt, rp, script, style, [aria-hidden="true"], [data-quote-ignore], .k-msg-time, .k-think-pill, .k-voice, .k-sending, .k-retry, .k-user-imgs';
+const SKIP_SELECTOR = 'rt, rp, annotation, script, style, [aria-hidden="true"], [data-quote-ignore], .k-msg-time, .k-think-pill, .k-voice, .k-sending, .k-retry, .k-user-imgs';
 const BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'BLOCKQUOTE', 'TR', 'SECTION', 'ARTICLE']);
 
 function elementFromNode(node: Node | null): HTMLElement | null {
@@ -70,6 +70,18 @@ function collectText(node: Node, out: string[]): void {
   if (el.matches(SKIP_SELECTOR)) return;
   if (el.tagName === 'BR') {
     out.push('\n');
+    return;
+  }
+  const mathSrc = el.getAttribute('data-math-src');
+  if (mathSrc !== null) {
+    const isMathBlock = BLOCK_TAGS.has(el.tagName) || el.classList.contains('k-math-block');
+    if (isMathBlock && out.length > 0 && !out[out.length - 1]!.endsWith('\n')) {
+      out.push('\n');
+    }
+    out.push(mathSrc);
+    if (isMathBlock && out.length > 0 && !out[out.length - 1]!.endsWith('\n')) {
+      out.push('\n');
+    }
     return;
   }
   const isBlock = BLOCK_TAGS.has(el.tagName);

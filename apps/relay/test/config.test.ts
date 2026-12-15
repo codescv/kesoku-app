@@ -75,6 +75,7 @@ describe('security helpers', () => {
     expect(buildCsp(false)).not.toContain('127.0.0.1');
     expect(buildCsp(true)).toContain('http://127.0.0.1:* ws://127.0.0.1:*');
     expect(buildCsp(false)).toContain("script-src 'self';");
+    expect(buildCsp(false)).toContain("font-src 'self' data:;");
     expect(buildCsp(false, true)).toContain("script-src 'self' https://apis.google.com;");
     expect(securityHeaders({ localMode: false, cloudRun: false })['Strict-Transport-Security']).toBeUndefined();
     expect(securityHeaders({ localMode: false, cloudRun: true })['Strict-Transport-Security']).toMatch(/max-age=/);
