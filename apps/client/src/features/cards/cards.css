@@ -294,3 +294,21 @@
 .kc-card { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .kc-tr-target .k-ruby, .kc-tr-source .k-ruby { overflow-wrap: anywhere; }
 .kc-tr-lex { margin-top: 6px; font-size: 15px; font-weight: 500; line-height: 1.5; }
+
+/* Web typography & density refinement */
+:root[data-platform='web'] .kc-title { font-size: 15px; }
+:root[data-platform='web'] .kc-badge { font-size: 12px; padding: 2px 7px; }
+:root[data-platform='web'] .kc-btn { min-height: 34px; font-size: 13.5px; }
+:root[data-platform='web'] .kc-cta { min-height: 44px; font-size: 15px; }
+:root[data-platform='web'] .kc-tr-target { font-size: 20px; }
+:root[data-platform='web'] .kc-bd-surface { font-size: 16px; }
+:root[data-platform='web'] .kc-gram-point { font-size: 17.5px; }
+:root[data-platform='web'] .kc-step-title { font-size: 14.5px; }
+:root[data-platform='web'] .kc-grade-badge { font-size: 17px; }
+:root[data-platform='web'] .kc-grade-label { font-size: 15px; }
+:root[data-platform='web'] .kc-grade-v { font-size: 16.5px; }
+:root[data-platform='web'] .kc-dish-name { font-size: 15.5px; }
+:root[data-platform='web'] .kc-dish-price { font-size: 15px; }
+:root[data-platform='web'] .kc-dex-name b { font-size: 19px; }
+:root[data-platform='web'] .kc-mv-name { font-size: 17px; }
+:root[data-platform='web'] .kc-mu-x4 { font-size: 16px; }

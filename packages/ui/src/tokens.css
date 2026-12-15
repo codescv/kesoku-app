@@ -144,3 +144,20 @@
   --fs-ja: 23px;
   --fs-rt: 12px;
 }
+
+/* Web typography & control scale (keeps native mobile iOS/Android unchanged). */
+:root[data-platform='web'] {
+  --fs-body: 14.5px;
+  --lh-body: 1.55;
+  --fs-ja: 17px;
+  --fs-rt: 10px;
+  --fs-capsule: 13.5px;
+  --fs-show: 28px;
+  --hit: 38px;
+}
+
+:root[data-platform='web'][data-fontsize='large'] {
+  --fs-body: 16.5px;
+  --fs-ja: 19.5px;
+  --fs-rt: 11px;
+}
