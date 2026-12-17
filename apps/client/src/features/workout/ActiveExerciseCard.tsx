@@ -12,6 +12,7 @@ export interface ActiveExerciseCardProps {
   canMoveDown?: boolean;
   onTapSet: (setIndex: number) => void;
   onCollapse: () => void;
+  onEdit?: () => void;
   onRemove: () => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
@@ -26,6 +27,7 @@ export function ActiveExerciseCard({
   canMoveDown = false,
   onTapSet,
   onCollapse,
+  onEdit,
   onRemove,
   onMoveUp,
   onMoveDown,
@@ -45,6 +47,20 @@ export function ActiveExerciseCard({
           <span className="k-wk-eq-tag">{eqText}</span>
         </div>
         <div className="k-wk-card-head-actions">
+          {!readOnly && onEdit && (
+            <button
+              type="button"
+              className="k-wk-mini-btn"
+              aria-label={tr('workout.editExerciseAria', { name: exercise.name })}
+              data-testid="exercise-edit-btn"
+              onClick={() => {
+                void hapticTap();
+                onEdit();
+              }}
+            >
+              <UiIcon name="edit" size={16} />
+            </button>
+          )}
           {!readOnly && (
             <button
               type="button"

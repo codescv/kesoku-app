@@ -99,6 +99,7 @@ export interface WorkoutSession {
   note?: string;
   deviceId?: string;
   updatedAt: number; // epoch ms (session-level LWW & 3h active check)
+  archivedAt?: number | null; // epoch ms when archived; null/undefined = active/unarchived history
   deletedAt?: number | null; // tombstone retained for 90 days then GC'd
 }
 
@@ -136,10 +137,15 @@ export function roundWeightKg(n: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
+export function isSessionArchived(s: WorkoutSession | null | undefined): boolean {
+  return Boolean(s && typeof s.archivedAt === 'number' && s.archivedAt > 0);
+}
+
 /** Pure runtime active check — NEVER written back to monthly logs on timeout. */
 export function isSessionActive(s: WorkoutSession | null | undefined, now = Date.now()): boolean {
   if (!s) return false;
   if (s.deletedAt) return false;
+  if (isSessionArchived(s)) return false;
   if (s.status !== 'in_progress') return false;
   return now - s.updatedAt < ACTIVE_IDLE_MS;
 }

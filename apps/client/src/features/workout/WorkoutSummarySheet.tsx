@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Sheet, UiIcon, useLocale, useT } from '@kesoku/ui';
-import { hapticSuccess } from '../../native/haptics';
+import { hapticSuccess, hapticTap } from '../../native/haptics';
 import { equipmentLabel, formatExerciseInlineSummary, sessionDurationMinutes } from './format';
 import type { WorkoutSession } from './types';
 
@@ -8,19 +8,24 @@ export interface WorkoutSummarySheetProps {
   open: boolean;
   session: WorkoutSession | null;
   onClose: () => void;
-  onArchive: (title: string, note: string, askAssistant: boolean) => void;
+  onFinish: (title: string, note: string, opts: { askAssistant: boolean; archive: boolean }) => void;
+  onDiscard?: (sessionId: string) => void;
 }
 
-export function WorkoutSummarySheet({ open, session, onClose, onArchive }: WorkoutSummarySheetProps) {
+export function WorkoutSummarySheet({ open, session, onClose, onFinish, onDiscard }: WorkoutSummarySheetProps) {
   const locale = useLocale();
   const tr = useT();
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
+  const [archiveOnFinish, setArchiveOnFinish] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   useEffect(() => {
     if (open && session) {
       setTitle(session.title ?? '');
       setNote(session.note ?? '');
+      setArchiveOnFinish(false);
+      setConfirmDiscard(false);
     }
   }, [open, session?.id]);
 
@@ -78,6 +83,19 @@ export function WorkoutSummarySheet({ open, session, onClose, onArchive }: Worko
           />
         </label>
 
+        <label className="k-wk-summary-opt" data-testid="summary-archive-option">
+          <input
+            type="checkbox"
+            checked={archiveOnFinish}
+            onChange={(e) => {
+              void hapticTap();
+              setArchiveOnFinish(e.target.checked);
+            }}
+            data-testid="summary-archive-checkbox"
+          />
+          <span>{tr('workout.archiveOnFinishLabel')}</span>
+        </label>
+
         <div className="k-wk-summary-actions">
           <button
             type="button"
@@ -85,11 +103,11 @@ export function WorkoutSummarySheet({ open, session, onClose, onArchive }: Worko
             data-testid="workout-archive-btn"
             onClick={() => {
               void hapticSuccess();
-              onArchive(title, note, false);
+              onFinish(title, note, { askAssistant: false, archive: archiveOnFinish });
               onClose();
             }}
           >
-            {tr('workout.archiveBtn')}
+            {archiveOnFinish ? tr('workout.archiveAndFinishBtn') : tr('workout.archiveBtn')}
           </button>
           <button
             type="button"
@@ -97,13 +115,56 @@ export function WorkoutSummarySheet({ open, session, onClose, onArchive }: Worko
             data-testid="workout-send-ai-btn"
             onClick={() => {
               void hapticSuccess();
-              onArchive(title, note, true);
+              onFinish(title, note, { askAssistant: true, archive: archiveOnFinish });
               onClose();
             }}
           >
             <UiIcon name="spark" size={16} /> {tr('workout.archiveAndAskBtn')}
           </button>
         </div>
+
+        {onDiscard && (
+          <div className="k-wk-tpl-danger-zone">
+            {confirmDiscard ? (
+              <div className="k-wk-tpl-delete-confirm">
+                <button
+                  type="button"
+                  className="k-btn k-btn-danger k-btn-sm"
+                  data-testid="summary-confirm-discard-btn"
+                  onClick={() => {
+                    void hapticTap();
+                    onDiscard(session.id);
+                    onClose();
+                  }}
+                >
+                  {tr('workout.confirmDiscardSession')}
+                </button>
+                <button
+                  type="button"
+                  className="k-btn k-btn-ghost k-btn-sm"
+                  onClick={() => {
+                    void hapticTap();
+                    setConfirmDiscard(false);
+                  }}
+                >
+                  {tr('common.cancel')}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="k-btn k-btn-danger-ghost k-btn-sm"
+                data-testid="summary-discard-btn"
+                onClick={() => {
+                  void hapticTap();
+                  setConfirmDiscard(true);
+                }}
+              >
+                {tr('workout.discardSession')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </Sheet>
   );

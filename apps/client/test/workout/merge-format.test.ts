@@ -3,6 +3,7 @@ import {
   ACTIVE_IDLE_MS,
   TOMBSTONE_TTL_MS,
   isSessionActive,
+  isSessionArchived,
   makeTemplateId,
   normalizeExerciseName,
   type ExerciseCatalogFile,
@@ -79,11 +80,16 @@ describe('workout types & runtime active check', () => {
     const expired = makeSession({ status: 'in_progress', finishedAt: null, updatedAt: now - ACTIVE_IDLE_MS - 1 });
     const done = makeSession({ status: 'completed', updatedAt: now - 1000 });
     const deleted = makeSession({ status: 'in_progress', updatedAt: now - 1000, deletedAt: now - 500 });
+    const archived = makeSession({ status: 'in_progress', updatedAt: now - 1000, archivedAt: now - 500 });
 
     expect(isSessionActive(active, now)).toBe(true);
     expect(isSessionActive(expired, now)).toBe(false);
     expect(isSessionActive(done, now)).toBe(false);
     expect(isSessionActive(deleted, now)).toBe(false);
+    expect(isSessionActive(archived, now)).toBe(false);
+    expect(isSessionArchived(archived)).toBe(true);
+    expect(isSessionArchived(done)).toBe(false);
+    expect(isSessionArchived(makeSession({ archivedAt: null }))).toBe(false);
   });
 });
 
@@ -119,6 +125,36 @@ describe('workout merge & validation', () => {
     expect(byId.get('wk_remote_only')?.title).toBe('Remote Only');
     expect(byId.has('wk_old_del')).toBe(false);
     expect(byId.get('wk_recent_del')?.deletedAt).toBe(now - 1000);
+  });
+
+  it('preserves archived sessions permanently across merge/parse and propagates LWW unarchive', () => {
+    const now = 1_800_000_000_000;
+    const oldArchivedTs = now - TOMBSTONE_TTL_MS - 100_000;
+    const local: MonthlyWorkoutLogFile = {
+      schemaVersion: 1,
+      month: '2026-11',
+      updatedAt: now,
+      sessions: [
+        makeSession({ id: 'wk_old_arch', archivedAt: oldArchivedTs, updatedAt: oldArchivedTs }),
+        makeSession({ id: 'wk_restored', archivedAt: null, updatedAt: 900 }),
+      ],
+    };
+    const remote: MonthlyWorkoutLogFile = {
+      schemaVersion: 1,
+      month: '2026-11',
+      updatedAt: now,
+      sessions: [makeSession({ id: 'wk_restored', archivedAt: 700, updatedAt: 700 })],
+    };
+    const merged = mergeMonthlyLog(local, remote, now);
+    const byId = new Map(merged.sessions.map((s) => [s.id, s]));
+    expect(byId.get('wk_old_arch')?.archivedAt).toBe(oldArchivedTs);
+    expect(byId.get('wk_restored')?.archivedAt).toBeNull();
+
+    const parsed = parseMonthlyLogJson(JSON.stringify(merged), '2026-11');
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) throw new Error('expected ok');
+    expect(parsed.data.sessions.find((s) => s.id === 'wk_old_arch')?.archivedAt).toBe(oldArchivedTs);
+    expect(parsed.data.sessions.find((s) => s.id === 'wk_restored')?.archivedAt).toBeNull();
   });
 
   it('merges catalogs by template id LWW', () => {
@@ -183,6 +219,34 @@ describe('workout merge & validation', () => {
     const stats = deriveTemplateStats(logs, now);
     expect(stats.get('dumbbell:卧推')?.lastExercise.sets[0]?.weightKg).toBe(20);
     expect(stats.get('cable:弯臂下压')?.lastExercise.sets[0]?.weightKg).toBe(25);
+
+    // Archived newer session is excluded from runtime template stats
+    const withArchived: Record<string, MonthlyWorkoutLogFile> = {
+      '2026-11': {
+        ...logs['2026-11']!,
+        sessions: [
+          ...logs['2026-11']!.sessions,
+          makeSession({
+            id: 'wk_archived_newest',
+            startedAt: now - 1000,
+            updatedAt: now - 1000,
+            finishedAt: now - 1000,
+            archivedAt: now - 500,
+            exercises: [
+              {
+                id: 'ex_arch',
+                templateId: 'dumbbell:卧推',
+                name: '卧推',
+                equipment: 'dumbbell',
+                weightBasis: 'per_hand',
+                sets: [{ id: 's_a', weightKg: 99, reps: 1, done: true }],
+              },
+            ],
+          }),
+        ],
+      },
+    };
+    expect(deriveTemplateStats(withArchived, now).get('dumbbell:卧推')?.lastExercise.sets[0]?.weightKg).toBe(20);
   });
 });
 
@@ -215,6 +279,14 @@ describe('workout formatting & RECENT.md generation', () => {
     expect(md).toContain('- 卧推 [哑铃·单只]: 18kg · 4组 · 12 / 12 / 10 / 8');
     expect(md).toContain('- 弯臂下压 [龙门架]: 25kg · 4×12');
     expect(md).not.toMatch(/总容量|volume/i);
+
+    // Archived sessions are excluded from RECENT.md
+    const mdArchived = generateRecentMarkdown([
+      makeSession({ id: 'wk_arch', title: '已归档训练', archivedAt: 1_795_704_000_000 }),
+      makeSession({ id: 'wk_vis', title: '正常训练' }),
+    ]);
+    expect(mdArchived).toContain('正常训练');
+    expect(mdArchived).not.toContain('已归档训练');
   });
 
   it('generates concise share summary for composer insert', () => {
