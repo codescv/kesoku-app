@@ -7,17 +7,19 @@ import {
   ACTIVE_IDLE_MS,
   LOCAL_ONLY_OWNER,
   isSessionActive,
+  isSessionArchived,
   monthFromDate,
   monthToDocKey,
   type ExerciseCatalogFile,
   type MonthlyWorkoutLogFile,
 } from '../../src/features/workout/types';
-import { mergeCatalog } from '../../src/features/workout/merge';
+import { mergeCatalog, mergeMonthlyLog } from '../../src/features/workout/merge';
 import { resetWorkoutChannelForTest } from '../../src/features/workout/channel';
 import { onWorkoutDirty, selectActiveSession, useWorkoutStore, waitForPendingPersists, workoutActions } from '../../src/features/workout/store';
 import { workoutSync } from '../../src/features/workout/sync';
 
 async function clearDb() {
+  await waitForPendingPersists();
   await db.workout_docs.clear();
   await db.kv.clear();
 }
@@ -879,5 +881,260 @@ describe('workout catalog CRUD & exercise reordering', () => {
     // Read-only tab blocks live reorder
     useWorkoutStore.setState({ isReadOnlyTab: true });
     expect(workoutActions.reorderExercise(0, 1)).toBe(false);
+  });
+
+  it('finishActiveSession defaults to unarchived, supports explicit archive, and archive/unarchive/delete maintain LWW & expired invariants', async () => {
+    await workoutActions.hydrate();
+    const dirtyEvents: Array<{ docKey: string; writeRecent?: boolean }> = [];
+    const unsubDirty = onWorkoutDirty((docKey, opts) => {
+      dirtyEvents.push({ docKey, writeRecent: opts?.writeRecent });
+    });
+
+    try {
+      // 1. Default finish does NOT archive
+      const s1 = workoutActions.startBlankSession('Leg Day')!;
+      workoutActions.createTemplateAndAdd('深蹲', 'barbell');
+      const done1 = workoutActions.finishActiveSession('Leg Day', 'good')!;
+      expect(done1.status).toBe('completed');
+      expect(isSessionArchived(done1)).toBe(false);
+      expect(done1.archivedAt).toBeUndefined();
+
+      // 2. Explicit finish with { archive: true } archives immediately
+      workoutActions.startBlankSession('Cardio')!;
+      const done2 = workoutActions.finishActiveSession('Cardio', '', { archive: true })!;
+      expect(done2.status).toBe('completed');
+      expect(isSessionArchived(done2)).toBe(true);
+      expect(typeof done2.archivedAt).toBe('number');
+
+      // 3. Archive & unarchive existing session with monotonic updatedAt and LWW safety
+      const archived1 = workoutActions.archiveSession(s1.id)!;
+      expect(isSessionArchived(archived1)).toBe(true);
+      expect(archived1.updatedAt).toBeGreaterThan(done1.updatedAt);
+
+      const restored1 = workoutActions.unarchiveSession(s1.id)!;
+      expect(isSessionArchived(restored1)).toBe(false);
+      expect(restored1.archivedAt).toBeNull();
+      expect(restored1.updatedAt).toBeGreaterThan(archived1.updatedAt);
+
+      // LWW merge with stale remote holding archived version keeps restored state
+      const month = monthFromDate(s1.date);
+      const localFile = useWorkoutStore.getState().logs[month]!;
+      const staleRemote: MonthlyWorkoutLogFile = {
+        schemaVersion: 1,
+        month,
+        updatedAt: archived1.updatedAt,
+        sessions: [archived1],
+      };
+      expect(isSessionArchived(mergeMonthlyLog(localFile, staleRemote).sessions.find((x) => x.id === s1.id))).toBe(
+        false,
+      );
+
+      // 4. Archiving an expired (>3h idle) in_progress session finalizes status=completed so unarchiving never resurrects it as active
+      const oldTs = Date.now() - ACTIVE_IDLE_MS - 60_000;
+      const staleMonth = '2026-10';
+      await putWorkoutDoc({
+        id: workoutDocId(LOCAL_ONLY_OWNER, monthToDocKey(staleMonth)),
+        ownerKey: LOCAL_ONLY_OWNER,
+        docKey: monthToDocKey(staleMonth),
+        content: JSON.stringify({
+          schemaVersion: 1,
+          month: staleMonth,
+          updatedAt: oldTs,
+          sessions: [
+            {
+              id: 'wk_expired_arch',
+              date: '2026-10-12',
+              tzOffsetMin: 480,
+              startedAt: oldTs - 600_000,
+              finishedAt: null,
+              status: 'in_progress',
+              exercises: [],
+              updatedAt: oldTs,
+            },
+          ],
+        }),
+        dirty: 0,
+        remoteSha256: null,
+        needsReadBeforeWrite: false,
+        updatedAt: oldTs,
+      });
+      await workoutActions.hydrate();
+      const archivedStale = workoutActions.archiveSession('wk_expired_arch')!;
+      expect(archivedStale.status).toBe('completed');
+      expect(archivedStale.finishedAt).toBe(oldTs);
+      const unarchivedStale = workoutActions.unarchiveSession('wk_expired_arch')!;
+      expect(unarchivedStale.status).toBe('completed');
+      expect(isSessionActive(unarchivedStale)).toBe(false);
+
+      // 5. Deleting an active session clears active state & returns true; read-only tab blocks mutations
+      const activeDiscard = workoutActions.startBlankSession('Accidental')!;
+      const added = workoutActions.createTemplateAndAdd('卧推', 'barbell')!;
+      workoutActions.completeFocusedSet(added.exercise.id);
+      expect(useWorkoutStore.getState().restStartedAt).not.toBeNull();
+      expect(workoutActions.deleteSession(activeDiscard.id)).toBe(true);
+      expect(selectActiveSession(useWorkoutStore.getState())).toBeNull();
+      expect(useWorkoutStore.getState().restStartedAt).toBeNull();
+
+      await waitForPendingPersists();
+      expect(dirtyEvents.some((ev) => ev.writeRecent === true)).toBe(true);
+
+      useWorkoutStore.setState({ isReadOnlyTab: true });
+      expect(workoutActions.archiveSession(s1.id)).toBeNull();
+      expect(workoutActions.unarchiveSession(done2.id)).toBeNull();
+      expect(workoutActions.deleteSession(s1.id)).toBe(false);
+    } finally {
+      unsubDirty();
+    }
+  });
+
+  it('updateSessionExercise & replaceSessionExerciseWithTemplate modify exercises in active & unlocked history while preserving sets and linking existing templates', async () => {
+    await workoutActions.hydrate();
+    // Seed existing cable:直臂下压 template alongside dumbbell:直臂下压
+    workoutActions.createTemplate({ name: '直臂下压', equipment: 'cable', stepKg: 5 });
+    workoutActions.createTemplate({ name: '高位下拉', equipment: 'cable', stepKg: 5 });
+
+    const sess = workoutActions.startBlankSession('Pull')!;
+    const created = workoutActions.createTemplateAndAdd('直臂下压', 'dumbbell')!;
+    const exId = created.exercise.id;
+    workoutActions.setWeightExact(exId, 36, 'per_hand');
+    workoutActions.completeFocusedSet(exId);
+
+    // 1. Edit exercise equipment dumbbell -> cable where cable:直臂下压 ALREADY exists -> links cleanly without duplicate error, preserves old template & all sets
+    const linked = workoutActions.updateSessionExercise(exId, {
+      name: '直臂下压',
+      equipment: 'cable',
+      stepKg: 5,
+    });
+    expect(linked.ok).toBe(true);
+    if (!linked.ok) throw new Error('expected ok');
+    expect(linked.exercise.templateId).toBe('cable:直臂下压');
+    expect(linked.exercise.equipment).toBe('cable');
+    expect(linked.exercise.weightBasis).toBe('total');
+    expect(linked.exercise.sets[0]!.weightKg).toBe(36);
+    expect(linked.exercise.sets[0]!.done).toBe(true);
+    // Old dumbbell template remains intact in catalog
+    expect(
+      useWorkoutStore.getState().catalog.templates.find((t) => t.id === 'dumbbell:直臂下压')?.archived,
+    ).toBeFalsy();
+
+    // 2. Replace exercise in place from library template -> preserves logged sets
+    const replaced = workoutActions.replaceSessionExerciseWithTemplate(exId, 'cable:高位下拉')!;
+    expect(replaced.id).toBe(exId);
+    expect(replaced.templateId).toBe('cable:高位下拉');
+    expect(replaced.name).toBe('高位下拉');
+    expect(replaced.sets[0]!.weightKg).toBe(36);
+    expect(replaced.sets[0]!.done).toBe(true);
+
+    // 3. Assisted bodyweight (-15kg) switched to machine normalizes weight to positive 15kg
+    const bw = workoutActions.createTemplateAndAdd('引体向上', 'bodyweight')!;
+    workoutActions.setWeightExact(bw.exercise.id, -15);
+    const toMachine = workoutActions.updateSessionExercise(bw.exercise.id, {
+      name: '高位下拉机',
+      equipment: 'machine',
+      stepKg: 5,
+    });
+    expect(toMachine.ok).toBe(true);
+    if (!toMachine.ok) throw new Error('expected ok');
+    expect(toMachine.exercise.sets.every((st) => st.weightKg === 15)).toBe(true);
+
+    // 4. Finish session -> read-only history blocks edit; unlocked history allows edit & updates RECENT.md
+    workoutActions.finishActiveSession('Pull', '');
+    workoutActions.openHistorySession(sess.id, true);
+    expect(
+      workoutActions.updateSessionExercise(exId, { name: '宽握下拉', equipment: 'cable', stepKg: 5 }),
+    ).toEqual({ ok: false, error: 'readonly' });
+    expect(workoutActions.replaceSessionExerciseWithTemplate(exId, 'cable:直臂下压')).toBeNull();
+
+    const dirtyEvents: Array<{ docKey: string; writeRecent?: boolean }> = [];
+    const unsubDirty = onWorkoutDirty((docKey, opts) => {
+      dirtyEvents.push({ docKey, writeRecent: opts?.writeRecent });
+    });
+    try {
+      workoutActions.setHistoryReadOnly(false);
+      const histEdit = workoutActions.updateSessionExercise(exId, {
+        name: '宽握下拉',
+        equipment: 'cable',
+        stepKg: 2.5,
+      });
+      expect(histEdit.ok).toBe(true);
+      await waitForPendingPersists();
+      const month = monthFromDate(sess.date);
+      const savedSess = useWorkoutStore.getState().logs[month]!.sessions.find((x) => x.id === sess.id)!;
+      expect(savedSess.exercises.find((e) => e.id === exId)?.name).toBe('宽握下拉');
+      expect(savedSess.exercises.find((e) => e.id === exId)?.sets[0]?.done).toBe(true);
+      expect(dirtyEvents.some((ev) => ev.docKey === monthToDocKey(month) && ev.writeRecent === true)).toBe(true);
+    } finally {
+      unsubDirty();
+    }
+
+    // 5. Reviving an archived catalog template via updateSessionExercise preserves active sets and sets archived=false
+    workoutActions.closeHistorySession();
+    const archTplRes = workoutActions.createTemplate({ name: '老动作', equipment: 'barbell', stepKg: 2.5 });
+    if (!archTplRes.ok) throw new Error('expected ok');
+    workoutActions.deleteTemplate(archTplRes.template.id);
+    expect(useWorkoutStore.getState().catalog.templates.find((t) => t.id === 'barbell:老动作')?.archived).toBe(true);
+
+    workoutActions.startBlankSession('Revive Test');
+    const live = workoutActions.createTemplateAndAdd('临时动作', 'dumbbell')!.exercise;
+    const revived = workoutActions.updateSessionExercise(live.id, {
+      name: '老动作',
+      equipment: 'barbell',
+      stepKg: 5,
+    });
+    expect(revived.ok).toBe(true);
+    const revivedTpl = useWorkoutStore.getState().catalog.templates.find((t) => t.id === 'barbell:老动作');
+    expect(revivedTpl?.archived).toBe(false);
+    expect(revivedTpl?.stepKg).toBe(5);
+  });
+
+  it('pullSingleDoc waits for pending persists and synchronous baseSha capture prevents silent CAS overwrite', async () => {
+    await kvSet('workout_owner_key', 'ws_race');
+    await workoutActions.hydrate();
+    const s1 = workoutActions.startBlankSession('Local Race')!;
+    const month = monthFromDate(s1.date);
+    const docKey = monthToDocKey(month);
+    const logPath = `workouts/logs/${month}.json`;
+    workoutActions.finishActiveSession('Local Race', '');
+    await waitForPendingPersists();
+
+    // Queue a local archive write and immediately invoke pullSingleDoc returning a remote session on sha2
+    workoutActions.archiveSession(s1.id);
+    const remoteLog: MonthlyWorkoutLogFile = {
+      schemaVersion: 1,
+      month,
+      updatedAt: s1.updatedAt + 50,
+      sessions: [
+        {
+          id: 'wk_remote_other',
+          date: s1.date,
+          tzOffsetMin: 480,
+          startedAt: s1.startedAt - 20_000,
+          finishedAt: s1.startedAt - 10_000,
+          status: 'completed',
+          title: 'Remote Session',
+          exercises: [],
+          updatedAt: s1.updatedAt + 50,
+        },
+      ],
+    };
+    vi.spyOn(kesoku, 'rpc').mockImplementation(async (type, payload) => {
+      if (type === 'workspace.read' && payload.rel_path === logPath) {
+        return {
+          rel_path: logPath,
+          name: `${month}.json`,
+          kind: 'text',
+          mime: 'application/json',
+          content: JSON.stringify(remoteLog),
+          sha256: '7'.repeat(64),
+        };
+      }
+      throw new RpcError('NOT_FOUND', 'missing');
+    });
+
+    const pullRes = await workoutSync.pullSingleDoc('ws_race', docKey);
+    expect(pullRes).toEqual({ ok: true, remoteSha256: '7'.repeat(64) });
+    const mergedIds = useWorkoutStore.getState().logs[month]!.sessions.map((x) => x.id).sort();
+    expect(mergedIds).toEqual([s1.id, 'wk_remote_other'].sort());
+    expect(isSessionArchived(useWorkoutStore.getState().logs[month]!.sessions.find((x) => x.id === s1.id))).toBe(true);
   });
 });

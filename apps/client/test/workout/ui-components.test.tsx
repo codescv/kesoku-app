@@ -14,8 +14,14 @@ import { NumericPadSheet } from '../../src/features/workout/NumericPadSheet';
 import { QuickAddSheet } from '../../src/features/workout/QuickAddSheet';
 import { ThumbActionDock } from '../../src/features/workout/ThumbActionDock';
 import { WorkoutPanel } from '../../src/features/workout/WorkoutPanel';
-import { useWorkoutStore, workoutActions } from '../../src/features/workout/store';
-import type { ExerciseEntry, ExerciseTemplate, MonthlyWorkoutLogFile, SetEntry } from '../../src/features/workout/types';
+import { useWorkoutStore, waitForPendingPersists, workoutActions } from '../../src/features/workout/store';
+import {
+  isSessionArchived,
+  type ExerciseEntry,
+  type ExerciseTemplate,
+  type MonthlyWorkoutLogFile,
+  type SetEntry,
+} from '../../src/features/workout/types';
 
 beforeAll(() => setUiLanguage('zh-CN'));
 afterAll(() => setUiLanguage('system'));
@@ -37,6 +43,7 @@ function makeEx(reps: number[], doneFlags?: boolean[], weightKg: number | null =
 }
 
 beforeEach(async () => {
+  await waitForPendingPersists();
   await db.workout_docs.clear();
   await db.kv.clear();
   actions.reset();
@@ -634,8 +641,8 @@ describe('Workout coach review enters a new session', () => {
     });
 
     // Navigating away and back to chat must NOT re-insert the already-consumed summary.
-    fireEvent.click(screen.getByTestId('topbar-workout-btn'));
-    expect(useStore.getState().ui.screen).toBe('workout');
+    actions.setUi({ screen: 'workout', toolReturnScreen: 'chat' });
+    await waitFor(() => expect(screen.getByTestId('workout-panel')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: '返回' }));
     const inputAfterReturn = (await screen.findByLabelText('消息输入框')) as HTMLTextAreaElement;
     expect(inputAfterReturn.value).toBe('');
@@ -675,5 +682,248 @@ describe('Workout coach review enters a new session', () => {
     await waitFor(async () => {
       expect(await kvGet<string | null>('last_session', 'missing')).toBeNull();
     });
+  });
+});
+
+describe('<WorkoutPanel> Edit session exercise, default non-archived finish, and history archive/delete', () => {
+  it('finishes unarchived by default, supports optional archive on finish, and allows inline 2-step discard', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    await workoutActions.hydrate();
+    workoutActions.startBlankSession('Push');
+    workoutActions.createTemplateAndAdd('卧推', 'barbell');
+
+    render(<WorkoutPanel onClose={() => {}} />);
+
+    // Open Finish sheet: archive checkbox MUST be unchecked by default and button reads 完成并保存
+    fireEvent.click(screen.getByTestId('workout-finish-btn'));
+    const checkbox = (await screen.findByTestId('summary-archive-checkbox')) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    expect(screen.getByTestId('workout-archive-btn').textContent).toBe('完成并保存');
+
+    // Finish without checking archive -> saved as active unarchived history visible on Idle Home
+    fireEvent.click(screen.getByTestId('workout-archive-btn'));
+    await waitFor(() => expect(screen.getByTestId('workout-idle-home')).toBeTruthy());
+    const saved = Object.values(useWorkoutStore.getState().logs)[0]!.sessions[0]!;
+    expect(isSessionArchived(saved)).toBe(false);
+    expect(screen.getByTestId(`recent-workout-${saved.id}`)).toBeTruthy();
+
+    // Start second workout and opt in to archive on finish
+    fireEvent.click(screen.getByTestId('workout-start-blank'));
+    workoutActions.createTemplateAndAdd('深蹲', 'barbell');
+    fireEvent.click(screen.getByTestId('workout-finish-btn'));
+    const checkbox2 = (await screen.findByTestId('summary-archive-checkbox')) as HTMLInputElement;
+    expect(checkbox2.checked).toBe(false);
+    fireEvent.click(checkbox2);
+    expect(checkbox2.checked).toBe(true);
+    expect(screen.getByTestId('workout-archive-btn').textContent).toBe('完成并归档');
+    fireEvent.click(screen.getByTestId('workout-archive-btn'));
+
+    await waitFor(() => expect(screen.getByTestId('workout-idle-home')).toBeTruthy());
+    const allSaved = Object.values(useWorkoutStore.getState().logs)[0]!.sessions;
+    const archivedSess = allSaved.find((s) => s.id !== saved.id)!;
+    expect(isSessionArchived(archivedSess)).toBe(true);
+    // Archived session is hidden from Idle Home recent workouts while unarchived session stays visible
+    expect(screen.queryByTestId(`recent-workout-${archivedSess.id}`)).toBeNull();
+    expect(screen.getByTestId(`recent-workout-${saved.id}`)).toBeTruthy();
+
+    // Start third workout and discard it cleanly via 2-step inline confirm
+    fireEvent.click(screen.getByTestId('workout-start-blank'));
+    fireEvent.click(screen.getByTestId('workout-finish-btn'));
+    fireEvent.click(await screen.findByTestId('summary-discard-btn'));
+    fireEvent.click(screen.getByTestId('summary-confirm-discard-btn'));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId('workout-idle-home')).toBeTruthy());
+    const nonDeleted = Object.values(useWorkoutStore.getState().logs)[0]!.sessions.filter((s) => !s.deletedAt);
+    expect(nonDeleted).toHaveLength(2);
+  });
+
+  it('archives, unarchives, and deletes existing workout history from both History list and History detail', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    await workoutActions.hydrate();
+    const s1 = workoutActions.startBlankSession('Push A')!;
+    workoutActions.createTemplateAndAdd('卧推', 'barbell');
+    workoutActions.finishActiveSession('Push A', '');
+
+    const s2 = workoutActions.startBlankSession('Pull B')!;
+    workoutActions.createTemplateAndAdd('引体向上', 'bodyweight');
+    workoutActions.finishActiveSession('Pull B', '');
+
+    render(<WorkoutPanel onClose={() => {}} />);
+
+    // Open History list -> shows 2 active, 0 archived
+    fireEvent.click(screen.getByTestId('workout-history-btn'));
+    expect(screen.getByTestId('workout-history-list')).toBeTruthy();
+    expect(screen.getByTestId('history-tab-active').textContent).toContain('(2)');
+    expect(screen.getByTestId('history-tab-archived').textContent).toContain('(0)');
+
+    // 1-tap archive Pull B from list -> moves to Archived tab
+    fireEvent.click(screen.getByTestId(`history-item-archive-${s2.id}`));
+    await waitFor(() => {
+      expect(screen.getByTestId('history-tab-active').textContent).toContain('(1)');
+      expect(screen.getByTestId('history-tab-archived').textContent).toContain('(1)');
+    });
+    expect(screen.queryByTestId(`recent-workout-${s2.id}`)).toBeNull();
+
+    // Switch to Archived tab -> open Pull B detail -> shows Archived badge -> unarchive from detail bar
+    fireEvent.click(screen.getByTestId('history-tab-archived'));
+    expect(screen.getByTestId(`recent-workout-${s2.id}`)).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId(`recent-workout-${s2.id}`)).getByText('Pull B'));
+    expect(screen.getByTestId('history-archived-badge')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('history-unarchive-btn'));
+    await waitFor(() => expect(screen.queryByTestId('history-archived-badge')).toBeNull());
+    expect(screen.getByTestId('history-archive-btn')).toBeTruthy();
+
+    // Delete Pull B from detail bar with inline 2-step confirm
+    fireEvent.click(screen.getByTestId('history-delete-btn'));
+    fireEvent.click(screen.getByTestId('history-confirm-delete-btn'));
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    // Returned to history list -> switch to Active tab and delete Push A from list with 2-step confirm
+    await waitFor(() => expect(screen.getByTestId('workout-history-list')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('history-tab-active'));
+    fireEvent.click(screen.getByTestId(`history-item-delete-${s1.id}`));
+    fireEvent.click(screen.getByTestId(`history-item-confirm-delete-${s1.id}`));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.getByTestId('history-tab-active').textContent).toContain('(0)');
+    });
+  });
+
+  it('edits and replaces exercises directly from ActiveExerciseCard in both live workout and unlocked history', async () => {
+    await workoutActions.hydrate();
+    workoutActions.createTemplate({ name: '直臂下压', equipment: 'cable', stepKg: 5 });
+    workoutActions.createTemplate({ name: '高位下拉', equipment: 'cable', stepKg: 5 });
+
+    const sess = workoutActions.startBlankSession('Back Day')!;
+    const created = workoutActions.createTemplateAndAdd('直臂下压', 'dumbbell')!;
+    workoutActions.setWeightExact(created.exercise.id, 36, 'per_hand');
+    workoutActions.completeFocusedSet(created.exercise.id);
+
+    render(<WorkoutPanel onClose={() => {}} />);
+
+    // 1. Live workout: open edit sheet, change equipment dumbbell -> cable (linking existing cable:直臂下压)
+    fireEvent.click(screen.getByTestId('exercise-edit-btn'));
+    expect(await screen.findByTestId('edit-session-exercise-sheet')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('edit-ex-eq-cable'));
+    expect(screen.queryByTestId('edit-ex-basis-per-hand')).toBeNull();
+    expect((screen.getByTestId('edit-ex-step-input') as HTMLInputElement).value).toBe('5');
+    fireEvent.click(screen.getByTestId('edit-ex-save-btn'));
+
+    await waitFor(() => expect(screen.queryByTestId('edit-session-exercise-sheet')).toBeNull());
+    const cardAfterEdit = screen.getByTestId(`active-exercise-${created.exercise.id}`);
+    expect(cardAfterEdit.textContent).toContain('直臂下压');
+    expect(cardAfterEdit.textContent).toContain('龙门架');
+    expect(cardAfterEdit.textContent).toContain('36');
+
+    // 2. Live workout: replace from library tab -> picks 高位下拉, preserves logged sets
+    fireEvent.click(screen.getByTestId('exercise-edit-btn'));
+    fireEvent.click(await screen.findByTestId('edit-ex-tab-library'));
+    fireEvent.click(screen.getByTestId('edit-ex-lib-item-cable:高位下拉'));
+    await waitFor(() => expect(screen.queryByTestId('edit-session-exercise-sheet')).toBeNull());
+    expect(screen.getByTestId(`active-exercise-${created.exercise.id}`).textContent).toContain('高位下拉');
+
+    // 3. Finish workout -> open unlocked history -> expand card -> edit exercise name
+    workoutActions.finishActiveSession('Back Day', '');
+    workoutActions.openHistorySession(sess.id, false);
+    fireEvent.click(await screen.findByTestId(`collapsed-exercise-${created.exercise.id}`));
+    fireEvent.click(screen.getByTestId('exercise-edit-btn'));
+    fireEvent.change(await screen.findByTestId('edit-ex-name-input'), { target: { value: '宽握高位下拉' } });
+    fireEvent.click(screen.getByTestId('edit-ex-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('edit-session-exercise-sheet')).toBeNull());
+    expect(screen.getByTestId(`active-exercise-${created.exercise.id}`).textContent).toContain('宽握高位下拉');
+  });
+
+  it('EditSessionExerciseSheet validates empty/invalid inputs and never clobbers target template stepKg/weightBasis when renaming into an existing template', async () => {
+    await workoutActions.hydrate();
+    workoutActions.createTemplate({ name: '深蹲', equipment: 'barbell', stepKg: 5 });
+    workoutActions.createTemplate({ name: '推举', equipment: 'kettlebell', weightBasis: 'total', stepKg: 4 });
+
+    workoutActions.startBlankSession('Template Safety');
+    const ex = workoutActions.createTemplateAndAdd('卧推', 'barbell')!.exercise; // stepKg 2.5
+
+    render(<WorkoutPanel onClose={() => {}} />);
+
+    // 1. Validation errors for empty name and invalid step
+    fireEvent.click(screen.getByTestId('exercise-edit-btn'));
+    fireEvent.change(await screen.findByTestId('edit-ex-name-input'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByTestId('edit-ex-save-btn'));
+    expect(screen.getByTestId('edit-ex-error')).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('edit-ex-name-input'), { target: { value: '深蹲' } });
+    // Typing existing template name syncs stepInput to target template's 5kg without overwriting
+    expect((screen.getByTestId('edit-ex-step-input') as HTMLInputElement).value).toBe('5');
+    fireEvent.change(screen.getByTestId('edit-ex-step-input'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('edit-ex-save-btn'));
+    expect(screen.getByTestId('edit-ex-error')).toBeTruthy();
+
+    // Close & reopen cleanly, type 深蹲 without touching step -> saves without clobbering barbell:深蹲 stepKg=5
+    fireEvent.click(screen.getByText('取消'));
+    fireEvent.click(screen.getByTestId('exercise-edit-btn'));
+    fireEvent.change(await screen.findByTestId('edit-ex-name-input'), { target: { value: '深蹲' } });
+    fireEvent.click(screen.getByTestId('edit-ex-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('edit-session-exercise-sheet')).toBeNull());
+    expect(useWorkoutStore.getState().catalog.templates.find((t) => t.id === 'barbell:深蹲')?.stepKg).toBe(5);
+    expect(useWorkoutStore.getState().logs[Object.keys(useWorkoutStore.getState().logs)[0]!]!.sessions[0]!.exercises[0]!.templateId).toBe(
+      'barbell:深蹲',
+    );
+
+    // 2. Switching dumbbell (per_hand) -> kettlebell matching existing kettlebell:推举 (total, 4kg) preserves target template defaults
+    const ex2 = workoutActions.createTemplateAndAdd('推举', 'dumbbell')!.exercise;
+    workoutActions.setExpandedExercise(ex2.id);
+    const ex2Card = await screen.findByTestId(`active-exercise-${ex2.id}`);
+    fireEvent.click(within(ex2Card).getByTestId('exercise-edit-btn'));
+    fireEvent.click(await screen.findByTestId('edit-ex-eq-kettlebell'));
+    expect((screen.getByTestId('edit-ex-step-input') as HTMLInputElement).value).toBe('4');
+    fireEvent.click(screen.getByTestId('edit-ex-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('edit-session-exercise-sheet')).toBeNull());
+    const kbTpl = useWorkoutStore.getState().catalog.templates.find((t) => t.id === 'kettlebell:推举')!;
+    expect(kbTpl.weightBasis).toBe('total');
+    expect(kbTpl.stepKg).toBe(4);
+    expect(ex.id).not.toBe(ex2.id);
+  });
+
+  it('synced workspace blocks history archive/delete offline, fails closed on pull error, and Idle Home links to archived-only history', async () => {
+    await kvSet('workout_owner_key', 'ws_synced_ui');
+    await workoutActions.hydrate();
+    const s1 = workoutActions.startBlankSession('Synced Leg')!;
+    workoutActions.createTemplateAndAdd('深蹲', 'barbell');
+    workoutActions.finishActiveSession('Synced Leg', '', { archive: true });
+
+    // Offline on synced workspace: Idle Home shows home-view-archived-btn; history archive/delete buttons disabled
+    useStore.setState({ conn: { status: 'reconnecting', engineOnline: false, latencyMs: null, deviceId: null } });
+    render(<WorkoutPanel onClose={() => {}} />);
+
+    fireEvent.click(screen.getByTestId('home-view-archived-btn'));
+    expect(screen.getByTestId('workout-history-list')).toBeTruthy();
+    expect((screen.getByTestId(`history-item-unarchive-${s1.id}`) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId(`history-item-delete-${s1.id}`) as HTMLButtonElement).disabled).toBe(true);
+
+    // Online + remote corrupt/error pull -> fails closed and keeps session archived
+    useStore.setState({ conn: { status: 'online', engineOnline: true, latencyMs: 10, deviceId: 'dev_1' } });
+    vi.spyOn(kesoku, 'rpc').mockImplementation(async (type) => {
+      if (type === 'workspace.read') {
+        return {
+          rel_path: `workouts/logs/${s1.date.slice(0, 7)}.json`,
+          name: `${s1.date.slice(0, 7)}.json`,
+          kind: 'text',
+          mime: 'application/json',
+          content: '{corrupt',
+          sha256: '9'.repeat(64),
+        } as never;
+      }
+      if (type === 'workspace.list') {
+        return { rel_path: '', workspace_id: 'ws_synced_ui', workspace_cas: true, entries: [] } as never;
+      }
+      return { rel_path: '', entries: [] } as never;
+    });
+
+    await waitFor(() =>
+      expect((screen.getByTestId(`history-item-unarchive-${s1.id}`) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByTestId(`history-item-unarchive-${s1.id}`));
+    await waitFor(() => expect(useWorkoutStore.getState().corruptDocs[`log:${s1.date.slice(0, 7)}`]).toBeTruthy());
+    // Must remain archived because pull failed closed
+    const afterFailedPull = Object.values(useWorkoutStore.getState().logs)[0]!.sessions.find((x) => x.id === s1.id)!;
+    expect(isSessionArchived(afterFailedPull)).toBe(true);
   });
 });

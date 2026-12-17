@@ -16,6 +16,7 @@ import {
   emptyCatalog,
   emptyMonthlyLog,
   isSessionActive,
+  isSessionArchived,
   localDateString,
   localTzOffsetMin,
   makeTemplateId,
@@ -44,6 +45,10 @@ export type WorkoutSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'loc
 export type CatalogMutationResult =
   | { ok: true; template: ExerciseTemplate }
   | { ok: false; error: 'readonly' | 'empty_name' | 'invalid_step' | 'not_found' | 'duplicate' };
+
+export type SessionExerciseMutationResult =
+  | { ok: true; exercise: ExerciseEntry; template: ExerciseTemplate }
+  | { ok: false; error: 'readonly' | 'empty_name' | 'invalid_step' | 'not_found' };
 
 export interface UndoDeletedExercise {
   sessionId: string;
@@ -210,9 +215,11 @@ function persistDocToDb(
   payload: ExerciseCatalogFile | MonthlyWorkoutLogFile,
   opts: { dirty?: 0 | 1; writeRecent?: boolean } = {},
 ): Promise<void> {
+  // Capture baseSha synchronously when payload is built so a concurrent pullSingleDoc
+  // updating baseShaByDocKey before this queued task executes never skips the Dexie merge.
+  const knownBaseSha = get().baseShaByDocKey[docKey] ?? null;
   const run = async () => {
     const dirty = opts.dirty ?? 1;
-    const knownBaseSha = get().baseShaByDocKey[docKey] ?? null;
     let finalPayload: ExerciseCatalogFile | MonthlyWorkoutLogFile = payload;
     let finalBaseSha: string | null = knownBaseSha;
 
@@ -396,7 +403,7 @@ function mutateTargetSession(
   const target = selectTargetSession(s);
   if (!target) return null;
   const month = monthFromDate(target.date);
-  const now = Date.now();
+  const now = Math.max(Date.now(), target.updatedAt + 1);
   const updated = updater(target, now);
   if (!updated) return null;
 
@@ -425,7 +432,7 @@ function mutateTargetSession(
     const nextFile: MonthlyWorkoutLogFile = {
       schemaVersion: 1,
       month,
-      updatedAt: now,
+      updatedAt: Math.max(file.updatedAt, now),
       sessions: nextSessions,
     };
     persistedFile = nextFile;
@@ -456,6 +463,7 @@ export const workoutActions = {
   },
 
   async hydrate(): Promise<void> {
+    await waitForPendingPersists();
     const ownerKey = await kvGet<string>('workout_owner_key', LOCAL_ONLY_OWNER).catch(() => LOCAL_ONLY_OWNER);
     let deviceId = await kvGet<string>('workout_device_id', '').catch(() => '');
     if (!deviceId) {
@@ -926,6 +934,158 @@ export const workoutActions = {
     return workoutActions.reorderExercise(idx, idx + direction);
   },
 
+  /**
+   * Modify an exercise inside the current target session (active workout or unlocked history).
+   * Preserves all logged sets and smoothly links to an existing active template (or creates/revives one)
+   * without failing on duplicate names or archiving the previous catalog template.
+   */
+  updateSessionExercise(
+    exerciseId: string,
+    patch: {
+      name: string;
+      equipment: EquipmentType;
+      weightBasis?: WeightBasis;
+      stepKg?: number;
+    },
+  ): SessionExerciseMutationResult {
+    const s = get();
+    if (!canMutateTarget(s)) return { ok: false, error: 'readonly' };
+    const target = selectTargetSession(s);
+    const oldEx = target?.exercises.find((e) => e.id === exerciseId);
+    if (!target || !oldEx) return { ok: false, error: 'not_found' };
+
+    const name = patch.name.trim();
+    if (!name) return { ok: false, error: 'empty_name' };
+
+    const nextId = makeTemplateId(name, patch.equipment);
+    const existingTpl = s.catalog.templates.find((t) => t.id === nextId);
+    const rawStep =
+      patch.stepKg ??
+      (existingTpl && !existingTpl.archived ? existingTpl.stepKg : DEFAULT_STEP_KG[patch.equipment]);
+    if (typeof rawStep !== 'number' || !Number.isFinite(rawStep) || rawStep <= 0) {
+      return { ok: false, error: 'invalid_step' };
+    }
+    const stepKg = roundWeightKg(rawStep);
+    if (stepKg <= 0) return { ok: false, error: 'invalid_step' };
+
+    const weightBasis: WeightBasis = supportsWeightBasisToggle(patch.equipment)
+      ? (patch.weightBasis ??
+        (existingTpl && !existingTpl.archived
+          ? existingTpl.weightBasis
+          : supportsWeightBasisToggle(oldEx.equipment)
+            ? oldEx.weightBasis
+            : DEFAULT_WEIGHT_BASIS[patch.equipment]))
+      : 'total';
+
+    const needsCatalogWrite =
+      !existingTpl ||
+      Boolean(existingTpl.archived) ||
+      existingTpl.name !== name ||
+      existingTpl.weightBasis !== weightBasis ||
+      existingTpl.stepKg !== stepKg;
+
+    let resolvedTemplate: ExerciseTemplate;
+    if (needsCatalogWrite) {
+      const catNow = Math.max(Date.now(), existingTpl ? existingTpl.updatedAt + 1 : 0);
+      resolvedTemplate = existingTpl
+        ? {
+            id: nextId,
+            name,
+            equipment: patch.equipment,
+            weightBasis,
+            stepKg,
+            archived: false,
+            createdAt: existingTpl.createdAt,
+            updatedAt: catNow,
+          }
+        : {
+            id: nextId,
+            name,
+            equipment: patch.equipment,
+            weightBasis,
+            stepKg,
+            createdAt: catNow,
+            updatedAt: catNow,
+          };
+      let nextCatalog!: ExerciseCatalogFile;
+      set((prev) => {
+        nextCatalog = {
+          schemaVersion: 1,
+          updatedAt: Math.max(prev.catalog.updatedAt, catNow),
+          templates: [...prev.catalog.templates.filter((t) => t.id !== nextId), resolvedTemplate].sort((a, b) =>
+            a.id.localeCompare(b.id),
+          ),
+        };
+        return { catalog: nextCatalog };
+      });
+      void persistDocToDb(s.ownerKey, 'catalog', nextCatalog, { dirty: 1 });
+    } else {
+      resolvedTemplate = existingTpl;
+    }
+
+    let nextExercise: ExerciseEntry | null = null;
+    const updatedSession = mutateTargetSession((sess) => {
+      const idx = sess.exercises.findIndex((e) => e.id === exerciseId);
+      if (idx < 0) return null;
+      const curEx = sess.exercises[idx]!;
+      const nextSets =
+        curEx.equipment === 'bodyweight' && resolvedTemplate.equipment !== 'bodyweight'
+          ? curEx.sets.map((st) =>
+              st.weightKg !== null && st.weightKg < 0 ? { ...st, weightKg: Math.abs(st.weightKg) } : st,
+            )
+          : curEx.sets;
+      nextExercise = {
+        ...curEx,
+        templateId: resolvedTemplate.id,
+        name: resolvedTemplate.name,
+        equipment: resolvedTemplate.equipment,
+        weightBasis,
+        sets: nextSets,
+      };
+      return {
+        ...sess,
+        exercises: sess.exercises.map((e, i) => (i === idx ? nextExercise! : e)),
+      };
+    });
+
+    if (!updatedSession || !nextExercise) return { ok: false, error: 'not_found' };
+    return { ok: true, exercise: nextExercise, template: resolvedTemplate };
+  },
+
+  /** Replace an exercise in the current target session with an existing library template, keeping all logged sets. */
+  replaceSessionExerciseWithTemplate(exerciseId: string, templateId: string): ExerciseEntry | null {
+    const s = get();
+    if (!canMutateTarget(s)) return null;
+    const tpl = s.catalog.templates.find((t) => t.id === templateId && !t.archived);
+    if (!tpl) return null;
+    let replaced: ExerciseEntry | null = null;
+    const updated = mutateTargetSession((sess) => {
+      const idx = sess.exercises.findIndex((e) => e.id === exerciseId);
+      if (idx < 0) return null;
+      const curEx = sess.exercises[idx]!;
+      const nextBasis: WeightBasis = supportsWeightBasisToggle(tpl.equipment) ? tpl.weightBasis : 'total';
+      const nextSets =
+        curEx.equipment === 'bodyweight' && tpl.equipment !== 'bodyweight'
+          ? curEx.sets.map((st) =>
+              st.weightKg !== null && st.weightKg < 0 ? { ...st, weightKg: Math.abs(st.weightKg) } : st,
+            )
+          : curEx.sets;
+      replaced = {
+        ...curEx,
+        templateId: tpl.id,
+        name: tpl.name,
+        equipment: tpl.equipment,
+        weightBasis: nextBasis,
+        sets: nextSets,
+      };
+      return {
+        ...sess,
+        exercises: sess.exercises.map((e, i) => (i === idx ? replaced! : e)),
+      };
+    });
+    return updated ? replaced : null;
+  },
+
   setExpandedExercise(exerciseId: string | null) {
     set((s) => {
       if (!exerciseId) return { expandedExerciseId: null };
@@ -1257,19 +1417,20 @@ export const workoutActions = {
       set({ undoDeleted: null });
       return;
     }
-    const now = Date.now();
+    const now = Math.max(Date.now(), sess.updatedAt + 1);
     let nextFile: MonthlyWorkoutLogFile | null = null;
     set((prev) => {
       const curFile = prev.logs[u.month];
       const curSess = curFile?.sessions.find((x) => x.id === u.sessionId && !x.deletedAt);
       if (!curFile || !curSess) return { undoDeleted: null };
+      const stamp = Math.max(now, curSess.updatedAt + 1);
       const exercises = [...curSess.exercises];
       exercises.splice(Math.min(u.index, exercises.length), 0, u.exercise);
-      const updated: WorkoutSession = { ...curSess, exercises, updatedAt: now, deviceId: prev.deviceId || curSess.deviceId };
+      const updated: WorkoutSession = { ...curSess, exercises, updatedAt: stamp, deviceId: prev.deviceId || curSess.deviceId };
       nextFile = {
         schemaVersion: 1,
         month: u.month,
-        updatedAt: now,
+        updatedAt: Math.max(curFile.updatedAt, stamp),
         sessions: curFile.sessions.map((x) => (x.id === updated.id ? updated : x)),
       };
       return {
@@ -1281,20 +1442,25 @@ export const workoutActions = {
     if (nextFile) void persistDocToDb(s.ownerKey, monthToDocKey(u.month), nextFile, { dirty: 1 });
   },
 
-  /** Explicitly finish and archive the active session (writes `completed`, triggers `RECENT.md` update). */
-  finishActiveSession(title?: string, note?: string): WorkoutSession | null {
+  /**
+   * Explicitly finish the active session (writes `completed`, triggers `RECENT.md` update).
+   * By default (`opts.archive !== true`), finishing saves the workout as active/unarchived history.
+   */
+  finishActiveSession(title?: string, note?: string, opts?: { archive?: boolean }): WorkoutSession | null {
     const s = get();
     if (s.isReadOnlyTab) return null;
     const active = selectActiveSession(s);
     if (!active) return null;
     const month = monthFromDate(active.date);
-    const now = Date.now();
+    const now = Math.max(Date.now(), active.updatedAt + 1);
+    const shouldArchive = opts?.archive === true;
     const completed: WorkoutSession = {
       ...active,
       status: 'completed',
       finishedAt: now,
       title: title !== undefined ? title.trim() || undefined : active.title,
       note: note !== undefined ? note.trim() || undefined : active.note,
+      ...(shouldArchive ? { archivedAt: now } : active.archivedAt ? { archivedAt: null } : {}),
       updatedAt: now,
       deviceId: s.deviceId || active.deviceId,
     };
@@ -1304,7 +1470,7 @@ export const workoutActions = {
       nextFile = {
         schemaVersion: 1,
         month,
-        updatedAt: now,
+        updatedAt: Math.max(file.updatedAt, now),
         sessions: file.sessions.map((x) => (x.id === completed.id ? completed : x)),
       };
       return {
@@ -1318,6 +1484,98 @@ export const workoutActions = {
     });
     void persistDocToDb(s.ownerKey, monthToDocKey(month), nextFile, { dirty: 1, writeRecent: true });
     return completed;
+  },
+
+  /** Archive an existing workout session (hides from Recent & default History while preserving full data). */
+  archiveSession(sessionId: string): WorkoutSession | null {
+    const s = get();
+    if (s.isReadOnlyTab) return null;
+    const found = findSessionById(s.logs, sessionId);
+    if (!found) return null;
+    if (isSessionArchived(found.session)) return found.session;
+    const wasActive = isSessionActive(found.session);
+    const now = Math.max(Date.now(), found.session.updatedAt + 1);
+    let nextFile: MonthlyWorkoutLogFile | null = null;
+    let archivedSession: WorkoutSession | null = null;
+    set((prev) => {
+      const curFound = findSessionById(prev.logs, sessionId);
+      if (!curFound) return {};
+      const cur = curFound.session;
+      const finishedAt =
+        cur.status === 'in_progress'
+          ? (cur.finishedAt ?? (wasActive ? now : (findLastDoneTimestamp(cur) ?? cur.updatedAt)))
+          : cur.finishedAt;
+      const archived: WorkoutSession = {
+        ...cur,
+        status: 'completed',
+        finishedAt,
+        archivedAt: now,
+        updatedAt: now,
+        deviceId: prev.deviceId || cur.deviceId,
+      };
+      archivedSession = archived;
+      const file = prev.logs[curFound.month]!;
+      nextFile = {
+        schemaVersion: 1,
+        month: curFound.month,
+        updatedAt: Math.max(file.updatedAt, now),
+        sessions: file.sessions.map((x) => (x.id === archived.id ? archived : x)),
+      };
+      return {
+        logs: { ...prev.logs, [curFound.month]: nextFile },
+        ...(wasActive
+          ? {
+              expandedExerciseId: null,
+              focusedSetByExercise: {},
+              restStartedAt: null,
+              restVibrated: false,
+              undoDeleted: null,
+            }
+          : {}),
+      };
+    });
+    if (nextFile) {
+      void persistDocToDb(s.ownerKey, monthToDocKey(found.month), nextFile, { dirty: 1, writeRecent: true });
+    }
+    return archivedSession;
+  },
+
+  /** Restore an archived workout session back into Recent & default History. */
+  unarchiveSession(sessionId: string): WorkoutSession | null {
+    const s = get();
+    if (s.isReadOnlyTab) return null;
+    const found = findSessionById(s.logs, sessionId);
+    if (!found) return null;
+    if (!isSessionArchived(found.session)) return found.session;
+    const now = Math.max(Date.now(), found.session.updatedAt + 1);
+    let nextFile: MonthlyWorkoutLogFile | null = null;
+    let restoredSession: WorkoutSession | null = null;
+    set((prev) => {
+      const curFound = findSessionById(prev.logs, sessionId);
+      if (!curFound) return {};
+      const cur = curFound.session;
+      const restored: WorkoutSession = {
+        ...cur,
+        status: 'completed',
+        finishedAt: cur.finishedAt ?? findLastDoneTimestamp(cur) ?? cur.updatedAt,
+        archivedAt: null,
+        updatedAt: now,
+        deviceId: prev.deviceId || cur.deviceId,
+      };
+      restoredSession = restored;
+      const file = prev.logs[curFound.month]!;
+      nextFile = {
+        schemaVersion: 1,
+        month: curFound.month,
+        updatedAt: Math.max(file.updatedAt, now),
+        sessions: file.sessions.map((x) => (x.id === restored.id ? restored : x)),
+      };
+      return { logs: { ...prev.logs, [curFound.month]: nextFile } };
+    });
+    if (nextFile) {
+      void persistDocToDb(s.ownerKey, monthToDocKey(found.month), nextFile, { dirty: 1, writeRecent: true });
+    }
+    return restoredSession;
   },
 
   updateSessionMeta(sessionId: string, patch: { title?: string; note?: string }) {
@@ -1356,12 +1614,13 @@ export const workoutActions = {
     }
   },
 
-  deleteSession(sessionId: string) {
+  deleteSession(sessionId: string): boolean {
     const s = get();
-    if (s.isReadOnlyTab) return;
+    if (s.isReadOnlyTab) return false;
     const found = findSessionById(s.logs, sessionId);
-    if (!found) return;
-    const now = Date.now();
+    if (!found) return false;
+    const wasActive = isSessionActive(found.session);
+    const now = Math.max(Date.now(), found.session.updatedAt + 1);
     let nextFile: MonthlyWorkoutLogFile | null = null;
     set((prev) => {
       const curFound = findSessionById(prev.logs, sessionId);
@@ -1376,18 +1635,29 @@ export const workoutActions = {
       nextFile = {
         schemaVersion: 1,
         month: curFound.month,
-        updatedAt: now,
+        updatedAt: Math.max(file.updatedAt, now),
         sessions: file.sessions.map((x) => (x.id === tombstoned.id ? tombstoned : x)),
       };
       return {
         logs: { ...prev.logs, [curFound.month]: nextFile },
         editingHistorySessionId: prev.editingHistorySessionId === sessionId ? null : prev.editingHistorySessionId,
+        editingHistoryReadOnly: prev.editingHistorySessionId === sessionId ? true : prev.editingHistoryReadOnly,
         expandedExerciseId: null,
+        ...(wasActive
+          ? {
+              focusedSetByExercise: {},
+              restStartedAt: null,
+              restVibrated: false,
+              undoDeleted: null,
+            }
+          : {}),
       };
     });
     if (nextFile) {
       void persistDocToDb(s.ownerKey, monthToDocKey(found.month), nextFile, { dirty: 1, writeRecent: true });
+      return true;
     }
+    return false;
   },
 
   openHistorySession(sessionId: string, readOnly = true) {

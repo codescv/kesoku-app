@@ -1756,3 +1756,112 @@
   display: flex;
   gap: 8px;
 }
+
+/* History archive tabs, badges, summary option & session exercise editor */
+.k-wk-history-tabs {
+  margin-bottom: 2px;
+}
+
+.k-wk-empty-history-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.k-wk-recent-card.is-archived {
+  background: var(--subcard);
+}
+
+.k-wk-recent-card.is-confirming {
+  flex-wrap: wrap;
+}
+
+.k-wk-recent-card.is-confirming .k-wk-recent-main {
+  flex: 1 1 100%;
+}
+
+.k-wk-recent-card.is-confirming .k-wk-cat-actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.k-wk-history-status-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.k-wk-archived-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--pill);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.k-wk-summary-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--subcard);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+}
+
+.k-wk-summary-opt input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--primary-strong);
+  flex-shrink: 0;
+}
+
+.k-wk-ex-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.k-wk-ex-edit-hint {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.k-wk-qa-item.is-current {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+}
+
+.k-wk-qa-item-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.k-wk-current-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--primary-strong);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}

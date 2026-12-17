@@ -529,6 +529,7 @@ class WorkoutSyncEngine {
     ownerKey: string,
     docKey: string,
   ): Promise<{ ok: true; remoteSha256: string | null } | { ok: false; reason: 'corrupt' | 'truncated' | 'offline' | 'error' }> {
+    await waitForPendingPersists();
     const path = docKeyToPath(docKey);
     let readRes: ReadResult;
     try {

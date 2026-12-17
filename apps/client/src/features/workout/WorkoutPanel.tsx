@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet, UiIcon, useLocale, useT, type MessageKey } from '@kesoku/ui';
 import { actions, useStore } from '../../lib/store';
 import { kvSet } from '../../lib/db';
 import { hapticTap } from '../../native/haptics';
 import { ActiveExerciseCard } from './ActiveExerciseCard';
+import { EditSessionExerciseSheet } from './EditSessionExerciseSheet';
 import { ExerciseLibraryView } from './ExerciseLibraryView';
 import { ExerciseReorderList } from './ExerciseReorderList';
 import { ExerciseTemplateSheet } from './ExerciseTemplateSheet';
@@ -31,7 +32,9 @@ import { downloadJsonFile, workoutSync } from './sync';
 import { ThumbActionDock } from './ThumbActionDock';
 import {
   DEFAULT_STEP_KG,
+  LOCAL_ONLY_OWNER,
   REST_TARGET_OPTIONS,
+  isSessionArchived,
   monthFromDate,
   type EquipmentType,
   type ExerciseTemplate,
@@ -86,8 +89,10 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [restSheetOpen, setRestSheetOpen] = useState(false);
   const [historyListMode, setHistoryListMode] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<'active' | 'archived'>('active');
   const [catalogMode, setCatalogMode] = useState(false);
   const [reorderMode, setReorderMode] = useState(false);
+  const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
   const [templateSheet, setTemplateSheet] = useState<{
     open: boolean;
     mode: 'create' | 'edit';
@@ -100,12 +105,15 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
     template: null,
   });
   const [pullingHistory, setPullingHistory] = useState(false);
+  const [busyHistoryId, setBusyHistoryId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmCorruptKey, setConfirmCorruptKey] = useState<string | null>(null);
   const [restNow, setRestNow] = useState(() => Date.now());
+  const mountedRef = useRef(true);
 
   // Mount lifecycle: hydrate Dexie, acquire Web single-writer lock, trigger capability probe if online
   useEffect(() => {
+    mountedRef.current = true;
     let alive = true;
     void (async () => {
       if (!useWorkoutStore.getState().hydrated) {
@@ -123,6 +131,7 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
     })();
     return () => {
       alive = false;
+      mountedRef.current = false;
       workoutSync.releaseTabLock();
     };
   }, []);
@@ -161,25 +170,54 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
   const isReadOnly = wk.isReadOnlyTab || (isEditingHistory && wk.editingHistoryReadOnly);
   const isLiveWorkout = !isEditingHistory && activeSession !== null && !historyListMode;
   const isReordering = reorderMode && !isReadOnly && !catalogMode && (displaySession?.exercises.length ?? 0) >= 2;
+  const isSyncedWorkspace = !wk.engineLegacy && wk.ownerKey !== LOCAL_ONLY_OWNER;
+  const isOnline = conn.status === 'online' && conn.engineOnline;
+  const historyOfflineBlocked = isSyncedWorkspace && !isOnline;
+  const historyActionBusy = pullingHistory || busyHistoryId !== null;
 
   useEffect(() => {
-    if (isReadOnly || catalogMode) setReorderMode(false);
-  }, [isReadOnly, catalogMode]);
+    if (isReadOnly || catalogMode) {
+      setReorderMode(false);
+      setEditingExerciseId(null);
+    }
+    if (wk.isReadOnlyTab || catalogMode) {
+      setConfirmDeleteId(null);
+    }
+  }, [isReadOnly, wk.isReadOnlyTab, catalogMode]);
 
   useEffect(() => {
     setReorderMode(false);
+    setEditingExerciseId(null);
+    setConfirmDeleteId(null);
   }, [displaySession?.id]);
 
+  useEffect(() => {
+    if (!activeSession) setSummaryOpen(false);
+  }, [activeSession?.id]);
+
   const allSessions = useMemo(() => allSessionsFromLogs(wk.logs), [wk.logs]);
-  const completedOrPast = useMemo(
-    () => allSessions.filter((s) => s.id !== activeSession?.id),
-    [allSessions, activeSession?.id],
+  const unarchivedSessions = useMemo(
+    () => allSessions.filter((s) => !isSessionArchived(s)),
+    [allSessions],
   );
+  const archivedSessions = useMemo(
+    () => allSessions.filter((s) => isSessionArchived(s)),
+    [allSessions],
+  );
+  const completedOrPast = useMemo(
+    () => unarchivedSessions.filter((s) => s.id !== activeSession?.id),
+    [unarchivedSessions, activeSession?.id],
+  );
+  const visibleHistorySessions = historyFilter === 'archived' ? archivedSessions : unarchivedSessions;
   const templateStats = useMemo(() => deriveTemplateStats(wk.logs), [wk.logs]);
 
   const expandedExercise = useMemo(
     () => displaySession?.exercises.find((e) => e.id === wk.expandedExerciseId) ?? null,
     [displaySession, wk.expandedExerciseId],
+  );
+  const editingExercise = useMemo(
+    () => displaySession?.exercises.find((e) => e.id === editingExerciseId) ?? null,
+    [displaySession, editingExerciseId],
   );
   const padExercise = useMemo(
     () => displaySession?.exercises.find((e) => e.id === padState.exerciseId) ?? expandedExercise,
@@ -231,16 +269,78 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
     }
     if (historyListMode) {
       setHistoryListMode(false);
+      setConfirmDeleteId(null);
       return;
     }
     onClose();
   };
 
+  const prepareHistoryMutation = async (sess: WorkoutSession): Promise<boolean> => {
+    const curWk = useWorkoutStore.getState();
+    if (curWk.isReadOnlyTab) return false;
+    const synced = !curWk.engineLegacy && curWk.ownerKey !== LOCAL_ONLY_OWNER;
+    if (!synced) return true;
+    const curConn = useStore.getState().conn;
+    if (!(curConn.status === 'online' && curConn.engineOnline)) {
+      actions.toast(tr('workout.historyReadOnlyOffline'), 'error');
+      return false;
+    }
+    const month = monthFromDate(sess.date);
+    if (`log:${month}` in curWk.corruptDocs) {
+      actions.toast(tr('workout.pullHistoryFailed'), 'error');
+      return false;
+    }
+    const res = await workoutSync.pullMonthForEdit(month);
+    if (!mountedRef.current || useWorkoutStore.getState().isReadOnlyTab) return false;
+    if (!res.ok) {
+      actions.toast(
+        res.reason === 'offline' ? tr('workout.historyReadOnlyOffline') : tr('workout.pullHistoryFailed'),
+        'error',
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const handleToggleArchiveSession = async (sess: WorkoutSession) => {
+    if (historyActionBusy) return;
+    setBusyHistoryId(sess.id);
+    try {
+      const ok = await prepareHistoryMutation(sess);
+      if (!ok || !mountedRef.current) return;
+      if (isSessionArchived(sess)) {
+        if (workoutActions.unarchiveSession(sess.id)) {
+          actions.toast(tr('workout.sessionUnarchivedToast'));
+        }
+      } else if (workoutActions.archiveSession(sess.id)) {
+        actions.toast(tr('workout.sessionArchivedToast'));
+      }
+    } finally {
+      if (mountedRef.current) setBusyHistoryId(null);
+    }
+  };
+
+  const handleDeleteHistorySession = async (sess: WorkoutSession) => {
+    if (historyActionBusy) return;
+    setBusyHistoryId(sess.id);
+    try {
+      const ok = await prepareHistoryMutation(sess);
+      if (!ok || !mountedRef.current) return;
+      if (workoutActions.deleteSession(sess.id)) {
+        setConfirmDeleteId(null);
+        actions.toast(tr('workout.sessionDeletedToast'));
+      }
+    } finally {
+      if (mountedRef.current) setBusyHistoryId(null);
+    }
+  };
+
   const handleUnlockHistoryEdit = async () => {
-    if (!historySession || pullingHistory) return;
+    if (!historySession || historyActionBusy) return;
     setPullingHistory(true);
     try {
       const res = await workoutSync.pullMonthForEdit(monthFromDate(historySession.date));
+      if (!mountedRef.current || useWorkoutStore.getState().isReadOnlyTab) return;
       if (res.ok) {
         workoutActions.setHistoryReadOnly(false);
       } else {
@@ -250,7 +350,7 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
         );
       }
     } finally {
-      setPullingHistory(false);
+      if (mountedRef.current) setPullingHistory(false);
     }
   };
 
@@ -265,11 +365,17 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const handleArchive = (title: string, note: string, askAssistant: boolean) => {
-    const completed = workoutActions.finishActiveSession(title, note);
+  const handleFinish = (title: string, note: string, opts: { askAssistant: boolean; archive: boolean }) => {
+    const completed = workoutActions.finishActiveSession(title, note, { archive: opts.archive });
     if (!completed) return;
-    actions.toast(tr('workout.archivedToast'));
-    if (askAssistant) sendSummaryToChat(completed);
+    actions.toast(opts.archive ? tr('workout.savedAndArchivedToast') : tr('workout.archivedToast'));
+    if (opts.askAssistant) sendSummaryToChat(completed);
+  };
+
+  const handleDiscardActive = (sessionId: string) => {
+    if (workoutActions.deleteSession(sessionId)) {
+      actions.toast(tr('workout.sessionDiscardedToast'));
+    }
   };
 
   const handleExportBackup = async (ownerKey?: string) => {
@@ -386,7 +492,11 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
                       type="button"
                       className="k-wk-head-ghost"
                       data-testid="workout-history-btn"
-                      onClick={() => setHistoryListMode(true)}
+                      onClick={() => {
+                        setHistoryFilter('active');
+                        setConfirmDeleteId(null);
+                        setHistoryListMode(true);
+                      }}
                     >
                       {tr('workout.history')}
                     </button>
@@ -527,16 +637,29 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
       ) : displaySession ? (
         <>
           <div className="k-wk-stage">
-            {isEditingHistory && (
-              <div className="k-wk-history-bar" data-testid="history-mode-bar">
-                {wk.editingHistoryReadOnly ? (
-                  <>
-                    <span className="k-wk-history-status">
-                      {conn.status === 'online' && conn.engineOnline
-                        ? formatShortDate(historySession.date)
-                        : tr('workout.historyReadOnlyOffline')}
-                    </span>
-                    <div className="k-wk-history-bar-actions">
+            {isEditingHistory && (() => {
+              const historyArchived = isSessionArchived(historySession);
+              return (
+                <div className="k-wk-history-bar" data-testid="history-mode-bar">
+                  <div className="k-wk-history-status-wrap">
+                    {wk.editingHistoryReadOnly ? (
+                      <span className="k-wk-history-status">
+                        {!historyOfflineBlocked
+                          ? formatShortDate(historySession.date)
+                          : tr('workout.historyReadOnlyOffline')}
+                      </span>
+                    ) : (
+                      <span className="k-wk-history-status is-editing">{tr('workout.editHistory')}</span>
+                    )}
+                    {historyArchived && (
+                      <span className="k-wk-archived-pill" data-testid="history-archived-badge">
+                        {tr('workout.archivedBadge')}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="k-wk-history-bar-actions">
+                    {wk.editingHistoryReadOnly && (
                       <button
                         type="button"
                         className="k-btn k-btn-ghost k-btn-sm"
@@ -545,35 +668,45 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
                       >
                         <UiIcon name="spark" size={14} /> {tr('workout.askAssistantBtn')}
                       </button>
+                    )}
+
+                    {!wk.isReadOnlyTab && confirmDeleteId !== historySession.id && (
                       <button
                         type="button"
-                        className="k-btn k-btn-primary k-btn-sm"
-                        disabled={wk.isReadOnlyTab || pullingHistory || (!wk.engineLegacy && !(conn.status === 'online' && conn.engineOnline))}
-                        data-testid="history-unlock-edit-btn"
-                        onClick={() => void handleUnlockHistoryEdit()}
+                        className="k-btn k-btn-ghost k-btn-sm"
+                        disabled={historyActionBusy || historyOfflineBlocked}
+                        data-testid={historyArchived ? 'history-unarchive-btn' : 'history-archive-btn'}
+                        onClick={() => {
+                          void hapticTap();
+                          void handleToggleArchiveSession(historySession);
+                        }}
                       >
-                        {pullingHistory ? tr('workout.pullingHistory') : tr('workout.editHistory')}
+                        <UiIcon name={historyArchived ? 'restore' : 'archive'} size={14} />{' '}
+                        {historyArchived ? tr('workout.unarchiveSession') : tr('workout.archiveSession')}
                       </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <span className="k-wk-history-status is-editing">{tr('workout.editHistory')}</span>
-                    <div className="k-wk-history-bar-actions">
-                      {confirmDeleteId === historySession.id ? (
+                    )}
+
+                    {!wk.isReadOnlyTab &&
+                      (confirmDeleteId === historySession.id ? (
                         <>
                           <button
                             type="button"
                             className="k-btn k-btn-danger k-btn-sm"
+                            disabled={historyActionBusy || historyOfflineBlocked}
                             data-testid="history-confirm-delete-btn"
                             onClick={() => {
-                              workoutActions.deleteSession(historySession.id);
-                              setConfirmDeleteId(null);
+                              void hapticTap();
+                              void handleDeleteHistorySession(historySession);
                             }}
                           >
                             {tr('workout.confirmDeleteSession')}
                           </button>
-                          <button type="button" className="k-btn k-btn-ghost k-btn-sm" onClick={() => setConfirmDeleteId(null)}>
+                          <button
+                            type="button"
+                            className="k-btn k-btn-ghost k-btn-sm"
+                            disabled={historyActionBusy}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
                             {tr('common.cancel')}
                           </button>
                         </>
@@ -581,25 +714,46 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
                         <button
                           type="button"
                           className="k-btn k-btn-danger-ghost k-btn-sm"
+                          disabled={historyActionBusy || historyOfflineBlocked}
                           data-testid="history-delete-btn"
-                          onClick={() => setConfirmDeleteId(historySession.id)}
+                          onClick={() => {
+                            void hapticTap();
+                            setConfirmDeleteId(historySession.id);
+                          }}
                         >
                           {tr('workout.deleteSession')}
                         </button>
-                      )}
+                      ))}
+
+                    {wk.editingHistoryReadOnly ? (
                       <button
                         type="button"
                         className="k-btn k-btn-primary k-btn-sm"
+                        disabled={
+                          wk.isReadOnlyTab ||
+                          historyActionBusy ||
+                          (!wk.engineLegacy && !isOnline)
+                        }
+                        data-testid="history-unlock-edit-btn"
+                        onClick={() => void handleUnlockHistoryEdit()}
+                      >
+                        {pullingHistory ? tr('workout.pullingHistory') : tr('workout.editHistory')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="k-btn k-btn-primary k-btn-sm"
+                        disabled={historyActionBusy}
                         data-testid="history-done-edit-btn"
                         onClick={() => workoutActions.setHistoryReadOnly(true)}
                       >
                         {tr('workout.doneEditingHistory')}
                       </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {displaySession.exercises.length === 0 ? (
               <div className="k-wk-empty-stage" data-testid="workout-empty-active">
@@ -657,6 +811,7 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
                             canMoveDown={idx < displaySession.exercises.length - 1}
                             onTapSet={(setIdx) => workoutActions.tapSetCapsule(ex.id, setIdx)}
                             onCollapse={() => workoutActions.setExpandedExercise(null)}
+                            onEdit={() => setEditingExerciseId(ex.id)}
                             onRemove={() => workoutActions.removeExercise(ex.id)}
                             onMoveUp={() => workoutActions.moveExercise(ex.id, -1)}
                             onMoveDown={() => workoutActions.moveExercise(ex.id, 1)}
@@ -764,15 +919,70 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
           )}
 
           <section className="k-wk-recent-section">
-            <h2 className="k-wk-section-heading">
-              {historyListMode ? tr('workout.history') : tr('workout.recentWorkouts')}
-            </h2>
+            {historyListMode ? (
+              <div className="k-wk-basis-toggle k-wk-history-tabs" role="tablist" aria-label={tr('workout.history')}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={historyFilter === 'active'}
+                  className={'k-wk-basis-pill' + (historyFilter === 'active' ? ' is-on' : '')}
+                  data-testid="history-tab-active"
+                  onClick={() => {
+                    void hapticTap();
+                    setHistoryFilter('active');
+                    setConfirmDeleteId(null);
+                  }}
+                >
+                  {tr('workout.historyTabActive')} ({unarchivedSessions.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={historyFilter === 'archived'}
+                  className={'k-wk-basis-pill' + (historyFilter === 'archived' ? ' is-on' : '')}
+                  data-testid="history-tab-archived"
+                  onClick={() => {
+                    void hapticTap();
+                    setHistoryFilter('archived');
+                    setConfirmDeleteId(null);
+                  }}
+                >
+                  {tr('workout.historyTabArchived')} ({archivedSessions.length})
+                </button>
+              </div>
+            ) : (
+              <h2 className="k-wk-section-heading">{tr('workout.recentWorkouts')}</h2>
+            )}
 
-            {(historyListMode ? allSessions : completedOrPast.slice(0, 3)).length === 0 ? (
-              <div className="k-empty">{tr('workout.noWorkoutsYet')}</div>
+            {(historyListMode ? visibleHistorySessions : completedOrPast.slice(0, 3)).length === 0 ? (
+              <div className="k-wk-empty-history-box">
+                <div className="k-empty">
+                  {historyListMode
+                    ? historyFilter === 'archived'
+                      ? tr('workout.noArchivedHistory')
+                      : tr('workout.noActiveHistory')
+                    : archivedSessions.length > 0
+                      ? tr('workout.noActiveHistory')
+                      : tr('workout.noWorkoutsYet')}
+                </div>
+                {!historyListMode && archivedSessions.length > 0 && (
+                  <button
+                    type="button"
+                    className="k-btn k-btn-ghost k-btn-sm"
+                    data-testid="home-view-archived-btn"
+                    onClick={() => {
+                      void hapticTap();
+                      setHistoryFilter('archived');
+                      setHistoryListMode(true);
+                    }}
+                  >
+                    <UiIcon name="archive" size={14} /> {tr('workout.viewArchivedCount', { n: archivedSessions.length })}
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="k-wk-recent-list">
-                {(historyListMode ? allSessions : completedOrPast.slice(0, 3)).map((sess) => {
+                {(historyListMode ? visibleHistorySessions : completedOrPast.slice(0, 3)).map((sess) => {
                   const title = sess.title || tr('workout.defaultSessionTitle');
                   const dur = sessionDurationMinutes(sess.startedAt, sess.finishedAt, sess.updatedAt);
                   const totalSets = sess.exercises.reduce((a, ex) => a + ex.sets.length, 0);
@@ -780,12 +990,26 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
                     .slice(0, 3)
                     .map((ex) => ex.name)
                     .join(' · ');
+                  const archived = isSessionArchived(sess);
+                  const isConfirmingDel = confirmDeleteId === sess.id;
+                  const isBusy = historyActionBusy;
                   return (
-                    <div key={sess.id} className="k-wk-recent-card" data-testid={`recent-workout-${sess.id}`}>
+                    <div
+                      key={sess.id}
+                      className={
+                        'k-wk-recent-card' +
+                        (archived ? ' is-archived' : '') +
+                        (isConfirmingDel ? ' is-confirming' : '')
+                      }
+                      data-testid={`recent-workout-${sess.id}`}
+                    >
                       <button
                         type="button"
                         className="k-wk-recent-main"
-                        onClick={() => workoutActions.openHistorySession(sess.id, true)}
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          workoutActions.openHistorySession(sess.id, true);
+                        }}
                       >
                         <div className="k-wk-recent-top">
                           <b>{title}</b>
@@ -812,6 +1036,73 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
                           <UiIcon name="copy" size={15} />
                           <span>{tr('workout.cloneLast')}</span>
                         </button>
+                      )}
+                      {historyListMode && !wk.isReadOnlyTab && (
+                        <div className="k-wk-cat-actions">
+                          {isConfirmingDel ? (
+                            <>
+                              <button
+                                type="button"
+                                className="k-btn k-btn-danger k-btn-sm"
+                                disabled={isBusy || historyOfflineBlocked}
+                                data-testid={`history-item-confirm-delete-${sess.id}`}
+                                onClick={() => {
+                                  void hapticTap();
+                                  void handleDeleteHistorySession(sess);
+                                }}
+                              >
+                                {tr('workout.confirmDeleteSession')}
+                              </button>
+                              <button
+                                type="button"
+                                className="k-btn k-btn-ghost k-btn-sm"
+                                disabled={isBusy}
+                                data-testid={`history-item-cancel-delete-${sess.id}`}
+                                onClick={() => {
+                                  void hapticTap();
+                                  setConfirmDeleteId(null);
+                                }}
+                              >
+                                {tr('common.cancel')}
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="k-wk-mini-btn"
+                                disabled={isBusy || historyOfflineBlocked}
+                                aria-label={tr(
+                                  archived ? 'workout.unarchiveSessionAria' : 'workout.archiveSessionAria',
+                                  { title },
+                                )}
+                                data-testid={
+                                  archived ? `history-item-unarchive-${sess.id}` : `history-item-archive-${sess.id}`
+                                }
+                                onClick={() => {
+                                  void hapticTap();
+                                  setConfirmDeleteId(null);
+                                  void handleToggleArchiveSession(sess);
+                                }}
+                              >
+                                <UiIcon name={archived ? 'restore' : 'archive'} size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className="k-wk-mini-btn is-danger"
+                                disabled={isBusy || historyOfflineBlocked}
+                                aria-label={tr('workout.deleteSessionAria', { title })}
+                                data-testid={`history-item-delete-${sess.id}`}
+                                onClick={() => {
+                                  void hapticTap();
+                                  setConfirmDeleteId(sess.id);
+                                }}
+                              >
+                                <UiIcon name="trash" size={16} />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -875,11 +1166,31 @@ export function WorkoutPanel({ onClose }: { onClose: () => void }) {
         }}
       />
 
+      <EditSessionExerciseSheet
+        open={Boolean(editingExercise) && !isReadOnly}
+        exercise={editingExercise}
+        templates={wk.catalog.templates}
+        logs={wk.logs}
+        onClose={() => setEditingExerciseId(null)}
+        onSaveDetails={(input) => {
+          if (!editingExercise) return { ok: false, error: 'not_found' };
+          const res = workoutActions.updateSessionExercise(editingExercise.id, input);
+          if (res.ok) actions.toast(tr('workout.exerciseUpdatedToast'));
+          return res;
+        }}
+        onReplaceWithTemplate={(templateId) => {
+          if (!editingExercise) return;
+          const replaced = workoutActions.replaceSessionExerciseWithTemplate(editingExercise.id, templateId);
+          if (replaced) actions.toast(tr('workout.exerciseReplacedToast', { name: replaced.name }));
+        }}
+      />
+
       <WorkoutSummarySheet
         open={summaryOpen}
         session={activeSession}
         onClose={() => setSummaryOpen(false)}
-        onArchive={handleArchive}
+        onFinish={handleFinish}
+        onDiscard={handleDiscardActive}
       />
 
       {/* Rest timer target picker sheet */}

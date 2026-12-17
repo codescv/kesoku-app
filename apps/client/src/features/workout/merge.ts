@@ -2,6 +2,7 @@ import {
   EQUIPMENT_TYPES,
   MONTH_KEY_RE,
   TOMBSTONE_TTL_MS,
+  isSessionArchived,
   normalizeExerciseName,
   roundWeightKg,
   type EquipmentType,
@@ -106,6 +107,7 @@ function validateWorkoutSession(raw: unknown): WorkoutSession | null {
   if (typeof raw.title === 'string') out.title = raw.title;
   if (typeof raw.note === 'string') out.note = raw.note;
   if (typeof raw.deviceId === 'string') out.deviceId = raw.deviceId;
+  if (raw.archivedAt === null || isFiniteNum(raw.archivedAt)) out.archivedAt = raw.archivedAt;
   if (raw.deletedAt === null || isFiniteNum(raw.deletedAt)) out.deletedAt = raw.deletedAt;
   return out;
 }
@@ -264,7 +266,7 @@ export function deriveTemplateStats(
   const allSessions: WorkoutSession[] = [];
   for (const file of Object.values(logs)) {
     for (const s of file.sessions) {
-      if (s.deletedAt) continue;
+      if (s.deletedAt || isSessionArchived(s)) continue;
       if (s.startedAt < cutoff && s.updatedAt < cutoff) continue;
       allSessions.push(s);
     }
