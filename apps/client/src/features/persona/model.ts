@@ -22,7 +22,7 @@ export const AVATAR_SOURCE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'im
 /** Source objects are accepted by `avatar.generate` for 10 min after upload; reuse with a margin. */
 export const SOURCE_REUSE_MS = 9 * 60 * 1000;
 
-export const STYLE_PRESET_LABELS: Readonly<Record<AvatarStylePreset, string>> = Object.freeze({
+export const STYLE_PRESET_LABELS: Readonly<Record<string, string>> = Object.freeze({
   get anime_clean() {
     return t('persona.style.anime_clean');
   },
@@ -48,14 +48,15 @@ export const VOICE_PRESETS: ReadonlyArray<{ id: string; label: string }> = Objec
 ]);
 
 /**
- * Voice options for a role's `<select>`: the generic presets, plus — generically for ANY role — its own saved
- * timbre (`voice_preset` not among the presets, e.g. a cloned voice) and a role-dedicated voice named after the
- * role id, so a saved value is always selectable and shown with a readable label.
+ * Voice options for a role's `<select>`: the server-configured (or fallback) presets, plus — generically for ANY
+ * role — its own saved timbre (`voice_preset` not among the presets, e.g. a cloned voice) and a role-dedicated voice
+ * named after the role id, so a saved value is always selectable and shown with a readable label.
  */
 export function voicePresetOptions(
   role: { role_id: string; display_name?: string | null; voice_preset?: string | null } | null,
+  presets: ReadonlyArray<{ id: string; label: string }> = VOICE_PRESETS,
 ): Array<{ id: string; label: string }> {
-  const opts: Array<{ id: string; label: string }> = [...VOICE_PRESETS];
+  const opts: Array<{ id: string; label: string }> = [...(presets.length ? presets : VOICE_PRESETS)];
   if (!role) return opts;
   const name = (role.display_name || '').trim() || role.role_id;
   const has = (id: string) => opts.some((o) => o.id === id);
@@ -127,14 +128,24 @@ export function emptyDraft(): PersonaDraft {
   return { role_id: '', display_name: '', tagline: '', intro_md: '', preferences_md: '', voice_preset: null };
 }
 
-export function validatePersona(d: PersonaDraft, opts: { isNew: boolean; existingIds: readonly string[] }): DraftErrors {
+export function validatePersona(
+  d: PersonaDraft,
+  opts: {
+    isNew: boolean;
+    existingIds: readonly string[];
+    limits?: { displayNameMax?: number; taglineMax?: number; fileMaxBytes?: number };
+  },
+): DraftErrors {
+  const displayNameMax = opts.limits?.displayNameMax ?? LIMITS.DISPLAY_NAME_MAX;
+  const taglineMax = opts.limits?.taglineMax ?? LIMITS.TAGLINE_MAX;
+  const fileMaxBytes = opts.limits?.fileMaxBytes ?? LIMITS.PERSONA_FILE_MAX_BYTES;
   const e: DraftErrors = {};
   const name = d.display_name.trim();
   if (!name) e.display_name = t('persona.errNameRequired');
-  else if (d.display_name.length > LIMITS.DISPLAY_NAME_MAX) e.display_name = t('persona.maxChars', { max: LIMITS.DISPLAY_NAME_MAX });
-  if (d.tagline.length > LIMITS.TAGLINE_MAX) e.tagline = t('persona.maxChars', { max: LIMITS.TAGLINE_MAX });
-  if (utf8Bytes(d.intro_md) > LIMITS.PERSONA_FILE_MAX_BYTES) e.intro_md = t('persona.exceeds64KiB');
-  if (utf8Bytes(d.preferences_md) > LIMITS.PERSONA_FILE_MAX_BYTES) e.preferences_md = t('persona.exceeds64KiB');
+  else if (d.display_name.length > displayNameMax) e.display_name = t('persona.maxChars', { max: displayNameMax });
+  if (d.tagline.length > taglineMax) e.tagline = t('persona.maxChars', { max: taglineMax });
+  if (utf8Bytes(d.intro_md) > fileMaxBytes) e.intro_md = t('persona.exceeds64KiB');
+  if (utf8Bytes(d.preferences_md) > fileMaxBytes) e.preferences_md = t('persona.exceeds64KiB');
   if (opts.isNew && d.role_id) {
     if (!ROLE_ID_RE.test(d.role_id)) e.role_id = t('persona.errRoleIdFormat');
     else if (opts.existingIds.includes(d.role_id)) e.role_id = t('persona.errRoleIdExists');
@@ -155,21 +166,24 @@ export function sameDraft(a: PersonaDraft, b: PersonaDraft): boolean {
 
 /**
  * Clean an avatar `prompt_hint`: no newlines / control characters, no `--flag` style prefixes,
- * at most LIMITS.PROMPT_HINT_MAX characters.
+ * at most `maxChars` (default `LIMITS.PROMPT_HINT_MAX`) characters.
  */
-export function sanitizePromptHint(raw: string, opts: { trim?: boolean } = {}): string {
+export function sanitizePromptHint(raw: string, opts: { trim?: boolean; maxChars?: number } = {}): string {
   let s = raw.replace(/[\r\n\t\u2028\u2029]+/g, ' ');
   // eslint-disable-next-line no-control-regex
   s = s.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
   s = s.replace(/(^|\s)-{2,}/g, '$1');
   s = s.replace(/^\s+/, '');
   if (opts.trim) s = s.trim();
-  return Array.from(s).slice(0, LIMITS.PROMPT_HINT_MAX).join('');
+  const maxChars = opts.maxChars ?? LIMITS.PROMPT_HINT_MAX;
+  return Array.from(s).slice(0, maxChars).join('');
 }
 
-/** Roles in display order: built-ins first (fixed order), then custom roles. */
-export function sortRoles(list: readonly PersonaSummary[]): PersonaSummary[] {
+/** Roles in display order: server `defaultRole` first (when configured), then built-ins, then custom roles. */
+export function sortRoles(list: readonly PersonaSummary[], defaultRole?: string | null): PersonaSummary[] {
+  const def = defaultRole?.trim() || null;
   const rank = (r: PersonaSummary) => {
+    if (def && r.role_id === def) return -1;
     const i = (BUILTIN_ORDER as readonly string[]).indexOf(r.role_id);
     return i >= 0 ? i : r.builtin ? 10 : 100;
   };
@@ -177,11 +191,12 @@ export function sortRoles(list: readonly PersonaSummary[]): PersonaSummary[] {
 }
 
 /**
- * Role to fall back to when a session has no role yet: the first role in display order (built-ins first), else
- * the always-present generic `default` role. Never a hardcoded persona.
+ * Role to fall back to when a session has no role yet: server `defaultRole` (when present in `list`),
+ * else the first role in display order, else `defaultRole` or generic `default`.
  */
-export function fallbackRoleId(list: readonly PersonaSummary[]): string {
-  return sortRoles(list)[0]?.role_id ?? 'default';
+export function fallbackRoleId(list: readonly PersonaSummary[], defaultRole?: string | null): string {
+  const sorted = sortRoles(list, defaultRole);
+  return sorted[0]?.role_id ?? (defaultRole?.trim() || 'default');
 }
 
 /** Readable name for a role id when its persona summary is not loaded (generic, no persona-specific names). */

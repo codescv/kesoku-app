@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { LIMITS, type EngineToClientPayload, type UserProfile } from '@kesoku/protocol';
+import type { EngineToClientPayload, UserProfile } from '@kesoku/protocol';
 import { Avatar, Skeleton, UiIcon, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { resolveLimit } from '../../lib/engineConfig';
 import { actions, useStore } from '../../lib/store';
 import { useAvatarUrl } from './avatar';
 import { AvatarSheet, type AvatarSource } from './AvatarSheet';
@@ -30,6 +31,9 @@ export function ProfilePanel({
 }) {
   const t = useT();
   const profile = useStore((s) => s.profile);
+  const engineConfig = useStore((s) => s.engineConfig);
+  const nicknameMax = resolveLimit(engineConfig, 'DISPLAY_NAME_MAX');
+  const profileMdMaxBytes = resolveLimit(engineConfig, 'PROFILE_MD_MAX_BYTES');
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -83,8 +87,8 @@ export function ProfilePanel({
   const hasAi = !!profile.avatar_ai;
   const profileBytes = utf8Bytes(d.profile_md);
   const errors = {
-    nickname: d.nickname.length > 32 ? t('persona.maxChars', { max: 32 }) : undefined,
-    profile_md: profileBytes > LIMITS.PROFILE_MD_MAX_BYTES ? t('persona.exceeds12KiB') : undefined,
+    nickname: d.nickname.length > nicknameMax ? t('persona.maxChars', { max: nicknameMax }) : undefined,
+    profile_md: profileBytes > profileMdMaxBytes ? t('persona.exceeds12KiB') : undefined,
   };
   const hasErrors = !!(errors.nickname || errors.profile_md);
   const dir = profile.character_dir;
@@ -164,7 +168,7 @@ export function ProfilePanel({
           <label className="ps-field">
             <span className="ps-label">
               <span>{t('persona.myNickname')}</span>
-              <Counter n={d.nickname.length} max={32} />
+              <Counter n={d.nickname.length} max={nicknameMax} />
             </span>
             <input
               className={'ps-input ps-input-lg' + (errors.nickname ? ' is-err' : '')}
@@ -185,7 +189,11 @@ export function ProfilePanel({
               rows={6}
               invalid={!!errors.profile_md}
               placeholder={t('persona.profileMdPlaceholder')}
-              actions={<span className={'ps-count' + (errors.profile_md ? ' is-err' : '')}>{`${fmtBytes(profileBytes)} / 12 KiB`}</span>}
+              actions={
+                <span className={'ps-count' + (errors.profile_md ? ' is-err' : '')}>
+                  {`${fmtBytes(profileBytes)} / ${profileMdMaxBytes % 1024 === 0 ? `${profileMdMaxBytes / 1024} KiB` : fmtBytes(profileMdMaxBytes)}`}
+                </span>
+              }
             />
             <FieldError id="ps-err-bio" text={errors.profile_md} />
             <span className="ps-sub ps-icon-label">

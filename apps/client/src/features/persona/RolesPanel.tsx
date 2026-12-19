@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { LIMITS, type EngineToClientPayload, type PersonaDetail, type PersonaSummary } from '@kesoku/protocol';
+import type { EngineToClientPayload, PersonaDetail, PersonaSummary } from '@kesoku/protocol';
 import { Avatar, Pill, Skeleton, UiIcon, VoicePill, t as tGlobal, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { resolveDefaultRole, resolveLimit, resolveVoicePresets } from '../../lib/engineConfig';
 import { actions, useStore } from '../../lib/store';
 import { useAvatarUrl } from './avatar';
 import { AvatarSheet, type AvatarSource } from './AvatarSheet';
@@ -71,10 +72,16 @@ export function RolesPanel({
 }) {
   const t = useT();
   const personas = useStore((s) => s.personas);
+  const engineConfig = useStore((s) => s.engineConfig);
+  const defaultRole = resolveDefaultRole(engineConfig);
+  const displayNameMax = resolveLimit(engineConfig, 'DISPLAY_NAME_MAX');
+  const taglineMax = resolveLimit(engineConfig, 'TAGLINE_MAX');
+  const fileMaxBytes = resolveLimit(engineConfig, 'PERSONA_FILE_MAX_BYTES');
+  const voicePresets = resolveVoicePresets(engineConfig);
   const sessionRole = useStore((s) => (s.currentSessionId ? s.sessions[s.currentSessionId]?.role : undefined));
-  const roles = useMemo(() => sortRoles(personas), [personas]);
-  // Generic default: the session's role, else the first role in display order — never a hardcoded persona.
-  const currentRole = sessionRole ?? fallbackRoleId(personas);
+  const roles = useMemo(() => sortRoles(personas, defaultRole), [personas, defaultRole]);
+  // Generic default: the session's role, else the engine default / first role in display order.
+  const currentRole = sessionRole ?? fallbackRoleId(personas, defaultRole);
 
   const [selected, setSelected] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, PersonaDetail>>({});
@@ -123,7 +130,13 @@ export function RolesPanel({
   const base: PersonaDraft | null = isNew ? emptyDraft() : detail ? draftOf(detail) : null;
   const draft: PersonaDraft | null = sel ? drafts[sel] ?? base : null;
   const dirty = !!draft && !!base && (!sameDraft(draft, base) || (isNew && !!staged));
-  const errors = draft ? validatePersona(draft, { isNew, existingIds: roles.map((r) => r.role_id) }) : {};
+  const errors = draft
+    ? validatePersona(draft, {
+        isNew,
+        existingIds: roles.map((r) => r.role_id),
+        limits: { displayNameMax, taglineMax, fileMaxBytes },
+      })
+    : {};
   const hasErrors = Object.keys(errors).length > 0;
 
   function patch(p: Partial<PersonaDraft>) {
@@ -251,7 +264,10 @@ export function RolesPanel({
   const introBytes = draft ? utf8Bytes(draft.intro_md) : 0;
   const prefsBytes = draft ? utf8Bytes(draft.preferences_md) : 0;
   const voiceRoleId = (isNew ? draft?.role_id : sel) || '';
-  const voiceOptions = voicePresetOptions(draft ? { role_id: voiceRoleId, display_name: draft.display_name, voice_preset: draft.voice_preset } : null);
+  const voiceOptions = voicePresetOptions(
+    draft ? { role_id: voiceRoleId, display_name: draft.display_name, voice_preset: draft.voice_preset } : null,
+    voicePresets,
+  );
   const previewPreset = draft?.voice_preset || voiceRoleId || 'default';
   const genKey = sel ? `role:${sel}` : '';
 
@@ -355,7 +371,7 @@ export function RolesPanel({
               <label className="ps-field">
                 <span className="ps-label">
                   <span>{t('persona.roleNameLabel')}</span>
-                  <Counter n={draft.display_name.length} max={LIMITS.DISPLAY_NAME_MAX} />
+                  <Counter n={draft.display_name.length} max={displayNameMax} />
                 </span>
                 <input
                   className={'ps-input ps-input-lg' + (errors.display_name ? ' is-err' : '')}
@@ -371,7 +387,7 @@ export function RolesPanel({
               <label className="ps-field">
                 <span className="ps-label">
                   <span>{t('persona.taglineLabel')}</span>
-                  <Counter n={draft.tagline.length} max={LIMITS.TAGLINE_MAX} warnAt={TAGLINE_HINT} />
+                  <Counter n={draft.tagline.length} max={taglineMax} warnAt={TAGLINE_HINT} />
                 </span>
                 <input
                   className={'ps-input' + (errors.tagline ? ' is-err' : '')}

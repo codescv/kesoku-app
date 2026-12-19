@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MODE_IDS, type Device, type EngineToClientPayload } from '@kesoku/protocol';
+import type { Device, EngineToClientPayload } from '@kesoku/protocol';
 import {
   ModeIcon,
   Segmented,
@@ -8,7 +8,6 @@ import {
   formatLocaleDateTime,
   getIconStyleOptions,
   getPolicyBadge,
-  modeMeta,
   setIconStyle,
   useIconStyle,
   useLocale,
@@ -17,6 +16,7 @@ import {
   type UiIconName,
 } from '@kesoku/ui';
 import { APP_VERSION, kesoku } from '../../lib/client';
+import { resolveEnabledModeList, resolveModelCatalog } from '../../lib/engineConfig';
 import { getPlatform } from '../../native/platform';
 import {
   downloadAndInstallApk,
@@ -141,7 +141,9 @@ export function MemoryPolicyCard() {
   const locale = useLocale();
   const tr = useT();
   const policies = useStore((s) => s.policies);
-  const differs = MODE_IDS.some((m) => policies.policies[m] !== policies.defaults[m]);
+  const engineConfig = useStore((s) => s.engineConfig);
+  const modes = resolveEnabledModeList(engineConfig, locale);
+  const differs = modes.some((m) => policies.policies[m.id] !== policies.defaults[m.id]);
   return (
     <section className="k-set-card" id="memory-policies">
       <div className="k-set-card-head">
@@ -153,17 +155,14 @@ export function MemoryPolicyCard() {
         </button>
       </div>
       <div className="k-policy-rows">
-        {MODE_IDS.map((id) => {
-          const m = modeMeta(id, locale);
-          return (
-            <div key={id} className="k-policy-row" data-mode={id}>
-              <span className="k-policy-mode">
-                <ModeIcon mode={id} size={22} /> {m.title}
-              </span>
-              <PolicySegmented modeId={id} size="sm" />
-            </div>
-          );
-        })}
+        {modes.map((m) => (
+          <div key={m.id} className="k-policy-row" data-mode={m.id}>
+            <span className="k-policy-mode">
+              <ModeIcon mode={m.id} size={22} /> {m.title}
+            </span>
+            <PolicySegmented modeId={m.id} size="sm" />
+          </div>
+        ))}
       </div>
       <div className="k-policy-legend">
         {(['full', 'confirm_only', 'isolated'] as const).map((p) => {
@@ -358,6 +357,8 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const settings = useStore((s) => s.settings);
   const engineDefaultModel = useStore((s) => s.engineDefaultModel);
   const modeDefaultLlms = useStore((s) => s.modeDefaultLlms);
+  const engineConfig = useStore((s) => s.engineConfig);
+  const modelCatalog = resolveModelCatalog(engineConfig);
   const authKind = useStore((s) => s.authKind);
   const email = useStore((s) => s.email);
   const head = useStore((s) => (s.currentSessionId ? s.lastSeq[s.currentSessionId] : undefined));
@@ -654,12 +655,12 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           </h2>
           <div className="k-kv">
             <span>{tr('settings.defaultModel')}</span>
-            <b data-testid="settings-default-model">{modelLabel(engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel)}</b>
+            <b data-testid="settings-default-model">{modelLabel(engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel, modelCatalog)}</b>
           </div>
           <div className="k-kv">
             <span>{tr('settings.translatorModel')}</span>
             <b data-testid="settings-translator-model">
-              {modelLabel(modeDefaultLlms.translator ?? engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel)}
+              {modelLabel(modeDefaultLlms.translator ?? engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel, modelCatalog)}
             </b>
           </div>
         </section>

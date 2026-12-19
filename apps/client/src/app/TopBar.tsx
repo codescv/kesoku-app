@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { MODEL_CATALOG, THINKING_LEVELS, type LlmOverride, type ModeId, type ThinkingLevel } from '@kesoku/protocol';
+import { MODEL_CATALOG, THINKING_LEVELS, type LlmOverride, type ModelCatalogEntry, type ModeId, type ThinkingLevel } from '@kesoku/protocol';
 import { Avatar, Capsule, Sheet, UiIcon, modeMeta, t, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../lib/client';
 import { kvSet } from '../lib/db';
+import { resolveDefaultRole, resolveModelCatalog, resolveThinkingLevels } from '../lib/engineConfig';
 import { actions, DEFAULT_SETTINGS, useStore } from '../lib/store';
 import { useAvatarUrl } from '../features/persona/avatar';
 import { fallbackRoleId, roleAvatarRef, roleFallbackName, sortRoles } from '../features/persona/model';
@@ -27,16 +28,21 @@ export function thinkingLevelShortLabel(level: ThinkingLevel): string {
   return t(`thinking.short.${level}`);
 }
 
-export function modelLabel(o: LlmOverride | null | undefined): string {
-  const m = MODEL_CATALOG.find((x) => x.model_name === o?.model_name);
+function findCatalogEntry(modelName: string | undefined, catalog?: readonly ModelCatalogEntry[]): ModelCatalogEntry | undefined {
+  if (!modelName) return undefined;
+  return catalog?.find((x) => x.model_name === modelName) ?? MODEL_CATALOG.find((x) => x.model_name === modelName);
+}
+
+export function modelLabel(o: LlmOverride | null | undefined, catalog?: readonly ModelCatalogEntry[]): string {
+  const m = findCatalogEntry(o?.model_name, catalog);
   const name = m?.label ?? (o?.model_name || 'Neon');
   if (o && !o.thinking_level) return name;
   return `${name} · ${thinkingLevelLabel((o?.thinking_level ?? 'low') as ThinkingLevel)}`;
 }
 
-export function modelShortLabel(o: LlmOverride | null | undefined): string {
-  const m = MODEL_CATALOG.find((x) => x.model_name === o?.model_name);
-  const shortModel = (o?.model_name && MODEL_SHORT_LABEL[o.model_name]) ?? m?.label ?? (o?.model_name || 'Neon');
+export function modelShortLabel(o: LlmOverride | null | undefined, catalog?: readonly ModelCatalogEntry[]): string {
+  const m = findCatalogEntry(o?.model_name, catalog);
+  const shortModel = m?.short_label ?? (o?.model_name && MODEL_SHORT_LABEL[o.model_name]) ?? m?.label ?? (o?.model_name || 'Neon');
   if (o && !o.thinking_level) return shortModel;
   const shortLevel = thinkingLevelShortLabel((o?.thinking_level ?? 'low') as ThinkingLevel);
   return `${shortModel} · ${shortLevel}`;
@@ -48,6 +54,8 @@ export function ModelCapsule({ sessionId }: { sessionId: string | null }) {
   const override = useStore((s) => (sessionId ? s.llmOverride[sessionId] : null));
   const draftModel = useStore((s) => s.ui.draftModel);
   const engineDefault = useStore((s) => s.engineDefaultModel);
+  const engineConfig = useStore((s) => s.engineConfig);
+  const catalog = resolveModelCatalog(engineConfig);
   const cur = sessionId
     ? (override ?? engineDefault ?? DEFAULT_SETTINGS.defaultModel)
     : (draftModel ?? engineDefault ?? DEFAULT_SETTINGS.defaultModel);
@@ -56,9 +64,9 @@ export function ModelCapsule({ sessionId }: { sessionId: string | null }) {
       <Capsule className="k-model-capsule" onClick={() => setOpen(true)} label={tr('topbar.modelCapsuleAria')}>
         <span className="k-model-label">
           <UiIcon name="spark" size={15} />
-          <span className="k-model-text-full">{modelLabel(cur)}</span>
+          <span className="k-model-text-full">{modelLabel(cur, catalog)}</span>
           <span className="k-model-text-short" aria-hidden="true">
-            {modelShortLabel(cur)}
+            {modelShortLabel(cur, catalog)}
           </span>
         </span>
       </Capsule>
@@ -72,33 +80,40 @@ export function ModelCapsule({ sessionId }: { sessionId: string | null }) {
               </span>
             ))}
           </div>
-          {MODEL_CATALOG.map((m) => (
-            <div key={m.model_name} className="k-model-grid-row" role="row">
-              <span className="k-model-name" role="rowheader">
-                <b>{m.label}</b>
-                <small>{m.model_name}</small>
-              </span>
-              {THINKING_LEVELS.map((l) => {
-                const on = cur?.model_name === m.model_name && (cur?.thinking_level ?? 'low') === l;
-                return (
-                  <button
-                    key={l}
-                    type="button"
-                    role="gridcell"
-                    aria-pressed={on}
-                    className={'k-model-cell' + (on ? ' is-on' : '')}
-                    onClick={() => {
-                      void kesoku.setModel(sessionId, { llm: m.llm, model_name: m.model_name, thinking_level: l, stream: true });
-                      setOpen(false);
-                      actions.toast(tr('topbar.nextMessageModel', { model: m.label, level: thinkingLevelLabel(l) }));
-                    }}
-                  >
-                    {on ? <UiIcon name="check" size={18} /> : null}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+          {catalog.map((m) => {
+            const supported = resolveThinkingLevels(m);
+            return (
+              <div key={m.model_name} className="k-model-grid-row" role="row">
+                <span className="k-model-name" role="rowheader">
+                  <b>{m.label}</b>
+                  <small>{m.model_name}</small>
+                </span>
+                {THINKING_LEVELS.map((l) => {
+                  const allowed = supported.includes(l);
+                  const on = cur?.model_name === m.model_name && (cur?.thinking_level ?? 'low') === l;
+                  return (
+                    <button
+                      key={l}
+                      type="button"
+                      role="gridcell"
+                      disabled={!allowed}
+                      aria-disabled={!allowed || undefined}
+                      aria-pressed={on}
+                      className={'k-model-cell' + (on ? ' is-on' : '') + (!allowed ? ' is-disabled' : '')}
+                      onClick={() => {
+                        if (!allowed) return;
+                        void kesoku.setModel(sessionId, { llm: m.llm, model_name: m.model_name, thinking_level: l, stream: true });
+                        setOpen(false);
+                        actions.toast(tr('topbar.nextMessageModel', { model: m.label, level: thinkingLevelLabel(l) }));
+                      }}
+                    >
+                      {on ? <UiIcon name="check" size={18} /> : !allowed ? '—' : null}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
       </Sheet>
     </>
@@ -120,16 +135,18 @@ export function RoleModeCapsule({ sessionId, modeId, nestedTitle }: { sessionId:
   const effectiveMode = (pending && pending.sessionId === sessionId ? pending.modeId : modeId) as ModeId;
   const draftRole = useStore((s) => s.ui.draftRole);
   const roleFilter = useStore((s) => s.ui.roleFilter);
+  const engineConfig = useStore((s) => s.engineConfig);
+  const defaultRole = resolveDefaultRole(engineConfig);
   const stateFiles = useStore((s) => (sessionId ? s.stateFiles[sessionId] : undefined));
   const activeRuleCount = sessionId ? countVisibleActiveRules(stateFiles, effectiveMode) : 0;
   // New Session (no session yet): the role the user picked here / on the Launchpad starts the next session.
-  const role = session?.role ?? draftRole ?? roleFilter ?? fallbackRoleId(personas);
+  const role = session?.role ?? draftRole ?? roleFilter ?? fallbackRoleId(personas, defaultRole);
   const persona = personas.find((p) => p.role_id === role);
   const avatarSrc = useAvatarUrl(persona ? roleAvatarRef(persona) : null, persona?.avatar_rev);
   const name = persona?.display_name ?? roleFallbackName(role);
   const meta = modeMeta(effectiveMode, locale);
   // Roles come from the engine (persona list); before it arrives show only the active role, generically named.
-  const roles = personas.length ? sortRoles(personas) : [{ role_id: role, display_name: name, tagline: '', builtin: true, avatar_rev: 0 }];
+  const roles = personas.length ? sortRoles(personas, defaultRole) : [{ role_id: role, display_name: name, tagline: '', builtin: true, avatar_rev: 0 }];
   const isDefaultChat = effectiveMode === 'chat' && !sessionId;
   const closeSheet = () => setOpen(false);
   return (

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { LIMITS, type AvatarStylePreset, type EngineToClientPayload } from '@kesoku/protocol';
+import type { AvatarStylePreset, EngineToClientPayload } from '@kesoku/protocol';
 import { Sheet, UiIcon, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { formatPresetSlug, resolveAvatarStylePresets, resolveLimit } from '../../lib/engineConfig';
 import { actions, useStore } from '../../lib/store';
-import { SOURCE_REUSE_MS, STYLE_PRESETS, STYLE_PRESET_LABELS, errorCode, sanitizePromptHint } from './model';
+import { SOURCE_REUSE_MS, STYLE_PRESET_LABELS, errorCode, sanitizePromptHint } from './model';
 import { PickImageButton, Switch, makePreviewUrl } from './parts';
 
 export interface AvatarSource {
@@ -32,7 +33,8 @@ const MAX_BATCHES = 3;
 
 /** Style preset label without the decorative `✦ ` marker. */
 function presetLabel(p: AvatarStylePreset): string {
-  return STYLE_PRESET_LABELS[p].replace(/^✦\s*/, '');
+  const known = Object.prototype.hasOwnProperty.call(STYLE_PRESET_LABELS, p) ? STYLE_PRESET_LABELS[p] : undefined;
+  return (known ?? formatPresetSlug(p)).replace(/^✦\s*/, '');
 }
 
 export function isFreshSource(s: AvatarSource | null | undefined): s is AvatarSource {
@@ -129,8 +131,14 @@ export function AvatarSheet({
   hasExistingSource?: boolean;
 }) {
   const t = useT();
-  const [style, setStyle] = useState<AvatarStylePreset>('anime_clean');
+  const engineConfig = useStore((s) => s.engineConfig);
+  const stylePresets = resolveAvatarStylePresets(engineConfig);
+  const promptHintMax = resolveLimit(engineConfig, 'PROMPT_HINT_MAX');
+  const [style, setStyle] = useState<AvatarStylePreset>(stylePresets[0] ?? 'anime_clean');
   const [hint, setHint] = useState('');
+  useEffect(() => {
+    if (stylePresets.length && !stylePresets.includes(style)) setStyle(stylePresets[0]);
+  }, [stylePresets, style]);
   const [uploading, setUploading] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -181,7 +189,7 @@ export function AvatarSheet({
       if (!freshNow && !useExisting) actions.toast(source && hasExistingSource ? t('avatar.sourceExpiredChoose') : t('avatar.uploadSourceFirst'), 'error');
       return;
     }
-    const prompt_hint = sanitizePromptHint(hint, { trim: true });
+    const prompt_hint = sanitizePromptHint(hint, { trim: true, maxChars: promptHintMax });
     setRequesting(true);
     try {
       const job = await kesoku.rpc<EngineToClientPayload<'avatar.job'>>(
@@ -272,7 +280,7 @@ export function AvatarSheet({
               <UiIcon name="chevron-right" size={20} />
             </span>
             <div className="ps-presets" role="radiogroup" aria-label={t('avatar.stylePresetsAria')}>
-              {STYLE_PRESETS.map((p) => (
+              {stylePresets.map((p) => (
                 <button
                   key={p}
                   type="button"
@@ -294,12 +302,12 @@ export function AvatarSheet({
             <span className="ps-hint-k">{t('avatar.detailHintLabel')}</span>
             <input
               value={hint}
-              maxLength={LIMITS.PROMPT_HINT_MAX}
+              maxLength={promptHintMax}
               placeholder={t('avatar.detailHintPlaceholder')}
               aria-label={t('avatar.detailHintLabel')}
-              onChange={(e) => setHint(sanitizePromptHint(e.target.value))}
+              onChange={(e) => setHint(sanitizePromptHint(e.target.value, { maxChars: promptHintMax }))}
             />
-            <span className="ps-count">{`${Array.from(hint).length}/${LIMITS.PROMPT_HINT_MAX}`}</span>
+            <span className="ps-count">{`${Array.from(hint).length}/${promptHintMax}`}</span>
           </label>
           <button type="button" className="ps-btn ps-btn-pri ps-gen-go" disabled={!canGenerate || generating || uploading} onClick={() => void generate()}>
             {generating ? (

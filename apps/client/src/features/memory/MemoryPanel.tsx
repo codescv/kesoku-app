@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MODE_IDS, type EngineToClientPayload, type MemoryFile, type MemoryPolicy } from '@kesoku/protocol';
 import { fileIconName, getPolicyBadge, modeMeta, t, UiIcon, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { resolveDefaultRole } from '../../lib/engineConfig';
 import { actions, useStore } from '../../lib/store';
 import { ProposalCard } from '../proposals/ProposalCard';
 import { Markdown } from '../segments/Markdown';
@@ -65,9 +66,11 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
   const current = useStore((s) => s.currentSessionId);
   const sessionRole = useStore((s) => (current ? s.sessions[current]?.role : undefined));
   const personas = useStore((s) => s.personas);
+  const engineConfig = useStore((s) => s.engineConfig);
+  const defaultRole = resolveDefaultRole(engineConfig);
   const proposalsAll = useStore((s) => s.proposals);
   const policies = useStore((s) => s.policies);
-  const [role, setRole] = useState(sessionRole ?? fallbackRoleId(personas));
+  const [role, setRole] = useState(sessionRole ?? fallbackRoleId(personas, defaultRole));
   const [files, setFiles] = useState<MemoryFile[] | null>(null);
   const [open, setOpen] = useState<{ rel_path: string; content: string; pinned: boolean; dirty: boolean } | null>(null);
   const [newPath, setNewPath] = useState('');
@@ -79,8 +82,8 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
   }, [sessionRole]);
   // Roles arrive after mount: fall back to the first known role when the current one does not exist.
   useEffect(() => {
-    if (!sessionRole && personas.length && !personas.some((p) => p.role_id === role)) setRole(fallbackRoleId(personas));
-  }, [personas, role, sessionRole]);
+    if (!sessionRole && personas.length && !personas.some((p) => p.role_id === role)) setRole(fallbackRoleId(personas, defaultRole));
+  }, [personas, role, sessionRole, defaultRole]);
 
   const load = useCallback(() => {
     setFiles(null);

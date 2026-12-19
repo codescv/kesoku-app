@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import type { MemoryPolicy, ModeId, PersonaSummary } from '@kesoku/protocol';
-import { Avatar, ModeIcon, Sheet, UiIcon, formatLocaleDateTime, getModeList, getPolicyBadge, modeMeta, useLocale, useT, type ModeMeta } from '@kesoku/ui';
+import { Avatar, ModeIcon, Sheet, UiIcon, formatLocaleDateTime, getPolicyBadge, modeMeta, useLocale, useT, type ModeMeta } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { resolveDefaultRole, resolveEnabledModeList, resolveModelCatalog } from '../../lib/engineConfig';
 import { actions, useStore } from '../../lib/store';
 import { modelLabel } from '../../app/TopBar';
 import { PolicySegmented } from '../memory/PolicySegmented';
@@ -90,8 +91,11 @@ export function Launchpad() {
   const locale = useLocale();
   const t = useT();
   const [infoId, setInfoId] = useState<ModeId | null>(null);
-  const modes = useMemo(() => getModeList(locale), [locale]);
-  const info = infoId ? modeMeta(infoId, locale) : null;
+  const engineConfig = useStore((s) => s.engineConfig);
+  const defaultRole = resolveDefaultRole(engineConfig);
+  const modelCatalog = resolveModelCatalog(engineConfig);
+  const modes = useMemo(() => resolveEnabledModeList(engineConfig, locale), [engineConfig, locale]);
+  const info = infoId ? (modes.find((m) => m.id === infoId) ?? modeMeta(infoId, locale)) : null;
   const sessions = useStore((s) => s.sessions);
   const recent = Object.values(sessions)
     .filter((x) => (x.chatbot_id ?? 'app') === 'app')
@@ -103,8 +107,8 @@ export function Launchpad() {
   const currentSessionId = useStore((s) => s.currentSessionId);
   const draftRole = useStore((s) => s.ui.draftRole);
   const roleFilter = useStore((s) => s.ui.roleFilter);
-  const activeRoleId = (currentSessionId ? sessions[currentSessionId]?.role : null) ?? draftRole ?? roleFilter ?? fallbackRoleId(personas);
-  const roleList = useMemo(() => sortRoles(personas), [personas]);
+  const activeRoleId = (currentSessionId ? sessions[currentSessionId]?.role : null) ?? draftRole ?? roleFilter ?? fallbackRoleId(personas, defaultRole);
+  const roleList = useMemo(() => sortRoles(personas, defaultRole), [personas, defaultRole]);
   const activeRole = roleList.find((r) => r.role_id === activeRoleId);
   const activeRoleName = activeRole?.display_name || roleFallbackName(activeRoleId);
   const pickRole = (r: PersonaSummary) => {
@@ -161,9 +165,9 @@ export function Launchpad() {
               <span>{t('launchpad.defaultModel')}</span>
               <b>
                 {modeDefaultLlms[info.id]
-                  ? modelLabel(modeDefaultLlms[info.id])
+                  ? modelLabel(modeDefaultLlms[info.id], modelCatalog)
                   : info.defaultModel
-                    ? modelLabel({ model_name: info.defaultModel, thinking_level: 'low' })
+                    ? modelLabel({ model_name: info.defaultModel, thinking_level: 'low' }, modelCatalog)
                     : t('launchpad.followTopbarModel')}
               </b>
             </div>

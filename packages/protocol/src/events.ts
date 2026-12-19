@@ -4,6 +4,7 @@ import {
   AttachmentSchema,
   AvatarStylePresetSchema,
   DeviceSchema,
+  EngineConfigSchema,
   LexTokenSchema,
   LlmOverrideSchema,
   MemoryFileSchema,
@@ -435,6 +436,7 @@ export const EngineToClient = {
       defaults: z.record(z.record(z.unknown())),
       default_llm: LlmOverrideSchema.nullable().optional(),
       mode_default_llms: z.record(LlmOverrideSchema).optional(),
+      engine_config: EngineConfigSchema.optional(),
     })
     .passthrough(),
   'mode.defaults.set.result': z.object({ mode_id: z.string(), prefs: z.record(z.unknown()) }).passthrough(),

@@ -1,18 +1,62 @@
 import { z } from 'zod';
 import {
-  AVATAR_STYLE_PRESETS,
   MEMORY_POLICIES,
-  MODE_IDS,
   PROPOSAL_STATUSES,
   THINKING_LEVELS,
 } from './constants';
 
-export const ModeIdSchema = z.enum(MODE_IDS);
+const SLUG_ID_RE = /^[a-z0-9_]{1,40}$/;
+
+/** Mode identifier (known 8 built-ins or any server-configured mode slug). */
+export const ModeIdSchema = z.string().regex(SLUG_ID_RE);
 export const MemoryPolicySchema = z.enum(MEMORY_POLICIES);
 export const ProposalStatusSchema = z.enum(PROPOSAL_STATUSES);
-export const AvatarStylePresetSchema = z.enum(AVATAR_STYLE_PRESETS);
+/** Avatar style preset slug (built-ins or any server-configured preset in `avatar_style_presets`). */
+export const AvatarStylePresetSchema = z.string().regex(SLUG_ID_RE);
 export const PlatformSchema = z.enum(['web', 'android', 'ios']);
 export const ChatbotIdSchema = z.string().min(1).max(64); // 'app' | 'discord' | 'discord_asuka' | 'wechat' | …
+
+export const EngineModelEntrySchema = z
+  .object({
+    model_name: z.string().min(1).max(80),
+    llm: z.enum(['gemini', 'claude']),
+    label: z.string().min(1).max(80),
+    short_label: z.string().min(1).max(40).optional(),
+    thinking_levels: z.array(z.enum(THINKING_LEVELS)).optional(),
+    supports_explicit_cache: z.boolean().optional(),
+  })
+  .passthrough();
+export type EngineModelEntry = z.infer<typeof EngineModelEntrySchema>;
+
+export const EngineVoicePresetSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    label: z.string().min(1).max(80),
+  })
+  .passthrough();
+export type EngineVoicePreset = z.infer<typeof EngineVoicePresetSchema>;
+
+export const EngineModeEntrySchema = z
+  .object({
+    id: z.string().regex(SLUG_ID_RE),
+    title: z.string().max(80).optional(),
+    prefs_schema: z.record(z.unknown()).optional(),
+  })
+  .passthrough();
+export type EngineModeEntry = z.infer<typeof EngineModeEntrySchema>;
+
+/** Server-authoritative runtime config delivered on connect (`mode.defaults.get.result`). */
+export const EngineConfigSchema = z
+  .object({
+    models: z.array(EngineModelEntrySchema).optional(),
+    default_role: z.string().min(1).max(32).optional(),
+    avatar_style_presets: z.array(AvatarStylePresetSchema).optional(),
+    voice_presets: z.array(EngineVoicePresetSchema).optional(),
+    modes: z.array(EngineModeEntrySchema).optional(),
+    limits: z.record(z.number().int().positive()).optional(),
+  })
+  .passthrough();
+export type EngineConfig = z.infer<typeof EngineConfigSchema>;
 
 /** Per-mode policy map. Engines may add extra mode ids; clients render the known 8. */
 export const PolicyMapSchema = z.record(MemoryPolicySchema);
