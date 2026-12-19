@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { LexToken } from '@kesoku/protocol';
 import { GenericCardSafe, getCard } from '../src/features/cards';
 import { TranslationShow, jaSides } from '../src/features/cards/kinds/Translation';
+import { extractPrefetchableJpLines } from '../src/lib/lexical';
 import { clearLexCacheForTest } from '../src/features/segments/BilingualCard';
 import { makeCtx } from './cards/ctx';
 
@@ -91,5 +92,91 @@ describe('translation card Japanese furigana + tap-a-word (v0.3.7 Item 7)', () =
     cleanup();
     const r = renderTranslation({ source: '看板', target: 'x', src_lang: 'ja', regions: [{ source: '出口(でぐち)', target: '出口' }] });
     expect(r.container.querySelector('.kc-tr-regions rt')?.textContent).toBe('でぐち');
+  });
+
+  it('renders rich variants with furigana, interactive tap-a-word, and copy/speak/fullscreen actions', async () => {
+    const data = {
+      src_lang: 'zh-CN',
+      dst_lang: 'ja',
+      source: '我吃完了',
+      target: 'すみません、これ、下げてもらえますか？',
+      target_ruby: 'すみません、これ、<ruby>下<rt>さ</rt></ruby>げてもらえますか？',
+      back_translation: '不好意思，这个可以帮我收走吗？',
+      variants: [
+        {
+          label: '更口语',
+          target: 'もう食べ終わったよ！',
+          target_ruby: 'もう<ruby>食<rt>た</rt></ruby>べ<ruby>終<rt>お</rt></ruby>わったよ！',
+          back_translation: '已经吃完啦！',
+          note: '对熟人或朋友用',
+        },
+        {
+          label: '结账致谢',
+          target: 'ごちそうさまでした。',
+          back_translation: '谢谢款待。',
+        },
+        { label: '无效空项' },
+      ],
+    };
+    const { ctx, container } = renderTranslation(data);
+    const items = container.querySelectorAll('.kc-tr-variant');
+    expect(items.length).toBe(2);
+    expect(items[0]!.querySelector('.kc-tr-variant-label')?.textContent).toBe('更口语');
+    expect(Array.from(items[0]!.querySelectorAll('rt')).map((r) => r.textContent)).toEqual(['た', 'お']);
+    expect(items[0]!.querySelector('.kc-tr-variant-back')?.textContent).toContain('已经吃完啦！');
+    expect(items[0]!.querySelector('.kc-tr-variant-note')?.textContent).toBe('对熟人或朋友用');
+
+    // Copy, Speak, and Fullscreen Show actions target the variant.
+    fireEvent.click(screen.getByRole('button', { name: '复制「更口语」译文' }));
+    expect(ctx.copy).toHaveBeenCalledWith('もう食べ終わったよ！');
+    fireEvent.click(screen.getByRole('button', { name: '朗读「更口语」译文' }));
+    expect(ctx.speak).toHaveBeenCalledWith('もう食べ終わったよ！', 'ja-JP');
+    fireEvent.click(screen.getByRole('button', { name: '全屏出示「更口语」译文' }));
+    expect(ctx.openFullscreen).toHaveBeenCalledTimes(1);
+
+    // Tapping a word inside a Japanese variant invokes lexical.explain with the variant sentence.
+    const word = items[0]!.querySelector('.kc-tr-variant-target .k-word')!;
+    expect(word).toBeTruthy();
+    await act(async () => fireEvent.click(word));
+    await waitFor(() => expect(ctx.explain).toHaveBeenCalledWith('もう食べ終わったよ！', expect.any(String), expect.any(Number)));
+  });
+
+  it('tolerates alternatives alias on translation cards', () => {
+    const { container } = renderTranslation({
+      src_lang: 'zh-CN',
+      dst_lang: 'en',
+      source: '我吃完了',
+      target: "I'm done with this, could you take it away?",
+      alternatives: [{ scene: 'Casual', text: "I'm all done!" }],
+    });
+    expect(container.querySelector('.kc-tr-variant-label')?.textContent).toBe('Casual');
+    expect(container.querySelector('.kc-tr-variant-target')?.textContent).toBe("I'm all done!");
+  });
+
+  it('extractPrefetchableJpLines includes Japanese translation card variants', () => {
+    const lines = extractPrefetchableJpLines([
+      {
+        key: 'm1',
+        kind: 'assistant',
+        ts: 1,
+        segments: [
+          {
+            type: 'card',
+            kind: 'translation',
+            data: {
+              src_lang: 'zh-CN',
+              dst_lang: 'ja',
+              source: '我吃完了',
+              target: 'すみません、これ、下げてもらえますか？',
+              variants: [
+                { label: '更口语', target: 'もう食べ終わったよ！', target_ruby: 'もう<ruby>食<rt>た</rt></ruby>べ<ruby>終<rt>お</rt></ruby>わったよ！' },
+                { label: 'English', target: "I'm done.", lang: 'en' },
+              ],
+            },
+          },
+        ],
+      },
+    ]);
+    expect(lines).toEqual(['すみません、これ、下げてもらえますか？', 'もう食べ終わったよ！']);
   });
 });

@@ -1,9 +1,42 @@
 import { useState } from 'react';
-import { useT } from '@kesoku/ui';
+import { UiIcon, useT } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, Ja } from '../parts';
 import { BreakdownBody } from './Breakdown';
 import { arr, hasKana, isObj, obj, pick, speechLang, strList, type Dict } from '../util';
+
+interface TranslationVariant {
+  label: string;
+  target: string;
+  ruby?: unknown;
+  rubyParts?: unknown;
+  back: string;
+  note: string;
+  lang: string;
+  source: string;
+  tokens?: unknown;
+}
+
+function extractVariants(d: Dict): TranslationVariant[] {
+  const raw = arr(d.variants ?? d.alternatives ?? d.expressions).filter(isObj) as Dict[];
+  const out: TranslationVariant[] = [];
+  for (const v of raw) {
+    const target = pick(v, 'target', 'translation', 'text', 'ja');
+    if (!target) continue;
+    out.push({
+      label: pick(v, 'label', 'scene', 'register', 'tone', 'context', 'title', 'tag'),
+      target,
+      ruby: v.target_ruby ?? v.ruby,
+      rubyParts: v.target_ruby_parts ?? v.ruby_parts,
+      back: pick(v, 'back_translation', 'meaning', 'zh', 'gloss'),
+      note: pick(v, 'note', 'notes', 'hint', 'usage'),
+      lang: pick(v, 'lang', 'dst_lang', 'target_lang'),
+      source: pick(v, 'source'),
+      tokens: Array.isArray(v.tokens) ? v.tokens : Array.isArray(v.target_tokens) ? v.target_tokens : undefined,
+    });
+  }
+  return out;
+}
 
 function isJaLang(l: string): boolean {
   return l.toLowerCase().startsWith('ja') || l === '日语' || l === '日本語';
@@ -56,6 +89,7 @@ export function Translation({ data, ctx }: CardProps<Dict>) {
   const back = pick(d, 'back_translation');
   const notes = strList(d.notes ?? d.note);
   const regions = arr(d.regions).filter(isObj) as Dict[];
+  const variants = extractVariants(d);
   const hasBreakdown = isObj(d.breakdown) || Array.isArray(d.breakdown);
   const [bdOpen, setBdOpen] = useState(false);
   const dstLang = pick(d, 'target_lang', 'dst_lang');
@@ -115,6 +149,82 @@ export function Translation({ data, ctx }: CardProps<Dict>) {
               {n}
             </span>
           ))}
+        </div>
+      )}
+      {variants.length > 0 && (
+        <div className="kc-tr-variants" role="region" aria-label={t('card.variantsTitle')}>
+          <div className="kc-tr-variants-head">{t('card.variantsTitle')}</div>
+          <div className="kc-tr-variants-list">
+            {variants.map((v, i) => {
+              const vIsJa = v.lang
+                ? isJaLang(v.lang)
+                : dstIsJa || hasKana(v.target) || hasKana(String(v.ruby ?? '')) || v.ruby != null || v.rubyParts != null;
+              const vLang = v.lang || dstLang;
+              const vName = v.label || String(i + 1);
+              return (
+                <div key={i} className="kc-tr-variant">
+                  <div className="kc-tr-variant-top">
+                    {v.label ? <span className="kc-badge kc-badge-primary kc-tr-variant-label">{v.label}</span> : <span />}
+                    <div className="kc-tr-variant-acts">
+                      <button
+                        type="button"
+                        className="kc-icon-btn"
+                        aria-label={t('card.copyVariantAria', { label: vName })}
+                        title={t('card.copyBtn')}
+                        onClick={() => ctx.copy(v.target)}
+                      >
+                        <UiIcon name="copy" size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="kc-icon-btn"
+                        aria-label={t('card.speakVariantAria', { label: vName })}
+                        title={t('card.speakBtn')}
+                        onClick={() => ctx.speak(v.target, speechLang(vLang, v.target))}
+                      >
+                        <UiIcon name="volume" size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="kc-icon-btn"
+                        aria-label={t('card.showVariantAria', { label: vName })}
+                        title={t('card.fullscreenShow')}
+                        onClick={() =>
+                          ctx.openFullscreen(
+                            <TranslationShow
+                              data={{
+                                ...d,
+                                source: v.source || source,
+                                target: v.target,
+                                target_ruby: v.ruby,
+                                target_ruby_parts: v.rubyParts,
+                                ...(vLang ? { dst_lang: vLang } : {}),
+                              }}
+                            />,
+                          )
+                        }
+                      >
+                        <UiIcon name="maximize" size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="kc-tr-variant-target">
+                    <Ja
+                      text={v.target}
+                      ruby={v.ruby}
+                      rubyParts={v.rubyParts}
+                      lang={vIsJa ? 'ja' : 'x'}
+                      interactive
+                      ctx={ctx}
+                      tokens={v.tokens}
+                    />
+                  </div>
+                  {v.back && <div className="kc-tr-variant-back">↩ {v.back}</div>}
+                  {v.note && <div className="kc-tr-variant-note">{v.note}</div>}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
       <div className="kc-actions">

@@ -115,8 +115,8 @@ export const ja = {
   'mode.travel_companion.placeholder': 'テキストを入力または貼り付け...',
   'mode.translator.title': '万能翻訳',
   'mode.translator.short': '翻訳',
-  'mode.translator.subtitle': '即時翻訳 · 前置きなし',
-  'mode.translator.placeholder': '翻訳したいテキストを入力...',
+  'mode.translator.subtitle': '即時翻訳 · 言い換え対応',
+  'mode.translator.placeholder': '翻訳したい文や、言い換え・ニュアンスの質問を入力...',
   'mode.jp_classroom.title': '日本語教室',
   'mode.jp_classroom.short': '教室',
   'mode.jp_classroom.subtitle': '体系レッスン · 復習帳',
@@ -1281,6 +1281,10 @@ export const ja = {
   'card.copyBtn': '📋 コピー',
   'card.speakBtn': '▶ 読み上げ',
   'card.breakdownBtn': '文法解説',
+  'card.variantsTitle': 'ほかの言い方',
+  'card.copyVariantAria': '「{label}」の訳文をコピー',
+  'card.speakVariantAria': '「{label}」の訳文を読み上げ',
+  'card.showVariantAria': '「{label}」の訳文を全画面表示',
 
   // Tools Center
   'tools.title': 'ツール',

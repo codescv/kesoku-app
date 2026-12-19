@@ -115,8 +115,8 @@ export const zhCN = {
   'mode.travel_companion.placeholder': '输入文字或粘贴...',
   'mode.translator.title': '通用翻译',
   'mode.translator.short': '翻译',
-  'mode.translator.subtitle': '即时互译 · 零寒暄',
-  'mode.translator.placeholder': '输入文字翻译，不便说话时直接打字...',
+  'mode.translator.subtitle': '即时互译 · 多场景说法',
+  'mode.translator.placeholder': '输入要翻译的内容，或直接追问表达与语感...',
   'mode.jp_classroom.title': '日语小课堂',
   'mode.jp_classroom.short': '课堂',
   'mode.jp_classroom.subtitle': '标日双轨 · 错题本',
@@ -1281,6 +1281,10 @@ export const zhCN = {
   'card.copyBtn': '📋 复制',
   'card.speakBtn': '▶ 朗读',
   'card.breakdownBtn': '语法拆解',
+  'card.variantsTitle': '更多说法',
+  'card.copyVariantAria': '复制「{label}」译文',
+  'card.speakVariantAria': '朗读「{label}」译文',
+  'card.showVariantAria': '全屏出示「{label}」译文',
 
   // Tools Center
   'tools.title': '工具',
