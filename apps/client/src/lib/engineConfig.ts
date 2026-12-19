@@ -24,6 +24,15 @@ export function resolveModelCatalog(cfg: EngineConfig | null | undefined): reado
   return MODEL_CATALOG;
 }
 
+/** Find one catalog entry by model_name in the active catalog or built-in fallback catalog. */
+export function findCatalogEntry(
+  modelName: string | undefined,
+  catalog?: readonly ModelCatalogEntry[],
+): ModelCatalogEntry | undefined {
+  if (!modelName) return undefined;
+  return catalog?.find((x) => x.model_name === modelName) ?? MODEL_CATALOG.find((x) => x.model_name === modelName);
+}
+
 /** Supported thinking levels for one model entry (defaults to all 4 levels when omitted). */
 export function resolveThinkingLevels(model: Pick<ModelCatalogEntry, 'thinking_levels'> | null | undefined): readonly ThinkingLevel[] {
   if (model?.thinking_levels && model.thinking_levels.length > 0) return model.thinking_levels;

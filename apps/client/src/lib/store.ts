@@ -160,7 +160,11 @@ export interface KesokuState {
   modePrefs: Record<string, Record<string, unknown>>;
   modeDefaults: Record<string, Record<string, unknown>>;
   engineDefaultModel: LlmOverride | null;
+  lexicalModel: string | null;
   modeDefaultLlms: Record<string, LlmOverride>;
+  configDefaultModel: LlmOverride | null;
+  configLexicalModel: string | null;
+  configModeDefaultLlms: Record<string, LlmOverride>;
   engineConfig: EngineConfig | null;
   characters: RegisteredCharacter[];
   llmOverride: Record<string, LlmOverride | null>;
@@ -234,7 +238,11 @@ export function initialState(): KesokuState {
     modePrefs: {},
     modeDefaults: {},
     engineDefaultModel: null,
+    lexicalModel: null,
     modeDefaultLlms: {},
+    configDefaultModel: null,
+    configLexicalModel: null,
+    configModeDefaultLlms: {},
     engineConfig: null,
     characters: [],
     llmOverride: {},
@@ -481,7 +489,13 @@ export const actions = {
         modePrefs: { ...s.modePrefs, [sid]: { ...(p.mode_prefs ?? nestedPrefs?.mode_prefs ?? {}) } },
         llmOverride: { ...s.llmOverride, [sid]: p.llm_override ?? nestedPrefs?.llm_override ?? null },
         ...(p.default_llm ? { engineDefaultModel: p.default_llm } : {}),
+        ...(typeof p.lexical_model === 'string' && p.lexical_model.trim() ? { lexicalModel: p.lexical_model.trim() } : {}),
         ...(p.mode_default_llms ? { modeDefaultLlms: { ...p.mode_default_llms } } : {}),
+        ...(p.config_default_llm ? { configDefaultModel: p.config_default_llm } : {}),
+        ...(typeof p.config_lexical_model === 'string' && p.config_lexical_model.trim()
+          ? { configLexicalModel: p.config_lexical_model.trim() }
+          : {}),
+        ...(p.config_mode_default_llms ? { configModeDefaultLlms: { ...p.config_mode_default_llms } } : {}),
         origin: { ...s.origin, [sid]: p.origin_channel ?? p.session.chatbot_id ?? 'app' },
         takenOver: { ...s.takenOver, [sid]: !!p.session.app_bound },
         lastSeq: { ...s.lastSeq, [sid]: Math.max(p.head_seq, 0) },
@@ -866,12 +880,28 @@ export const actions = {
   setModeDefaultPrefs(modeId: string, prefs: Record<string, unknown>) {
     set((s) => ({ modeDefaults: { ...s.modeDefaults, [modeId]: { ...prefs } } }));
   },
-  setEngineModelDefaults(defaultLlm: LlmOverride | null | undefined, modeDefaultLlms?: Record<string, LlmOverride> | null) {
-    if (!defaultLlm && !modeDefaultLlms) return;
-    set({
-      ...(defaultLlm ? { engineDefaultModel: defaultLlm } : {}),
-      ...(modeDefaultLlms ? { modeDefaultLlms: { ...modeDefaultLlms } } : {}),
-    });
+  setEngineModelDefaults(
+    defaultLlm: LlmOverride | null | undefined,
+    modeDefaultLlms?: Record<string, LlmOverride> | null,
+    extra?: {
+      lexicalModel?: string | null;
+      configDefaultModel?: LlmOverride | null;
+      configLexicalModel?: string | null;
+      configModeDefaultLlms?: Record<string, LlmOverride> | null;
+    },
+  ) {
+    const patch: Partial<KesokuState> = {};
+    if (defaultLlm) patch.engineDefaultModel = defaultLlm;
+    if (modeDefaultLlms) patch.modeDefaultLlms = { ...modeDefaultLlms };
+    if (typeof extra?.lexicalModel === 'string' && extra.lexicalModel.trim()) {
+      patch.lexicalModel = extra.lexicalModel.trim();
+    }
+    if (extra?.configDefaultModel) patch.configDefaultModel = extra.configDefaultModel;
+    if (typeof extra?.configLexicalModel === 'string' && extra.configLexicalModel.trim()) {
+      patch.configLexicalModel = extra.configLexicalModel.trim();
+    }
+    if (extra?.configModeDefaultLlms) patch.configModeDefaultLlms = { ...extra.configModeDefaultLlms };
+    if (Object.keys(patch).length > 0) set(patch);
   },
   setEngineConfig(config: EngineConfig | null | undefined) {
     if (!config) return;

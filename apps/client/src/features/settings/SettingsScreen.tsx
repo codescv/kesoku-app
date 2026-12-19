@@ -16,7 +16,7 @@ import {
   type UiIconName,
 } from '@kesoku/ui';
 import { APP_VERSION, kesoku } from '../../lib/client';
-import { resolveEnabledModeList, resolveModelCatalog } from '../../lib/engineConfig';
+import { findCatalogEntry, resolveEnabledModeList, resolveModelCatalog } from '../../lib/engineConfig';
 import { getPlatform } from '../../native/platform';
 import {
   downloadAndInstallApk,
@@ -35,6 +35,7 @@ import { translatorLangs } from '../../lib/translatorPrefs';
 import { workoutActions } from '../workout/store';
 import { downloadJsonFile, workoutSync } from '../workout/sync';
 import { AgentFeedbackCard } from './AgentFeedbackCard';
+import { ModelSettingsPage } from './ModelSettingsPage';
 
 function save(patch: Partial<Settings>) {
   actions.setSettings(patch);
@@ -356,12 +357,17 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const conn = useStore((s) => s.conn);
   const settings = useStore((s) => s.settings);
   const engineDefaultModel = useStore((s) => s.engineDefaultModel);
+  const lexicalModel = useStore((s) => s.lexicalModel);
+  const configLexicalModel = useStore((s) => s.configLexicalModel);
   const modeDefaultLlms = useStore((s) => s.modeDefaultLlms);
+  const policies = useStore((s) => s.policies);
   const engineConfig = useStore((s) => s.engineConfig);
   const modelCatalog = resolveModelCatalog(engineConfig);
+  const enabledModes = resolveEnabledModeList(engineConfig, locale);
   const authKind = useStore((s) => s.authKind);
   const email = useStore((s) => s.email);
   const head = useStore((s) => (s.currentSessionId ? s.lastSeq[s.currentSessionId] : undefined));
+  const [subPage, setSubPage] = useState<'root' | 'models' | 'memory'>('root');
   const [showConn, setShowConn] = useState(false);
   const [pairHelp, setPairHelp] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -502,6 +508,48 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
       : conn.status === 'reconnecting'
         ? tr('settings.reconnectingSec', { sec: Math.round((conn.retryInMs ?? 0) / 1000) })
         : tr('settings.offline');
+
+  if (subPage === 'models') {
+    return <ModelSettingsPage onBack={() => setSubPage('root')} />;
+  }
+
+  if (subPage === 'memory') {
+    return (
+      <div className="k-screen k-settings" data-testid="settings-memory-subpage">
+        <header className="k-screen-head">
+          <button
+            type="button"
+            className="k-icon-btn"
+            data-testid="settings-subpage-back"
+            aria-label={tr('common.back')}
+            onClick={() => setSubPage('root')}
+          >
+            <UiIcon name="arrow-left" size={22} />
+          </button>
+          <h1>{tr('settings.memoryPolicy')}</h1>
+        </header>
+        <div className="k-screen-body">
+          <MemoryPolicyCard />
+        </div>
+      </div>
+    );
+  }
+
+  const effectiveDefaultModel = engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel;
+  const effectiveLexicalId = lexicalModel ?? configLexicalModel ?? 'gemini-3.5-flash-lite';
+  const lexicalEntry = findCatalogEntry(effectiveLexicalId, modelCatalog);
+  const lexicalDisplay = lexicalEntry?.short_label ?? lexicalEntry?.label ?? effectiveLexicalId;
+  const customModeModelCount = enabledModes.filter((m) => Boolean(modeDefaultLlms[m.id]?.model_name)).length;
+  const modelSummary =
+    tr('settings.modelSummary', {
+      model: modelLabel(effectiveDefaultModel, modelCatalog),
+      lexical: lexicalDisplay,
+    }) + (customModeModelCount > 0 ? tr('settings.modelSummaryModes', { count: customModeModelCount }) : '');
+  const customMemoryCount = enabledModes.filter((m) => policies.policies[m.id] !== policies.defaults[m.id]).length;
+  const memorySummary =
+    customMemoryCount > 0
+      ? tr('settings.memorySummaryCustom', { count: customMemoryCount })
+      : tr('settings.memorySummaryDefault');
 
   return (
     <div className="k-screen k-settings">
@@ -649,20 +697,37 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           )}
         </section>
 
-        <section className="k-set-card">
-          <h2>
-            <UiIcon name="spark" size={20} /> {tr('settings.modelSection')}
-          </h2>
-          <div className="k-kv">
-            <span>{tr('settings.defaultModel')}</span>
-            <b data-testid="settings-default-model">{modelLabel(engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel, modelCatalog)}</b>
-          </div>
-          <div className="k-kv">
-            <span>{tr('settings.translatorModel')}</span>
-            <b data-testid="settings-translator-model">
-              {modelLabel(modeDefaultLlms.translator ?? engineDefaultModel ?? DEFAULT_SETTINGS.defaultModel, modelCatalog)}
-            </b>
-          </div>
+        <section className="k-set-card k-set-nav-card">
+          <button
+            type="button"
+            className="k-set-nav-row"
+            data-testid="settings-open-models"
+            onClick={() => setSubPage('models')}
+          >
+            <span className="k-set-nav-icon">
+              <UiIcon name="spark" size={20} />
+            </span>
+            <span className="k-set-nav-text">
+              <b>{tr('settings.modelSection')}</b>
+              <small data-testid="settings-model-summary">{modelSummary}</small>
+            </span>
+            <UiIcon name="chevron-right" size={18} />
+          </button>
+          <button
+            type="button"
+            className="k-set-nav-row"
+            data-testid="settings-open-memory"
+            onClick={() => setSubPage('memory')}
+          >
+            <span className="k-set-nav-icon">
+              <UiIcon name="brain" size={20} />
+            </span>
+            <span className="k-set-nav-text">
+              <b>{tr('settings.memoryPolicy')}</b>
+              <small data-testid="settings-memory-summary">{memorySummary}</small>
+            </span>
+            <UiIcon name="chevron-right" size={18} />
+          </button>
         </section>
 
         <section className="k-set-card">
@@ -725,8 +790,6 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
             />
           </div>
         </section>
-
-        <MemoryPolicyCard />
 
         <ImageCacheCard />
 

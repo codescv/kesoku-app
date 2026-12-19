@@ -166,9 +166,7 @@ export function Launchpad() {
               <b>
                 {modeDefaultLlms[info.id]
                   ? modelLabel(modeDefaultLlms[info.id], modelCatalog)
-                  : info.defaultModel
-                    ? modelLabel({ model_name: info.defaultModel, thinking_level: 'low' }, modelCatalog)
-                    : t('launchpad.followTopbarModel')}
+                  : t('launchpad.followTopbarModel')}
               </b>
             </div>
             {roleList.length > 0 && (

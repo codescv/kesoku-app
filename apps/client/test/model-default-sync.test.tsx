@@ -179,18 +179,29 @@ describe('default model sync from engine (ignore stale IndexedDB settings)', () 
     expect(useStore.getState().ui.draftModel).toBeNull();
   });
 
-  it('SettingsScreen displays read-only authoritative engineDefaultModel and modeDefaultLlms.translator, never stale IndexedDB settings', () => {
+  it('SettingsScreen summarizes authoritative engineDefaultModel, lexicalModel, and modeDefaultLlms, and opens editable Model Settings subpage', () => {
     fakeSocket((type) => (type === 'device.list' ? { devices: [] } : { ok: true }));
     actions.setSettings({ defaultModel: STALE_HYDROGEN, translatorModel: 'gemini-4-hydrogen' });
-    actions.setEngineModelDefaults(ENGINE_SONNET, { translator: TRANSLATOR_LITE });
+    actions.setEngineModelDefaults(
+      ENGINE_SONNET,
+      { translator: TRANSLATOR_LITE },
+      { lexicalModel: 'gemini-3.5-flash-lite' },
+    );
 
     render(<SettingsScreen onClose={() => {}} />);
 
-    const modelCard = screen.getByText('模型与思考深度').closest('section')!;
-    expect(modelCard.querySelectorAll('select')).toHaveLength(0);
-    expect(screen.getByTestId('settings-default-model').textContent).toBe('Sonnet 5.5 · 中');
-    expect(screen.getByTestId('settings-translator-model').textContent).toBe('Flash Lite · 极简');
-    expect(modelCard.textContent).not.toContain('Hydrogen');
+    const summary = screen.getByTestId('settings-model-summary');
+    expect(summary.textContent).toContain('Sonnet 5.5 · 中');
+    expect(summary.textContent).toContain('Lite');
+    expect(summary.textContent).toContain('1 个模式独立设置');
+    expect(summary.textContent).not.toContain('Hydrogen');
+
+    // Clicking the Model Settings nav row opens the dedicated subpage with global, lexical, and per-mode controls.
+    fireEvent.click(screen.getByTestId('settings-open-models'));
+    expect(screen.getByTestId('settings-models-subpage')).toBeTruthy();
+    expect((screen.getByTestId('settings-default-model-select') as HTMLSelectElement).value).toBe('claude-sonnet-5-5');
+    expect((screen.getByTestId('settings-lexical-model-select') as HTMLSelectElement).value).toBe('gemini-3.5-flash-lite');
+    expect((screen.getByTestId('mode-model-select-translator') as HTMLSelectElement).value).toBe('gemini-3.5-flash-lite');
   });
 
   it('Launchpad mode info sheet displays engine modeDefaultLlms[modeId] when present', () => {
@@ -202,7 +213,7 @@ describe('default model sync from engine (ignore stale IndexedDB settings)', () 
     expect(dialog.textContent).toContain('Flash Lite · 极简');
   });
 
-  it('startMode mirrors engine modeDefaultLlms for any mode without clobbering with stale settings.translatorModel', async () => {
+  it('startMode keeps session llmOverride unlocked so ModelCapsule and server dynamically follow modeDefaultLlms', async () => {
     actions.setSettings({ translatorModel: 'gemini-4-hydrogen' });
     useStore.setState({
       currentSessionId: 's1',
@@ -219,38 +230,34 @@ describe('default model sync from engine (ignore stale IndexedDB settings)', () 
     });
     expect(useStore.getState().llmOverride.s1).toBeNull();
 
-    // Case 2: modeDefaultLlms.translator is set -> mirrors backend mode.llm_override even when session had another override.
+    // Case 2: modeDefaultLlms.translator is set -> session stays unlocked (null) while ModelCapsule displays mode default dynamically.
     act(() => {
-      actions.setLlmOverride('s1', ENGINE_SONNET);
-      actions.setEngineModelDefaults(ENGINE_NEON, { translator: TRANSLATOR_LITE, jp_classroom: ENGINE_NEON });
+      actions.setEngineModelDefaults(ENGINE_NEON, { translator: TRANSLATOR_LITE, jp_classroom: ENGINE_SONNET });
     });
-    await act(async () => {
-      await kesoku.startMode('translator');
-    });
-    expect(useStore.getState().llmOverride.s1).toEqual(TRANSLATOR_LITE);
+    const { rerender } = render(<ModelCapsule sessionId="s1" modeId="translator" />);
+    expect(screen.getByRole('button', { name: '模型与思考档位' }).querySelector('.k-model-text-full')?.textContent).toBe(
+      'Flash Lite · 极简',
+    );
 
-    // Case 3: any other mode with a configured modeDefaultLlms entry also mirrors backend mode.llm_override.
+    // Case 3: switching mode updates ModelCapsule immediately to the new mode's default model.
     await act(async () => {
       await kesoku.startMode('jp_classroom');
     });
-    expect(useStore.getState().llmOverride.s1).toEqual(ENGINE_NEON);
+    expect(useStore.getState().llmOverride.s1).toBeNull();
+    rerender(<ModelCapsule sessionId="s1" modeId="jp_classroom" />);
+    expect(screen.getByRole('button', { name: '模型与思考档位' }).querySelector('.k-model-text-full')?.textContent).toBe(
+      'Sonnet 5.5 · 中',
+    );
 
-    // Case 4: if mode.start RPC fails, previous llmOverride is rolled back cleanly (both empty/deferred and non-empty paths).
+    // Case 4: an explicit per-session override stays preserved across mode switches.
     act(() => actions.setLlmOverride('s1', ENGINE_SONNET));
-    const failRpc = vi.fn(async (type: string) => {
-      if (type === 'mode.start') throw new Error('boom');
-      return makeEnvelope(`${type}.result`, { ok: true });
-    });
-    __test.setSocket({ send: vi.fn(() => 'req'), rpc: failRpc } as unknown as KesokuSocket);
     await act(async () => {
       await kesoku.startMode('translator');
     });
     expect(useStore.getState().llmOverride.s1).toEqual(ENGINE_SONNET);
-
-    useStore.setState({ items: { s1: [{ key: 'u1', kind: 'user', text: 'hi', ts: now() } as never] } });
-    await act(async () => {
-      await kesoku.startMode('translator');
-    });
-    expect(useStore.getState().llmOverride.s1).toEqual(ENGINE_SONNET);
+    rerender(<ModelCapsule sessionId="s1" modeId="translator" />);
+    expect(screen.getByRole('button', { name: '模型与思考档位' }).querySelector('.k-model-text-full')?.textContent).toBe(
+      'Sonnet 5.5 · 中',
+    );
   });
 });
