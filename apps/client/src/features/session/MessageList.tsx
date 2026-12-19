@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { Attachment, LexToken, MemoryProposal } from '@kesoku/protocol';
 import { Avatar, UiIcon, VoicePill, t as tGlobal, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { resolveDefaultRole } from '../../lib/engineConfig';
 import { buildAuthoritativeMediaAliases, buildMediaAliases, getCachedImageUrl, onMediaCacheClear, onMediaCacheRevoke, peekCachedImageUrl } from '../../lib/mediaCache';
 import { actions, useStore } from '../../lib/store';
 import type { ChatItem, TurnEvent } from '../../lib/types';
@@ -603,9 +604,10 @@ export function MessageList({
     return () => ro.disconnect();
   }, [sessionId, applyScrollTop]);
 
+  const engineConfig = useStore((s) => s.engineConfig);
   const persona = personas.find((p) => p.role_id === session?.role);
   const name = persona?.display_name ?? roleFallbackName(session?.role);
-  const defaultRoleId = session?.role || fallbackRoleId(personas);
+  const defaultRoleId = session?.role || fallbackRoleId(personas, resolveDefaultRole(engineConfig));
   const runningTool = preview && !preview.interrupted ? runningToolTitle(previewEvents) : undefined;
   const hasOutput = Boolean(preview && preview.text.trim().length > 0);
   const isThinkingRunning = Boolean(

@@ -14,6 +14,7 @@ import {
 import { getUiLocale, t } from '@kesoku/ui';
 import { getPlatform } from '../native/platform';
 import { getDeviceToken, wsUrl } from './auth';
+import { resolveDefaultRole } from './engineConfig';
 import { getHostBridge, isSameOriginUrl, rewriteHostMediaUrl } from './hostBridge';
 import { allCursors, db, kvSet, purgeSessionFromDb, reconcileSessionsInDb, saveMessages, setCursor } from './db';
 import {
@@ -42,7 +43,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.74';
+export const APP_VERSION = '0.1.75';
 
 type Payload = Record<string, unknown>;
 
@@ -283,10 +284,10 @@ function hasSessionState(sessionId: string): boolean {
   return sf !== undefined && (!mode || mode === 'chat' || 'game/games.json' in sf);
 }
 
-/** Role used when a new session is created: explicit → user-picked draft → role filter → first persona. */
+/** Role used when a new session is created: explicit → user-picked draft → role filter → server default / first persona. */
 function resolveDraftRole(explicit?: string | null): string {
   const st = getState();
-  return explicit ?? st.ui.draftRole ?? st.ui.roleFilter ?? fallbackRoleId(st.personas);
+  return explicit ?? st.ui.draftRole ?? st.ui.roleFilter ?? fallbackRoleId(st.personas, resolveDefaultRole(st.engineConfig));
 }
 
 export const kesoku = {
@@ -347,6 +348,7 @@ export const kesoku = {
     if (mdefs.status === 'fulfilled' && mdefs.value) {
       if (mdefs.value.defaults) actions.setModeDefaults(mdefs.value.defaults, true);
       actions.setEngineModelDefaults(mdefs.value.default_llm, mdefs.value.mode_default_llms);
+      if (mdefs.value.engine_config) actions.setEngineConfig(mdefs.value.engine_config);
     }
   },
 
@@ -654,6 +656,7 @@ export const kesoku = {
     const defaults = res?.defaults ?? {};
     actions.setModeDefaults(defaults, !modeId);
     actions.setEngineModelDefaults(res?.default_llm, res?.mode_default_llms);
+    if (res?.engine_config) actions.setEngineConfig(res.engine_config);
     return defaults;
   },
 

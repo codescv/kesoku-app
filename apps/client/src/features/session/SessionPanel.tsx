@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { SessionSummary } from '@kesoku/protocol';
 import { Avatar, ModeIcon, UiIcon, formatLocaleDate, modeMeta, useLocale, useT, type ResolvedLocale, type MessageKey } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { resolveDefaultRole } from '../../lib/engineConfig';
 import { actions, useStore } from '../../lib/store';
 import { kvSet } from '../../lib/db';
 import { hapticTap } from '../../native/haptics';
@@ -487,7 +488,9 @@ export function SessionPanel({ onNavigate }: { onNavigate?: () => void }) {
   const hasActiveWorkout = useWorkoutStore(selectHasActiveWorkout);
   const toolsActive = screen === 'tools' || screen === 'notes' || screen === 'files' || screen === 'workout';
   const draftRole = useStore((s) => s.ui.draftRole);
-  const activeRole = (current ? sessions[current]?.role : undefined) ?? draftRole ?? roleFilter ?? fallbackRoleId(personas);
+  const engineConfig = useStore((s) => s.engineConfig);
+  const defaultRole = resolveDefaultRole(engineConfig);
+  const activeRole = (current ? sessions[current]?.role : undefined) ?? draftRole ?? roleFilter ?? fallbackRoleId(personas, defaultRole);
   const activePersona = personas.find((p) => p.role_id === activeRole) ?? personas[0];
   const activeAvatarSrc = useAvatarUrl(activePersona ? roleAvatarRef(activePersona) : null, activePersona?.avatar_rev);
   const roles = [

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   DEFAULT_MEMORY_POLICIES,
   type Attachment,
+  type EngineConfig,
   type EngineToClientPayload,
   type LlmOverride,
   type MemoryPolicy,
@@ -160,6 +161,7 @@ export interface KesokuState {
   modeDefaults: Record<string, Record<string, unknown>>;
   engineDefaultModel: LlmOverride | null;
   modeDefaultLlms: Record<string, LlmOverride>;
+  engineConfig: EngineConfig | null;
   characters: RegisteredCharacter[];
   llmOverride: Record<string, LlmOverride | null>;
   origin: Record<string, string>;
@@ -233,6 +235,7 @@ export function initialState(): KesokuState {
     modeDefaults: {},
     engineDefaultModel: null,
     modeDefaultLlms: {},
+    engineConfig: null,
     characters: [],
     llmOverride: {},
     origin: {},
@@ -869,6 +872,10 @@ export const actions = {
       ...(defaultLlm ? { engineDefaultModel: defaultLlm } : {}),
       ...(modeDefaultLlms ? { modeDefaultLlms: { ...modeDefaultLlms } } : {}),
     });
+  },
+  setEngineConfig(config: EngineConfig | null | undefined) {
+    if (!config) return;
+    set({ engineConfig: config });
   },
   setCharacters(characters: RegisteredCharacter[]) {
     set({ characters: [...characters] });

@@ -13,11 +13,9 @@ import { createPortal } from 'react-dom';
 import type { ModeId, RuleRecord } from '@kesoku/protocol';
 import { UiIcon, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
+import { resolveLimit } from '../../lib/engineConfig';
 import { actions, useStore } from '../../lib/store';
 import {
-  RULE_REASON_MAX_CHARS,
-  RULE_TEXT_MAX_BYTES,
-  RULE_TEXT_WARN_BYTES,
   extractAvailableScopes,
   extractTombstoneConflict,
   formatScopeLabel,
@@ -241,15 +239,20 @@ export function HouseRulesModal({
     if (shouldClose) onClose();
   };
 
+  const engineConfig = useStore((s) => s.engineConfig);
+  const ruleTextMaxBytes = resolveLimit(engineConfig, 'RULE_TEXT_MAX_BYTES');
+  const ruleTextWarnBytes = Math.floor(ruleTextMaxBytes * 0.8);
+  const ruleReasonMaxChars = resolveLimit(engineConfig, 'RULE_REASON_MAX_CHARS');
+
   const addTrimmed = addText.trim();
   const addBytes = utf8ByteLength(addTrimmed);
-  const addOver = addBytes > RULE_TEXT_MAX_BYTES;
-  const addWarn = !addOver && addBytes >= RULE_TEXT_WARN_BYTES;
+  const addOver = addBytes > ruleTextMaxBytes;
+  const addWarn = !addOver && addBytes >= ruleTextWarnBytes;
 
   const editTrimmed = editText.trim();
   const editBytes = utf8ByteLength(editTrimmed);
-  const editOver = editBytes > RULE_TEXT_MAX_BYTES;
-  const editWarn = !editOver && editBytes >= RULE_TEXT_WARN_BYTES;
+  const editOver = editBytes > ruleTextMaxBytes;
+  const editWarn = !editOver && editBytes >= ruleTextWarnBytes;
 
   const submitAdd = useCallback(
     async (forceRevive = false) => {
@@ -257,7 +260,7 @@ export function HouseRulesModal({
       if (!reqSessionId || readOnly || busyKey) return;
       const text = addText.trim();
       const bytes = utf8ByteLength(text);
-      if (!text || bytes > RULE_TEXT_MAX_BYTES) return;
+      if (!text || bytes > ruleTextMaxBytes) return;
       const targetScope = addScopes.includes(addScope) ? addScope : 'global';
       setBusyKey('add');
       setErrorText(null);
@@ -300,7 +303,7 @@ export function HouseRulesModal({
         }
       }
     },
-    [sessionId, readOnly, busyKey, addText, addScope, addScopes, tr],
+    [sessionId, readOnly, busyKey, addText, addScope, addScopes, ruleTextMaxBytes, tr],
   );
 
   const startEdit = (rule: RuleRecord) => {
@@ -330,7 +333,7 @@ export function HouseRulesModal({
       const nextScope = editChoices.includes(editScope) ? editScope : origScope;
       const scopeChanged = nextScope !== origScope;
       const dirty = text !== rule.text.trim() || scopeChanged;
-      if (!text || bytes > RULE_TEXT_MAX_BYTES || (!dirty && !forceRevive)) return;
+      if (!text || bytes > ruleTextMaxBytes || (!dirty && !forceRevive)) return;
       setBusyKey(`edit:${rule.id}`);
       setErrorText(null);
       setEditConflict(null);
@@ -366,7 +369,7 @@ export function HouseRulesModal({
         }
       }
     },
-    [sessionId, readOnly, busyKey, editText, editScope, addScopes, tr],
+    [sessionId, readOnly, busyKey, editText, editScope, addScopes, ruleTextMaxBytes, tr],
   );
 
   const togglePin = useCallback(
@@ -467,8 +470,8 @@ export function HouseRulesModal({
 
   const byteCounterLabel = (bytes: number, over: boolean) =>
     over
-      ? tr('rules.bytesOver', { bytes, max: RULE_TEXT_MAX_BYTES })
-      : tr('rules.bytesCount', { bytes, max: RULE_TEXT_MAX_BYTES });
+      ? tr('rules.bytesOver', { bytes, max: ruleTextMaxBytes })
+      : tr('rules.bytesCount', { bytes, max: ruleTextMaxBytes });
 
   const renderAddKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !isImeEvent(e)) {
@@ -805,7 +808,7 @@ export function HouseRulesModal({
                             type="text"
                             className="kr-retire-input"
                             data-testid={`rule-retire-reason-${rule.id}`}
-                            maxLength={RULE_REASON_MAX_CHARS}
+                            maxLength={ruleReasonMaxChars}
                             disabled={itemBusy}
                             placeholder={tr('rules.retireReasonPlaceholder')}
                             value={retireReason}

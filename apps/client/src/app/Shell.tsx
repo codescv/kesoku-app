@@ -8,6 +8,7 @@ import type { MemoryPolicy, ModeId } from '@kesoku/protocol';
 import { ModeHud, detectActiveMode, normalizeModeId } from '@kesoku/hud';
 import { ModeIcon, Sheet, UiIcon, modeMeta, useT } from '@kesoku/ui';
 import { kesoku } from '../lib/client';
+import { resolveDefaultRole } from '../lib/engineConfig';
 import { actions, useStore } from '../lib/store';
 import type { InspectorPanel } from '../lib/types';
 import { TopBar } from './TopBar';
@@ -692,8 +693,10 @@ export function Shell() {
   const modeId: ModeId = foreign ? 'chat' : active.modeId !== 'chat' || hasGamesFile ? active.modeId : fallbackMode;
   const meta = modeMeta(modeId);
   const policy = (policies[modeId] ?? 'confirm_only') as MemoryPolicy;
+  const engineConfig = useStore((s) => s.engineConfig);
+  const defaultRole = resolveDefaultRole(engineConfig);
   // Generic role naming: never hardcode a specific persona; derive from the live role list.
-  const roleId = session?.role ?? ui.draftRole ?? ui.roleFilter ?? fallbackRoleId(personas);
+  const roleId = session?.role ?? ui.draftRole ?? ui.roleFilter ?? fallbackRoleId(personas, defaultRole);
   const rolePersona = personas.find((p) => p.role_id === roleId);
   const fullRoleName = rolePersona?.display_name || roleFallbackName(roleId);
   const roleName = roleShortName(fullRoleName);

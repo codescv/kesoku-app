@@ -117,9 +117,10 @@ describe('client → engine payloads', () => {
     const r = validatePayload(ClientToEngine, 'message.send', { client_msg_id: 'c1', session_id: 's1', text: 'hi', llm_override: { model_name: 'x', evil: 1 } });
     expect(r?.ok).toBe(false);
   });
-  it('memory.policy.set requires a known mode and one of three policies', () => {
+  it('memory.policy.set requires a valid mode slug and one of three policies', () => {
     expect(validatePayload(ClientToEngine, 'memory.policy.set', { mode_id: 'galgame', memory_policy: 'isolated' })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'memory.policy.set', { mode_id: 'stage_contest', memory_policy: 'full' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'memory.policy.set', { mode_id: 'custom_mode_1', memory_policy: 'full' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'memory.policy.set', { mode_id: '../bad', memory_policy: 'full' })?.ok).toBe(false);
     expect(validatePayload(ClientToEngine, 'memory.policy.set', { mode_id: 'chat', memory_policy: 'real_facts_only' })?.ok).toBe(false);
   });
   it('persona.upsert enforces role_id and limits', () => {
@@ -128,11 +129,26 @@ describe('client → engine payloads', () => {
     expect(validatePayload(ClientToEngine, 'persona.upsert', { ...base, role_id: '../x' })?.ok).toBe(false);
     expect(validatePayload(ClientToEngine, 'persona.upsert', { ...base, display_name: 'x'.repeat(33) })?.ok).toBe(false);
   });
-  it('avatar.generate only accepts the 4 presets and count 4', () => {
+  it('avatar.generate accepts server-configured style slugs and rejects malformed slugs or invalid count', () => {
     const p = { target_type: 'role', target_id: 'asuka', source_object: 'media/avatar/x.png', style_preset: 'pixel' };
     expect(validatePayload(ClientToEngine, 'avatar.generate', p)?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'avatar.generate', { ...p, style_preset: 'oil' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'avatar.generate', { ...p, style_preset: 'oil_painting' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'avatar.generate', { ...p, style_preset: 'Bad Style!' })?.ok).toBe(false);
     expect(validatePayload(ClientToEngine, 'avatar.generate', { ...p, count: 8 })?.ok).toBe(false);
+  });
+  it('mode.defaults.get.result accepts optional engine_config', () => {
+    const ok = validatePayload(EngineToClient, 'mode.defaults.get.result', {
+      defaults: {},
+      engine_config: {
+        models: [{ model_name: 'gemini-helium', llm: 'gemini', label: 'Helium', short_label: 'Helium', thinking_levels: ['minimal', 'low', 'medium', 'high'] }],
+        default_role: 'asuka',
+        avatar_style_presets: ['anime_clean', 'oil_painting'],
+        voice_presets: [{ id: 'cherry', label: 'Cherry' }],
+        modes: [{ id: 'chat', title: 'Chat', prefs_schema: {} }, { id: 'english_coach', title: 'English Coach' }],
+        limits: { RULE_TEXT_MAX_BYTES: 800 },
+      },
+    });
+    expect(ok?.ok).toBe(true);
   });
   it('avatar.generate may omit source_object (regenerate from the existing original image)', () => {
     const p = { target_type: 'role', target_id: 'asuka', style_preset: 'pixel' };
@@ -364,10 +380,11 @@ describe('roster editor & mode defaults frames', () => {
   it('validates mode.defaults.get / set requests and results', () => {
     expect(validatePayload(ClientToEngine, 'mode.defaults.get', {})?.ok).toBe(true);
     expect(validatePayload(ClientToEngine, 'mode.defaults.get', { mode_id: 'story_theater' })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'mode.defaults.get', { mode_id: 'unknown_mode' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'mode.defaults.get', { mode_id: 'custom_mode_1' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'mode.defaults.get', { mode_id: '../bad' })?.ok).toBe(false);
 
     expect(validatePayload(ClientToEngine, 'mode.defaults.set', { mode_id: 'story_theater', prefs: { casting_policy: 'ask_all' } })?.ok).toBe(true);
-    expect(validatePayload(ClientToEngine, 'mode.defaults.set', { mode_id: 'bogus', prefs: {} })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'mode.defaults.set', { mode_id: 'Bad Mode!', prefs: {} })?.ok).toBe(false);
     expect(validatePayload(ClientToEngine, 'mode.defaults.set', { mode_id: 'story_theater' })?.ok).toBe(false);
 
     expect(

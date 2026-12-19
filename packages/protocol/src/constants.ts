@@ -44,7 +44,9 @@ export const PROPOSAL_STATUSES = ['pending', 'applied', 'dismissed', 'expired'] 
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
 export const AVATAR_STYLE_PRESETS = ['anime_clean', 'cyber_flat', 'watercolor', 'pixel'] as const;
-export type AvatarStylePreset = (typeof AVATAR_STYLE_PRESETS)[number];
+export type KnownAvatarStylePreset = (typeof AVATAR_STYLE_PRESETS)[number];
+/** Built-in preset or server-configured style slug (`[a-z0-9_]{1,40}`). */
+export type AvatarStylePreset = KnownAvatarStylePreset | (string & {});
 
 export const THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
@@ -53,20 +55,24 @@ export interface ModelCatalogEntry {
   /** Exact model name sent as `llm_override.model_name` (must be in `allowed_models`). */
   model_name: string;
   llm: 'gemini' | 'claude';
-  /** Short capsule label shown in the top bar. */
+  /** Full label shown in the model selector sheet. */
   label: string;
-  supports_explicit_cache: boolean;
+  /** Compact capsule label shown on narrow screens (defaults to `label`). */
+  short_label?: string;
+  /** Supported thinking levels rendered as selectable cells (defaults to all `THINKING_LEVELS`). */
+  thinking_levels?: readonly ThinkingLevel[];
+  supports_explicit_cache?: boolean;
 }
 
-/** The 7 routable models (Blueprint §6.4 `allowed_models`). */
+/** Fallback catalog when offline or talking to an older engine that does not send `engine_config.models`. */
 export const MODEL_CATALOG: readonly ModelCatalogEntry[] = Object.freeze([
-  { model_name: 'gemini-4-neon', llm: 'gemini', label: 'Neon', supports_explicit_cache: false },
-  { model_name: 'gemini-4-hydrogen', llm: 'gemini', label: 'Hydrogen', supports_explicit_cache: false },
-  { model_name: 'gemini-helium', llm: 'gemini', label: 'Helium', supports_explicit_cache: false },
-  { model_name: 'gemini-3.5-flash-lite', llm: 'gemini', label: 'Flash Lite', supports_explicit_cache: true },
-  { model_name: 'gemini-4-carbon', llm: 'gemini', label: 'Carbon', supports_explicit_cache: false },
-  { model_name: 'claude-sonnet-5-5', llm: 'claude', label: 'Sonnet 5.5', supports_explicit_cache: true },
-  { model_name: 'claude-opus-5-5', llm: 'claude', label: 'Opus 5.5', supports_explicit_cache: true },
+  { model_name: 'gemini-4-neon', llm: 'gemini', label: 'Neon', short_label: 'Neon', thinking_levels: ['low', 'medium', 'high'], supports_explicit_cache: false },
+  { model_name: 'gemini-4-hydrogen', llm: 'gemini', label: 'Hydrogen', short_label: 'Hydrogen', thinking_levels: ['low', 'medium', 'high'], supports_explicit_cache: false },
+  { model_name: 'gemini-helium', llm: 'gemini', label: 'Helium', short_label: 'Helium', thinking_levels: ['minimal', 'low', 'medium', 'high'], supports_explicit_cache: false },
+  { model_name: 'gemini-3.5-flash-lite', llm: 'gemini', label: 'Flash Lite', short_label: 'Lite', thinking_levels: ['minimal', 'low', 'medium', 'high'], supports_explicit_cache: true },
+  { model_name: 'gemini-4-carbon', llm: 'gemini', label: 'Carbon', short_label: 'Carbon', thinking_levels: ['low', 'medium', 'high'], supports_explicit_cache: false },
+  { model_name: 'claude-sonnet-5-5', llm: 'claude', label: 'Sonnet 5.5', short_label: 'Sonnet', thinking_levels: ['low', 'medium', 'high'], supports_explicit_cache: true },
+  { model_name: 'claude-opus-5-5', llm: 'claude', label: 'Opus 5.5', short_label: 'Opus', thinking_levels: ['low', 'medium', 'high'], supports_explicit_cache: true },
 ]);
 
 export const ERROR_CODES = [
