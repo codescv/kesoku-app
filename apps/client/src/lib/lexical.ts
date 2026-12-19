@@ -286,6 +286,32 @@ function extractLinesFromCard(seg: Extract<Segment, { type: 'card' }>): string[]
       const p = partsToPlain(rp).trim();
       if (p) out.push(p);
     }
+    const rawVariants = d.variants ?? d.alternatives ?? d.expressions;
+    if (Array.isArray(rawVariants)) {
+      for (const item of rawVariants) {
+        if (!isRecord(item)) continue;
+        const vTarget = pickStr(item, 'target', 'translation', 'text', 'ja');
+        if (!vTarget) continue;
+        const hasVTokens =
+          (Array.isArray(item.tokens) && item.tokens.length > 0) ||
+          (Array.isArray(item.target_tokens) && item.target_tokens.length > 0);
+        if (hasVTokens) continue;
+        const vLang = pickStr(item, 'lang', 'dst_lang', 'target_lang');
+        const vRuby = item.target_ruby ?? item.ruby;
+        const vRubyParts = item.target_ruby_parts ?? item.ruby_parts;
+        const vIsJa = vLang
+          ? isJaLang(vLang)
+          : dstIsJa || KANA_RE.test(vTarget) || KANA_RE.test(String(vRuby ?? '')) || vRuby != null || vRubyParts != null;
+        if (!vIsJa) continue;
+        const rp = resolveRubyParts({
+          ja: vTarget,
+          ruby: vRuby as RubySpecInput,
+          ruby_parts: Array.isArray(vRubyParts) ? (vRubyParts as Array<{ base: string; rt?: string }>) : undefined,
+        });
+        const p = partsToPlain(rp).trim();
+        if (p) out.push(p);
+      }
+    }
     return out;
   }
 

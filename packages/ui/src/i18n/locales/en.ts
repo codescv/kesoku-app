@@ -113,8 +113,8 @@ export const en = {
   'mode.travel_companion.placeholder': 'Type or paste text...',
   'mode.translator.title': 'Translator',
   'mode.translator.short': 'Translate',
-  'mode.translator.subtitle': 'Instant · No filler',
-  'mode.translator.placeholder': 'Type text to translate...',
+  'mode.translator.subtitle': 'Instant · Multi-scene',
+  'mode.translator.placeholder': 'Type to translate, or ask about phrasing & nuance...',
   'mode.jp_classroom.title': 'Japanese Class',
   'mode.jp_classroom.short': 'Class',
   'mode.jp_classroom.subtitle': 'Structured Lessons · Review',
@@ -1279,6 +1279,10 @@ export const en = {
   'card.copyBtn': '📋 Copy',
   'card.speakBtn': '▶ Speak',
   'card.breakdownBtn': 'Breakdown',
+  'card.variantsTitle': 'More ways to say it',
+  'card.copyVariantAria': 'Copy "{label}" translation',
+  'card.speakVariantAria': 'Speak "{label}" translation',
+  'card.showVariantAria': 'Show "{label}" fullscreen',
 
   // Tools Center
   'tools.title': 'Tools',
