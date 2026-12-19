@@ -338,7 +338,7 @@
 .gg-recap .gg-recap-zh { font: 600 15px/1.45 var(--font-sans); color: rgba(255, 255, 255, 0.78); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .gg-recap .gg-recap-prompt { font: 700 16px/1.5 var(--font-sans); color: #fff; overflow-wrap: anywhere; }
 .gg-recap .gg-recap-narration { font: 500 14.5px/1.5 var(--font-sans); color: rgba(246, 242, 236, 0.88); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-.gg-choice-group { flex: none; padding: 4px 4px 0; font: 800 13px/1.3 var(--font-sans); letter-spacing: 0.04em; color: color-mix(in srgb, var(--m-galgame) 45%, #fff); }
+.gg-choice-group { flex: none; padding: 4px 4px 0; font: 800 var(--fs-meta)/1.3 var(--font-sans); letter-spacing: 0.04em; color: color-mix(in srgb, var(--m-galgame) 45%, #fff); }
 .gg-choice {
   flex: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 10px 12px 10px 14px;
   border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.06);
@@ -350,7 +350,7 @@
 .gg-choice.is-on { background: color-mix(in srgb, var(--m-galgame) 42%, rgba(22, 18, 30, 0.7)); border-color: var(--m-galgame); }
 .gg-choice:disabled { opacity: 0.5; cursor: not-allowed; }
 .gg-choice-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
-.gg-choice-sub { font: 600 13.5px/1.4 var(--font-sans); color: rgba(255, 255, 255, 0.72); }
+.gg-choice-sub { font: 600 calc(13.5px * var(--fs-scale))/1.4 var(--font-sans); color: rgba(255, 255, 255, 0.72); }
 .gg-choice-ind {
   flex-shrink: 0; width: 22px; height: 22px; border-radius: 999px;
   border: 1.5px solid rgba(255, 255, 255, 0.4); background: transparent;
@@ -410,12 +410,12 @@
   .gg-stage .k-hud-policy.is-glass .k-hud-policy-short { display: inline; }
   .gg-cg-status { padding: 0 10px; }
   .gg-bottom { left: max(var(--gg-pad), calc(50% - 380px)); right: max(var(--gg-pad), calc(50% - 380px)); }
-  .gg-choice { min-height: 50px; font-size: max(var(--fs-body), 17.5px); }
-  .gg-choice-sub { font-size: 14px; }
-  .gg-line { font-size: max(var(--fs-ja), 21.5px); line-height: 1.65; }
-  .gg-box-body { font-size: max(var(--fs-body), 17.5px); }
-  .gg-narration { font-size: max(var(--fs-body), 17.5px); line-height: 1.6; }
-  .gg-zh { font-size: max(calc(var(--fs-body) - 1px), 16px); line-height: 1.45; }
+  .gg-choice { min-height: 50px; font-size: calc(var(--fs-body) + 0.5px); }
+  .gg-choice-sub { font-size: calc(14px * var(--fs-scale)); }
+  .gg-line { font-size: calc(var(--fs-ja) + 1.5px); line-height: 1.65; }
+  .gg-box-body { font-size: calc(var(--fs-body) + 0.5px); }
+  .gg-narration { font-size: calc(var(--fs-body) + 0.5px); line-height: 1.6; }
+  .gg-zh { font-size: calc(var(--fs-body) - 1px); line-height: 1.45; }
   .gg-cpick .k-cpick.is-stage .k-cpick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container gg (min-width: 760px) { /* two-pane */
@@ -443,7 +443,7 @@
   /* Stacked dock on tall narrow stages: fixed 168px paged story body (or bounded auto-height) + larger choices. */
   .gg-box.has-q:not(.is-q-only) { max-height: min(60%, 600px); }
   .gg-box.has-q:not(.is-q-only) .gg-choices { gap: 5px; }
-  .gg-box.has-q:not(.is-q-only) .gg-choice { min-height: 44px; font-size: max(16px, calc(var(--fs-body) - 1px)); padding-top: 7px; padding-bottom: 7px; }
+  .gg-box.has-q:not(.is-q-only) .gg-choice { min-height: 44px; font-size: calc(var(--fs-body) - 1px); padding-top: 7px; padding-bottom: 7px; }
   .gg-box.has-q:not(.is-q-only).is-cpick { max-height: min(72%, 520px); }
   .gg-box.has-q:not(.is-q-only).is-expanded { max-height: 100%; }
   .gg-box.has-q:not(.is-q-only) > .gg-box-head { display: flex; }
@@ -813,7 +813,7 @@
 :root[data-platform='web'] .km-peek-summary { font-size: 14.5px; }
 @container gg (min-width: 520px) {
   :root[data-platform='web'] .gg-choice { min-height: 44px; font-size: var(--fs-body); }
-  :root[data-platform='web'] .gg-choice-sub { font-size: 13px; }
+  :root[data-platform='web'] .gg-choice-sub { font-size: calc(13px * var(--fs-scale)); }
   :root[data-platform='web'] .gg-line { font-size: calc(var(--fs-ja) + 1px); line-height: 1.65; }
   :root[data-platform='web'] .gg-box-body { font-size: var(--fs-body); }
   :root[data-platform='web'] .gg-narration { font-size: var(--fs-body); line-height: 1.6; }

@@ -25,14 +25,14 @@
 .kc-tone-mode { border-color: color-mix(in srgb, var(--mode) 38%, var(--line)); }
 
 .kc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
-.kc-title { font-size: 17px; font-weight: 900; letter-spacing: 0.01em; }
+.kc-title { font-size: var(--fs-body); font-weight: 900; letter-spacing: 0.01em; }
 .kc-title-accent { color: var(--accent); }
 
 /* ---------- badges / buttons ---------- */
 .kc-badge {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: 8px;
-  font-size: 13px; font-weight: 800; line-height: 1.35; white-space: nowrap;
+  font-size: var(--fs-meta); font-weight: 800; line-height: 1.35; white-space: nowrap;
   background: var(--pill); color: var(--ink); border: 1.5px solid transparent;
 }
 .kc-badge-ink { background: var(--ink); color: var(--card); }
@@ -137,13 +137,13 @@
 .kc-dish-check { width: 22px; height: 22px; margin-top: 3px; accent-color: var(--primary); flex-shrink: 0; }
 .kc-dish-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .kc-dish-badges { display: flex; flex-wrap: wrap; gap: 5px; }
-.kc-dish-name { font-size: 18px; font-weight: 900; line-height: 1.3; }
+.kc-dish-name { font-size: calc(18px * var(--fs-scale)); font-weight: 900; line-height: 1.3; }
 .kc-dish.is-hazard .kc-dish-name { color: var(--danger); }
 .kc-dish-local { font-family: var(--font-ja); font-weight: 800; }
-.kc-dish-reason { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.kc-dish-reason { font-size: var(--fs-meta); font-weight: 700; color: var(--ink-2); }
 .kc-dish.is-hazard .kc-dish-reason { color: var(--danger); }
 .kc-dish-side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.kc-dish-price { font-size: 17px; font-weight: 900; color: var(--primary-strong); font-variant-numeric: tabular-nums; }
+.kc-dish-price { font-size: var(--fs-body); font-weight: 900; color: var(--primary-strong); font-variant-numeric: tabular-nums; }
 .kc-stepper { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border-radius: 10px; background: var(--primary); color: #fff; }
 .kc-stepper button { width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: #fff; font: 900 17px/1 var(--font-sans); cursor: pointer; }
 .kc-stepper b { min-width: 30px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -151,9 +151,9 @@
 /* ---------- translation / breakdown ---------- */
 .kc-translation { border: 2px solid color-mix(in srgb, var(--m-translator) 55%, var(--line)); }
 .kc-tr-source { font-size: var(--fs-ja); font-weight: 800; line-height: 1.9; padding-bottom: 10px; border-bottom: 1.5px solid var(--line); }
-.kc-tr-target { font-size: 24px; font-weight: 900; line-height: 1.4; }
-.kc-tr-back { font-size: 14px; font-weight: 700; color: var(--ink-2); }
-.kc-tr-regions { margin: 0; padding-left: 18px; font-size: 15px; }
+.kc-tr-target { font-size: calc(24px * var(--fs-scale)); font-weight: 900; line-height: 1.4; }
+.kc-tr-back { font-size: calc(14px * var(--fs-scale)); font-weight: 700; color: var(--ink-2); }
+.kc-tr-regions { margin: 0; padding-left: 18px; font-size: calc(15px * var(--fs-scale)); }
 .kc-tr-notes { display: flex; flex-wrap: wrap; gap: 6px; }
 .kc-tr-notes .kc-badge-tag { white-space: normal; text-align: left; line-height: 1.45; }
 .kc-tr-variants { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1.5px solid var(--line); }
@@ -170,23 +170,23 @@
 }
 .kc-icon-btn:hover { border-color: color-mix(in srgb, var(--m-translator) 55%, var(--line)); color: var(--ink); }
 .kc-icon-btn:active { transform: scale(0.95); }
-.kc-tr-variant-target { font-size: 18px; font-weight: 800; line-height: 1.8; }
-.kc-tr-variant-back { font-size: 13px; font-weight: 700; color: var(--ink-2); }
-.kc-tr-variant-note { font-size: 12px; font-weight: 600; color: var(--ink-2); opacity: 0.88; }
+.kc-tr-variant-target { font-size: calc(18px * var(--fs-scale)); font-weight: 800; line-height: 1.8; }
+.kc-tr-variant-back { font-size: var(--fs-meta); font-weight: 700; color: var(--ink-2); }
+.kc-tr-variant-note { font-size: calc(12px * var(--fs-scale)); font-weight: 600; color: var(--ink-2); opacity: 0.88; }
 .kc-tr-bd { padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); border: 1.5px solid var(--accent-border); }
 
 .kc-bd { display: flex; flex-direction: column; gap: 8px; }
 .kc-bd-source { font-size: var(--fs-ja); font-weight: 800; line-height: 1.9; }
 .kc-bd-tokens { display: flex; flex-direction: column; gap: 6px; }
 .kc-bd-token { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
-.kc-bd-surface { font-family: var(--font-ja); font-size: 18px; font-weight: 900; }
-.kc-bd-surface small { font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.kc-bd-surface { font-family: var(--font-ja); font-size: calc(18px * var(--fs-scale)); font-weight: 900; }
+.kc-bd-surface small { font-size: calc(12px * var(--fs-scale)); color: var(--ink-2); font-weight: 700; }
 .kc-bd-meaning { font-weight: 700; }
 .kc-bd-forms { display: inline-flex; gap: 6px; flex-wrap: wrap; }
-.kc-bd-point { font-size: 15px; }
+.kc-bd-point { font-size: calc(15px * var(--fs-scale)); }
 .kc-bd-point b { color: var(--accent); }
-.kc-bd-ex { margin-top: 2px; font-size: 16px; }
-.kc-bd-note { margin: 0; font-size: 14px; color: var(--ink-2); font-weight: 600; }
+.kc-bd-ex { margin-top: 2px; font-size: calc(16px * var(--fs-scale)); }
+.kc-bd-note { margin: 0; font-size: calc(14px * var(--fs-scale)); color: var(--ink-2); font-weight: 600; }
 
 /* ---------- lesson / grading ---------- */
 .kc-step { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: var(--subcard); }
@@ -197,9 +197,9 @@
 .kc-line { display: flex; flex-direction: column; gap: 3px; }
 .kc-line-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .kc-line-ja { font-size: var(--fs-ja); font-weight: 800; line-height: 1.85; }
-.kc-line-zh { font-size: 14px; font-weight: 700; color: var(--ink-2); }
-.kc-gram-point { font-family: var(--font-ja); font-size: 20px; font-weight: 900; }
-.kc-gram-explain { font-size: 15px; font-weight: 600; }
+.kc-line-zh { font-size: calc(14px * var(--fs-scale)); font-weight: 700; color: var(--ink-2); }
+.kc-gram-point { font-family: var(--font-ja); font-size: var(--fs-ja); font-weight: 900; }
+.kc-gram-explain { font-size: calc(15px * var(--fs-scale)); font-weight: 600; }
 .kc-dual { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
 .kc-dual-col { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); }
 .kc-dual-col.is-textbook { border-color: var(--primary-border); }
@@ -314,19 +314,19 @@
 .kc-tr-lex { margin-top: 6px; font-size: 15px; font-weight: 500; line-height: 1.5; }
 
 /* Web typography & density refinement */
-:root[data-platform='web'] .kc-title { font-size: 15px; }
-:root[data-platform='web'] .kc-badge { font-size: 12px; padding: 2px 7px; }
+:root[data-platform='web'] .kc-title { font-size: calc(15px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-badge:not(.k-choice-badge) { font-size: calc(12px * var(--fs-scale)); padding: 2px 7px; }
 :root[data-platform='web'] .kc-btn { min-height: 34px; font-size: 13.5px; }
 :root[data-platform='web'] .kc-cta { min-height: 44px; font-size: 15px; }
-:root[data-platform='web'] .kc-tr-target { font-size: 20px; }
-:root[data-platform='web'] .kc-bd-surface { font-size: 16px; }
-:root[data-platform='web'] .kc-gram-point { font-size: 17.5px; }
-:root[data-platform='web'] .kc-step-title { font-size: 14.5px; }
-:root[data-platform='web'] .kc-grade-badge { font-size: 17px; }
-:root[data-platform='web'] .kc-grade-label { font-size: 15px; }
-:root[data-platform='web'] .kc-grade-v { font-size: 16.5px; }
-:root[data-platform='web'] .kc-dish-name { font-size: 15.5px; }
-:root[data-platform='web'] .kc-dish-price { font-size: 15px; }
+:root[data-platform='web'] .kc-tr-target { font-size: calc(20px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-bd-surface { font-size: calc(16px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-gram-point { font-size: calc(17.5px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-step-title { font-size: calc(14.5px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-grade-badge { font-size: calc(17px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-grade-label { font-size: calc(15px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-grade-v { font-size: calc(16.5px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-dish-name { font-size: calc(15.5px * var(--fs-scale)); }
+:root[data-platform='web'] .kc-dish-price { font-size: calc(15px * var(--fs-scale)); }
 :root[data-platform='web'] .kc-dex-name b { font-size: 19px; }
 :root[data-platform='web'] .kc-mv-name { font-size: 17px; }
 :root[data-platform='web'] .kc-mu-x4 { font-size: 16px; }
