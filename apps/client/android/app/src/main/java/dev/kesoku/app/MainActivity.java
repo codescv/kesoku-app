@@ -8,6 +8,7 @@ import android.view.ActionMode;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -29,6 +30,8 @@ import java.util.Locale;
  * and {@code --safe-bottom} drops to 0 because the navigation bar is covered by the keyboard.
  */
 public class MainActivity extends BridgeActivity {
+    static final int WEBVIEW_TEXT_ZOOM_PERCENT = 100;
+
     private float safeTopDp = 0f;
     private float safeRightDp = 0f;
     private float safeBottomDp = 0f;
@@ -39,7 +42,17 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         CrashLogRecorder.install(getApplicationContext(), KesokuDiagLog.shared());
-        KesokuDiagLog.shared().log("APP", "launch api=" + Build.VERSION.SDK_INT);
+        float initFontScale = getResources().getConfiguration().fontScale;
+        KesokuDiagLog.shared().log(
+            "APP",
+            String.format(
+                Locale.US,
+                "launch api=%d fontScale=%.2f textZoom=%d",
+                Build.VERSION.SDK_INT,
+                initFontScale,
+                WEBVIEW_TEXT_ZOOM_PERCENT
+            )
+        );
         // Local plugins must be registered before super.onCreate() builds the bridge.
         registerPlugin(KesokuSecureStorePlugin.class);
         registerPlugin(KesokuSelectionPlugin.class);
@@ -134,6 +147,7 @@ public class MainActivity extends BridgeActivity {
             });
             WebView webView = getBridge().getWebView();
             if (webView != null) {
+                applyWebViewTypography(webView);
                 if (webView instanceof KesokuWebView) {
                     ((KesokuWebView) webView).setSystemMenuSuppressed(systemMenuSuppressed);
                 }
@@ -158,8 +172,25 @@ public class MainActivity extends BridgeActivity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         applySystemBarAppearance();
+        if (getBridge() != null) {
+            applyWebViewTypography(getBridge().getWebView());
+        }
         if (getWindow() != null) {
             ViewCompat.requestApplyInsets(getWindow().getDecorView());
+        }
+    }
+
+    /**
+     * Lock Chromium WebView's text zoom to 100% so CSS pixel font sizes match iOS WKWebView
+     * regardless of Android's system {@code fontScale}. Calling {@code setTextZoom}
+     * unconditionally marks text zoom as embedder-controlled in Chromium WebView so later
+     * system font scale updates cannot override it.
+     */
+    private void applyWebViewTypography(WebView webView) {
+        if (webView == null) return;
+        WebSettings settings = webView.getSettings();
+        if (settings != null) {
+            settings.setTextZoom(WEBVIEW_TEXT_ZOOM_PERCENT);
         }
     }
 

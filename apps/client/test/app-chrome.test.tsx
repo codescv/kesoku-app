@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { makeEnvelope } from '@kesoku/protocol';
@@ -387,5 +389,29 @@ describe('MemoryPanel (Item 10)', () => {
     expect(text).not.toMatch(/MEMORY_DIR|PINNED/);
     expect(screen.getByText('记忆库')).toBeTruthy();
     expect(screen.getByText('常驻记忆')).toBeTruthy();
+  });
+});
+
+describe('Cross-platform mobile font scaling parity', () => {
+  const clientRoot = resolve(__dirname, '..');
+
+  it('disables heuristic WebView text inflation via CSS text-size-adjust: 100%', () => {
+    const globalCss = readFileSync(resolve(clientRoot, 'src/app/global.css'), 'utf8');
+    expect(globalCss).toMatch(/html\s*\{[^}]*-webkit-text-size-adjust:\s*100%;[^}]*text-size-adjust:\s*100%;/s);
+  });
+
+  it('locks Android WebView textZoom to 100% and handles fontScale configChanges', () => {
+    const mainActivity = readFileSync(
+      resolve(clientRoot, 'android/app/src/main/java/dev/kesoku/app/MainActivity.java'),
+      'utf8',
+    );
+    expect(mainActivity).toContain('static final int WEBVIEW_TEXT_ZOOM_PERCENT = 100;');
+    expect(mainActivity).toContain('settings.setTextZoom(WEBVIEW_TEXT_ZOOM_PERCENT);');
+    expect(mainActivity).not.toContain('getTextZoom() !=');
+    // Must be applied both at initial WebView creation and on configuration changes.
+    expect(mainActivity.match(/applyWebViewTypography\(/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
+
+    const manifest = readFileSync(resolve(clientRoot, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
+    expect(manifest).toMatch(/android:configChanges="[^"]*fontScale[^"]*"/);
   });
 });
