@@ -12,6 +12,7 @@ import { selectHasActiveWorkout, useWorkoutStore } from '../features/workout/sto
 const MODEL_SHORT_LABEL: Record<string, string> = {
   'gemini-4-neon': 'Neon',
   'gemini-4-hydrogen': 'Hydrogen',
+  'gemini-helium': 'Helium',
   'gemini-3.5-flash-lite': 'Lite',
   'gemini-4-carbon': 'Carbon',
   'claude-sonnet-5-5': 'Sonnet',

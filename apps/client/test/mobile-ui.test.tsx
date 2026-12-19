@@ -40,6 +40,8 @@ describe('v0.1.21+ · version & mobile small-screen (< 768px) UI optimizations',
     expect(modelShortLabel(undefined)).toBe('Neon · 低');
     expect(modelShortLabel({ llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true })).toBe('Neon · 低');
     expect(modelShortLabel({ llm: 'gemini', model_name: 'gemini-4-hydrogen', thinking_level: 'minimal', stream: true })).toBe('Hydrogen · 极简');
+    expect(modelShortLabel({ llm: 'gemini', model_name: 'gemini-helium', thinking_level: 'minimal', stream: true })).toBe('Helium · 极简');
+    expect(modelLabel({ llm: 'gemini', model_name: 'gemini-helium', thinking_level: 'low', stream: true })).toBe('Helium · 低');
     expect(modelShortLabel({ llm: 'gemini', model_name: 'gemini-3.5-flash-lite', thinking_level: 'low', stream: true })).toBe('Lite · 低');
     expect(modelShortLabel({ llm: 'gemini', model_name: 'gemini-4-carbon', thinking_level: 'medium', stream: true })).toBe('Carbon · 中');
     expect(modelShortLabel({ llm: 'claude', model_name: 'claude-sonnet-5-5', thinking_level: 'medium', stream: true })).toBe('Sonnet · 中');
