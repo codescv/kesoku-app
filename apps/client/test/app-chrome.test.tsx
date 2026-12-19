@@ -309,6 +309,9 @@ describe('SettingsScreen (Items 1, 9, 10 & v0.1.20 streamline)', () => {
     expect(screen.getByText('记忆策略')).toBeTruthy();
     expect(screen.getByText('模型与思考深度')).toBeTruthy();
     expect(screen.getByText(/Kesoku v0\.1\./)).toBeTruthy();
+    // Memory policy rows live inside the Memory Policy subpage, keeping the root Settings screen compact.
+    expect(document.querySelectorAll('.k-policy-row [data-mode-icon]')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('settings-open-memory'));
     expect(document.querySelectorAll('.k-policy-row [data-mode-icon]')).toHaveLength(8);
     expect(document.querySelector('.k-screen-head')!.textContent).not.toMatch(EMOJI);
     for (const h of document.querySelectorAll('.k-set-card h2')) expect(h.textContent).not.toMatch(EMOJI);
@@ -340,7 +343,8 @@ describe('SettingsScreen (Items 1, 9, 10 & v0.1.20 streamline)', () => {
     act(() => fireEvent.click(options[2]!));
     expect(localStorage.getItem(ICON_STYLE_KEY)).toBe('badge');
     expect(options[2]!.getAttribute('aria-checked')).toBe('true');
-    // Non-preview icons in SettingsScreen follow the new style.
+    // Non-preview icons in SettingsScreen follow the new style (verify inside the Memory Policy subpage).
+    fireEvent.click(screen.getByTestId('settings-open-memory'));
     expect(document.querySelector('.k-policy-row [data-mode-icon]')!.getAttribute('data-icon-style')).toBe('badge');
   });
 

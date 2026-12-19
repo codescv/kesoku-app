@@ -43,7 +43,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.75';
+export const APP_VERSION = '0.1.76';
 
 type Payload = Record<string, unknown>;
 
@@ -194,6 +194,16 @@ function onEnvelope(env: Envelope) {
     case 'memory.policy.updated': {
       const u = p as EngineToClientPayload<'memory.policy.updated'>;
       actions.setPolicies({ policies: u.policies, updated_at: u.updated_at });
+      return;
+    }
+    case 'llm.defaults.updated': {
+      const u = p as EngineToClientPayload<'llm.defaults.updated'>;
+      actions.setEngineModelDefaults(u.default_llm, u.mode_default_llms, {
+        lexicalModel: u.lexical_model,
+        configDefaultModel: u.config_default_llm,
+        configLexicalModel: u.config_lexical_model,
+        configModeDefaultLlms: u.config_mode_default_llms,
+      });
       return;
     }
     case 'persona.updated': {
@@ -347,7 +357,12 @@ export const kesoku = {
     if (props.status === 'fulfilled') actions.setProposals(props.value.proposals);
     if (mdefs.status === 'fulfilled' && mdefs.value) {
       if (mdefs.value.defaults) actions.setModeDefaults(mdefs.value.defaults, true);
-      actions.setEngineModelDefaults(mdefs.value.default_llm, mdefs.value.mode_default_llms);
+      actions.setEngineModelDefaults(mdefs.value.default_llm, mdefs.value.mode_default_llms, {
+        lexicalModel: mdefs.value.lexical_model,
+        configDefaultModel: mdefs.value.config_default_llm,
+        configLexicalModel: mdefs.value.config_lexical_model,
+        configModeDefaultLlms: mdefs.value.config_mode_default_llms,
+      });
       if (mdefs.value.engine_config) actions.setEngineConfig(mdefs.value.engine_config);
     }
   },
@@ -577,9 +592,6 @@ export const kesoku = {
     const wantRole = opts.role ?? getState().ui.draftRole;
     const curRole = getState().sessions[sid]?.role;
     if (wantRole && curRole && wantRole !== curRole) await kesoku.setRole(sid, wantRole).catch(() => actions.toast(t('topbar.switchRoleFailed'), 'error'));
-    const prevLlm = getState().llmOverride[sid] ?? null;
-    const modeLlm = getState().modeDefaultLlms[modeId];
-    if (modeLlm) actions.setLlmOverride(sid, modeLlm);
     let tPrefs: Record<string, unknown> | null = null;
     if (modeId === 'translator') {
       // native ⇄ first foreign language, stored before the launch prompt so the engine formats it with the user's languages.
@@ -600,7 +612,6 @@ export const kesoku = {
       await kesoku
         .rpc('mode.start', { session_id: sid, mode_id: modeId, defer: true, ...(tPrefs ? { prefs: tPrefs } : {}) }, { session_id: sid })
         .catch(() => {
-          if (modeLlm) actions.setLlmOverride(sid, prevLlm);
           actions.toast(t('client.modeSwitchFailed'), 'error');
         });
       return;
@@ -608,7 +619,6 @@ export const kesoku = {
     actions.setUi({ launchpad: false, pendingMode: { sessionId: sid, modeId, at: Date.now() } });
     const typing = actions.startTyping(sid);
     await kesoku.rpc('mode.start', { session_id: sid, mode_id: modeId, ...(tPrefs ? { prefs: tPrefs } : {}) }, { session_id: sid }).catch(() => {
-      if (modeLlm) actions.setLlmOverride(sid, prevLlm);
       actions.clearTyping(sid, typing);
       actions.setUi({ pendingMode: null });
       actions.toast(t('client.modeStartFailed'), 'error');
@@ -655,9 +665,34 @@ export const kesoku = {
     );
     const defaults = res?.defaults ?? {};
     actions.setModeDefaults(defaults, !modeId);
-    actions.setEngineModelDefaults(res?.default_llm, res?.mode_default_llms);
+    actions.setEngineModelDefaults(res?.default_llm, res?.mode_default_llms, {
+      lexicalModel: res?.lexical_model,
+      configDefaultModel: res?.config_default_llm,
+      configLexicalModel: res?.config_lexical_model,
+      configModeDefaultLlms: res?.config_mode_default_llms,
+    });
     if (res?.engine_config) actions.setEngineConfig(res.engine_config);
     return defaults;
+  },
+
+  async setLlmDefaults(patch: {
+    reset?: boolean;
+    default_llm?: LlmOverride | null;
+    lexical_model?: string | null;
+    mode_default_llms?: Record<string, LlmOverride | null>;
+  }): Promise<EngineToClientPayload<'llm.defaults.set.result'>> {
+    const res = await kesoku.rpc<EngineToClientPayload<'llm.defaults.set.result'>>(
+      'llm.defaults.set',
+      patch,
+      { retryOnReconnect: true },
+    );
+    actions.setEngineModelDefaults(res?.default_llm, res?.mode_default_llms, {
+      lexicalModel: res?.lexical_model,
+      configDefaultModel: res?.config_default_llm,
+      configLexicalModel: res?.config_lexical_model,
+      configModeDefaultLlms: res?.config_mode_default_llms,
+    });
+    return res;
   },
 
   async setModeDefaults(modeId: ModeId, prefs: Payload): Promise<Record<string, unknown>> {
@@ -728,13 +763,20 @@ export const kesoku = {
     return res;
   },
 
-  async setModel(sessionId: string | null, o: LlmOverride): Promise<void> {
+  async setModel(sessionId: string | null, o: LlmOverride | null): Promise<boolean> {
     if (!sessionId) {
       actions.setUi({ draftModel: o });
-      return;
+      return true;
     }
+    const prev = getState().llmOverride[sessionId] ?? null;
     actions.setLlmOverride(sessionId, o);
-    await kesoku.rpc('model.set', { session_id: sessionId, llm_override: o }, { session_id: sessionId, retryOnReconnect: true }).catch(() => {});
+    try {
+      await kesoku.rpc('model.set', { session_id: sessionId, llm_override: o }, { session_id: sessionId, retryOnReconnect: true });
+      return true;
+    } catch {
+      actions.setLlmOverride(sessionId, prev);
+      return false;
+    }
   },
 
   async setRole(sessionId: string, role: string): Promise<void> {

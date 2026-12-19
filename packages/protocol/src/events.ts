@@ -114,6 +114,12 @@ export const ClientToEngine = {
   'mode.prefs.set': z.object({ session_id: sid, prefs: z.record(z.unknown()) }),
   'mode.defaults.get': z.object({ mode_id: ModeIdSchema.optional() }),
   'mode.defaults.set': z.object({ mode_id: ModeIdSchema, prefs: z.record(z.unknown()) }),
+  'llm.defaults.set': z.object({
+    reset: z.boolean().optional(),
+    default_llm: LlmOverrideSchema.nullable().optional(),
+    lexical_model: z.string().max(80).nullable().optional(),
+    mode_default_llms: z.record(ModeIdSchema, LlmOverrideSchema.nullable()).optional(),
+  }),
   'character.list': empty,
   'roster.update': z.object({
     session_id: sid,
@@ -416,7 +422,11 @@ export const EngineToClient = {
       origin_channel: z.string().nullable().default('app'),
       llm_override: LlmOverrideSchema.nullable().optional(),
       default_llm: LlmOverrideSchema.nullable().optional(),
+      lexical_model: z.string().max(80).nullable().optional(),
       mode_default_llms: z.record(LlmOverrideSchema).optional(),
+      config_default_llm: LlmOverrideSchema.nullable().optional(),
+      config_lexical_model: z.string().max(80).nullable().optional(),
+      config_mode_default_llms: z.record(LlmOverrideSchema).optional(),
       mode_prefs: z.record(z.unknown()).nullable().optional(),
       pending_proposals: z.array(MemoryProposalSchema).optional(),
     })
@@ -435,11 +445,37 @@ export const EngineToClient = {
     .object({
       defaults: z.record(z.record(z.unknown())),
       default_llm: LlmOverrideSchema.nullable().optional(),
+      lexical_model: z.string().max(80).nullable().optional(),
       mode_default_llms: z.record(LlmOverrideSchema).optional(),
+      config_default_llm: LlmOverrideSchema.nullable().optional(),
+      config_lexical_model: z.string().max(80).nullable().optional(),
+      config_mode_default_llms: z.record(LlmOverrideSchema).optional(),
       engine_config: EngineConfigSchema.optional(),
     })
     .passthrough(),
   'mode.defaults.set.result': z.object({ mode_id: z.string(), prefs: z.record(z.unknown()) }).passthrough(),
+  'llm.defaults.set.result': z
+    .object({
+      default_llm: LlmOverrideSchema.nullable().optional(),
+      lexical_model: z.string().max(80).nullable().optional(),
+      mode_default_llms: z.record(LlmOverrideSchema).optional(),
+      config_default_llm: LlmOverrideSchema.nullable().optional(),
+      config_lexical_model: z.string().max(80).nullable().optional(),
+      config_mode_default_llms: z.record(LlmOverrideSchema).optional(),
+      updated_at: z.number().optional(),
+    })
+    .passthrough(),
+  'llm.defaults.updated': z
+    .object({
+      default_llm: LlmOverrideSchema.nullable().optional(),
+      lexical_model: z.string().max(80).nullable().optional(),
+      mode_default_llms: z.record(LlmOverrideSchema).optional(),
+      config_default_llm: LlmOverrideSchema.nullable().optional(),
+      config_lexical_model: z.string().max(80).nullable().optional(),
+      config_mode_default_llms: z.record(LlmOverrideSchema).optional(),
+      updated_at: z.number().optional(),
+    })
+    .passthrough(),
   'character.list.result': z.object({ characters: z.array(RegisteredCharacterSchema) }).passthrough(),
   'roster.update.result': z.object({ session_id: z.string(), key: z.string(), member: z.record(z.unknown()) }).passthrough(),
   'party.update.result': z

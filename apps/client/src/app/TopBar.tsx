@@ -3,7 +3,7 @@ import { MODEL_CATALOG, THINKING_LEVELS, type LlmOverride, type ModelCatalogEntr
 import { Avatar, Capsule, Sheet, UiIcon, modeMeta, t, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../lib/client';
 import { kvSet } from '../lib/db';
-import { resolveDefaultRole, resolveModelCatalog, resolveThinkingLevels } from '../lib/engineConfig';
+import { findCatalogEntry, resolveDefaultRole, resolveModelCatalog, resolveThinkingLevels } from '../lib/engineConfig';
 import { actions, DEFAULT_SETTINGS, useStore } from '../lib/store';
 import { useAvatarUrl } from '../features/persona/avatar';
 import { fallbackRoleId, roleAvatarRef, roleFallbackName, sortRoles } from '../features/persona/model';
@@ -28,11 +28,6 @@ export function thinkingLevelShortLabel(level: ThinkingLevel): string {
   return t(`thinking.short.${level}`);
 }
 
-function findCatalogEntry(modelName: string | undefined, catalog?: readonly ModelCatalogEntry[]): ModelCatalogEntry | undefined {
-  if (!modelName) return undefined;
-  return catalog?.find((x) => x.model_name === modelName) ?? MODEL_CATALOG.find((x) => x.model_name === modelName);
-}
-
 export function modelLabel(o: LlmOverride | null | undefined, catalog?: readonly ModelCatalogEntry[]): string {
   const m = findCatalogEntry(o?.model_name, catalog);
   const name = m?.label ?? (o?.model_name || 'Neon');
@@ -48,17 +43,23 @@ export function modelShortLabel(o: LlmOverride | null | undefined, catalog?: rea
   return `${shortModel} · ${shortLevel}`;
 }
 
-export function ModelCapsule({ sessionId }: { sessionId: string | null }) {
+export function ModelCapsule({ sessionId, modeId }: { sessionId: string | null; modeId?: ModeId }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
   const override = useStore((s) => (sessionId ? s.llmOverride[sessionId] : null));
+  const sessionMode = useStore((s) => (sessionId ? s.sessions[sessionId]?.mode_id : undefined));
+  const pending = useStore((s) => s.ui.pendingMode);
   const draftModel = useStore((s) => s.ui.draftModel);
   const engineDefault = useStore((s) => s.engineDefaultModel);
+  const modeDefaultLlms = useStore((s) => s.modeDefaultLlms);
   const engineConfig = useStore((s) => s.engineConfig);
   const catalog = resolveModelCatalog(engineConfig);
+  const effectiveMode = (pending && pending.sessionId === sessionId ? pending.modeId : (modeId ?? sessionMode ?? 'chat')) as ModeId;
+  const modeDefault = effectiveMode ? modeDefaultLlms[effectiveMode] : undefined;
   const cur = sessionId
-    ? (override ?? engineDefault ?? DEFAULT_SETTINGS.defaultModel)
-    : (draftModel ?? engineDefault ?? DEFAULT_SETTINGS.defaultModel);
+    ? (override ?? modeDefault ?? engineDefault ?? DEFAULT_SETTINGS.defaultModel)
+    : (draftModel ?? modeDefault ?? engineDefault ?? DEFAULT_SETTINGS.defaultModel);
+  const hasExplicitOverride = sessionId ? Boolean(override) : Boolean(draftModel);
   return (
     <>
       <Capsule className="k-model-capsule" onClick={() => setOpen(true)} label={tr('topbar.modelCapsuleAria')}>
@@ -115,6 +116,22 @@ export function ModelCapsule({ sessionId }: { sessionId: string | null }) {
             );
           })}
         </div>
+        {hasExplicitOverride && (
+          <div className="k-model-sheet-foot">
+            <button
+              type="button"
+              className="k-btn k-btn-ghost k-btn-sm k-btn-block"
+              data-testid="model-follow-default-btn"
+              onClick={async () => {
+                setOpen(false);
+                const ok = await kesoku.setModel(sessionId, null);
+                actions.toast(ok ? tr('settings.followSessionDefault') : tr('settings.modelSaveFailed'), ok ? 'info' : 'error');
+              }}
+            >
+              {tr('settings.followSessionDefault')}
+            </button>
+          </div>
+        )}
       </Sheet>
     </>
   );
@@ -246,7 +263,7 @@ export function TopBar({ sessionId, modeId, nestedTitle, onMenu, showMenu }: { s
           <span className="k-topbar-workout-dot" aria-hidden />
         </button>
       )}
-      <ModelCapsule sessionId={sessionId} />
+      <ModelCapsule sessionId={sessionId} modeId={modeId} />
     </header>
   );
 }

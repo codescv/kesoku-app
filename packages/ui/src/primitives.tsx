@@ -63,6 +63,7 @@ export function Segmented<T extends string>({
   ariaLabel,
   color,
   size = 'md',
+  disabled = false,
 }: {
   options: SegmentOption<T>[];
   value: T | undefined;
@@ -70,17 +71,27 @@ export function Segmented<T extends string>({
   ariaLabel?: string;
   color?: string;
   size?: 'sm' | 'md';
+  disabled?: boolean;
 }) {
   return (
-    <div className={`k-seg k-seg-${size}`} role="radiogroup" aria-label={ariaLabel} style={color ? ({ '--seg-color': color } as CSSProperties) : undefined}>
+    <div
+      className={`k-seg k-seg-${size}` + (disabled ? ' is-disabled' : '')}
+      role="radiogroup"
+      aria-label={ariaLabel}
+      aria-disabled={disabled || undefined}
+      style={color ? ({ '--seg-color': color } as CSSProperties) : undefined}
+    >
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
+          disabled={disabled}
           aria-checked={value === o.value}
           className={'k-seg-item' + (value === o.value ? ' is-on' : '')}
-          onClick={() => onChange(o.value)}
+          onClick={() => {
+            if (!disabled) onChange(o.value);
+          }}
         >
           {o.label}
         </button>
