@@ -24,7 +24,15 @@ import {
   onApkDownloadProgress,
   onApkInstallResumed,
 } from '../../native/updater';
-import { actions, DEFAULT_SETTINGS, useStore, type Settings } from '../../lib/store';
+import {
+  actions,
+  DEFAULT_SETTINGS,
+  FONT_SIZE_SCALE_PERCENT,
+  normalizeFontSize,
+  useStore,
+  type FontSizeSetting,
+  type Settings,
+} from '../../lib/store';
 import { modelLabel } from '../../app/TopBar';
 import { kvSet } from '../../lib/db';
 import { MAX_MEDIA_CACHE_BYTES, clearMediaCache, getMediaCacheStats, type MediaCacheStats } from '../../lib/mediaCache';
@@ -763,18 +771,35 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               ]}
             />
           </div>
-          <div className="k-kv">
-            <span>{tr('settings.fontSize')}</span>
-            <Segmented
+          <div className="k-kv k-kv-stack k-fontsize-row" data-testid="settings-fontsize-row">
+            <div className="k-fontsize-head">
+              <span>{tr('settings.fontSize')}</span>
+              <span className="k-fontsize-pct" data-testid="settings-fontsize-pct">
+                {FONT_SIZE_SCALE_PERCENT[normalizeFontSize(settings.fontSize)]}%
+              </span>
+            </div>
+            <Segmented<FontSizeSetting>
               ariaLabel={tr('settings.fontSize')}
               size="sm"
-              value={settings.fontSize}
+              value={normalizeFontSize(settings.fontSize)}
               onChange={(v) => save({ fontSize: v })}
               options={[
+                { value: 'xs', label: tr('settings.fontXs') },
+                { value: 'small', label: tr('settings.fontSmall') },
                 { value: 'standard', label: tr('settings.fontStandard') },
                 { value: 'large', label: tr('settings.fontLarge') },
+                { value: 'xl', label: tr('settings.fontXl') },
               ]}
             />
+            <div className="k-fontsize-preview" data-testid="settings-fontsize-preview" aria-hidden="true">
+              <div className="k-fontsize-preview-body">{tr('settings.fontPreviewBody')}</div>
+              <div className="k-choice has-sub k-fontsize-preview-choice">
+                <span className="k-choice-body">
+                  <span className="k-choice-title">{tr('settings.fontPreviewChoice')}</span>
+                  <span className="k-choice-sub">{tr('settings.fontPreviewChoiceSub')}</span>
+                </span>
+              </div>
+            </div>
           </div>
           <div className="k-kv" data-testid="settings-galgame-height-row">
             <span>{tr('settings.galgameBoxHeight')}</span>

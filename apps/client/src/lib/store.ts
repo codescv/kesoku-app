@@ -45,10 +45,28 @@ export interface AvatarJob {
   startedAt: number;
 }
 
+export type FontSizeSetting = 'xs' | 'small' | 'standard' | 'large' | 'xl';
+
+export const FONT_SIZE_OPTIONS: readonly FontSizeSetting[] = ['xs', 'small', 'standard', 'large', 'xl'] as const;
+
+export const FONT_SIZE_SCALE_PERCENT: Record<FontSizeSetting, number> = {
+  xs: 82,
+  small: 90,
+  standard: 100,
+  large: 112,
+  xl: 124,
+};
+
+export function normalizeFontSize(value: unknown): FontSizeSetting {
+  return typeof value === 'string' && (FONT_SIZE_OPTIONS as readonly string[]).includes(value)
+    ? (value as FontSizeSetting)
+    : 'standard';
+}
+
 export interface Settings {
   language: LanguageSetting;
   theme: 'system' | 'light' | 'dark';
-  fontSize: 'standard' | 'large';
+  fontSize: FontSizeSetting;
   allChannels: boolean;
   ttsEngine: 'native' | 'server';
   defaultModel: LlmOverride;
@@ -421,7 +439,10 @@ export const actions = {
     });
   },
   setSettings(patch: Partial<Settings>) {
-    set((s) => ({ settings: { ...s.settings, ...patch } }));
+    set((s) => {
+      const merged = { ...s.settings, ...patch };
+      return { settings: { ...merged, fontSize: normalizeFontSize(merged.fontSize) } };
+    });
     if (patch.language !== undefined) setUiLanguage(patch.language);
   },
   setSessions(list: SessionSummary[], replace = false) {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getUiLocale, refreshSystemLanguage, setUiLanguage, t } from '@kesoku/ui';
 import { kesoku } from '../lib/client';
-import { actions, DEFAULT_SETTINGS, useStore, type Screen, type Settings } from '../lib/store';
+import { actions, DEFAULT_SETTINGS, normalizeFontSize, useStore, type Screen, type Settings } from '../lib/store';
 import { getAuthInfo, hasCredentials } from '../lib/auth';
 import { getHostBridge } from '../lib/hostBridge';
 import { db, kvGet, kvSet, loadMessages, purgeSessionFromDb, reconcileSessionsInDb } from '../lib/db';
@@ -53,7 +53,7 @@ function useTheme() {
     document.documentElement.dataset.platform = getPlatform();
   }, []);
   useEffect(() => {
-    document.documentElement.dataset.fontsize = fontSize;
+    document.documentElement.dataset.fontsize = normalizeFontSize(fontSize);
   }, [fontSize]);
   useEffect(() => {
     applyThemeChrome(theme);

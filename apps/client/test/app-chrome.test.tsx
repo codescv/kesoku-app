@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { makeEnvelope } from '@kesoku/protocol';
 import { ICON_STYLE_KEY } from '@kesoku/ui';
-import { initialState, actions, useStore } from '../src/lib/store';
+import { FONT_SIZE_OPTIONS, FONT_SIZE_SCALE_PERCENT, initialState, actions, normalizeFontSize, useStore } from '../src/lib/store';
 import { kvGet } from '../src/lib/db';
 import { __test, kesoku } from '../src/lib/client';
 import type { KesokuSocket } from '../src/lib/ws';
@@ -413,5 +413,55 @@ describe('Cross-platform mobile font scaling parity', () => {
 
     const manifest = readFileSync(resolve(clientRoot, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
     expect(manifest).toMatch(/android:configChanges="[^"]*fontScale[^"]*"/);
+  });
+
+  it('defines 5 font size tiers in tokens.css and scales choices + subtitles proportionally in global.css', () => {
+    const tokensCss = readFileSync(resolve(clientRoot, '../../packages/ui/src/tokens.css'), 'utf8');
+    for (const tier of FONT_SIZE_OPTIONS) {
+      expect(tokensCss).toContain(`:root[data-fontsize='${tier}']`);
+    }
+    expect(tokensCss).toContain('--fs-body: calc(var(--fs-body-base) * var(--fs-scale));');
+    expect(tokensCss).toContain('--fs-choice: calc(var(--fs-choice-base) * var(--fs-scale));');
+    expect(tokensCss).toContain('--fs-choice-sub: calc(var(--fs-choice-sub-base) * var(--fs-scale));');
+
+    const globalCss = readFileSync(resolve(clientRoot, 'src/app/global.css'), 'utf8');
+    expect(globalCss).toMatch(/\.k-choice\s*\{[^}]*font-size:\s*var\(--fs-choice\);/);
+    expect(globalCss).toMatch(/\.k-choice-sub\s*\{[^}]*font-size:\s*var\(--fs-choice-sub\);/);
+    expect(globalCss).toMatch(/\.k-q-group-label\s*\{[^}]*font-size:\s*var\(--fs-meta\);/);
+  });
+
+  it('lets users switch across all 5 font size tiers in SettingsScreen with live scale percentage and preview', async () => {
+    fakeSocket({ 'device.list': { devices: [] } });
+    render(<SettingsScreen onClose={() => {}} />);
+    const row = screen.getByTestId('settings-fontsize-row');
+    const radios = within(row).getAllByRole('radio');
+    expect(radios).toHaveLength(5);
+    expect(screen.getByTestId('settings-fontsize-pct').textContent).toBe('100%');
+    expect(screen.getByTestId('settings-fontsize-preview')).toBeTruthy();
+
+    for (let i = 0; i < FONT_SIZE_OPTIONS.length; i++) {
+      const tier = FONT_SIZE_OPTIONS[i]!;
+      fireEvent.click(radios[i]!);
+      expect(useStore.getState().settings.fontSize).toBe(tier);
+      expect(radios[i]!.getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByTestId('settings-fontsize-pct').textContent).toBe(`${FONT_SIZE_SCALE_PERCENT[tier]}%`);
+    }
+  });
+
+  it('normalizes legacy and invalid fontSize values safely', () => {
+    expect(normalizeFontSize('xs')).toBe('xs');
+    expect(normalizeFontSize('small')).toBe('small');
+    expect(normalizeFontSize('standard')).toBe('standard');
+    expect(normalizeFontSize('large')).toBe('large');
+    expect(normalizeFontSize('xl')).toBe('xl');
+    expect(normalizeFontSize('huge')).toBe('standard');
+    expect(normalizeFontSize(undefined)).toBe('standard');
+
+    actions.setSettings({ fontSize: 'bogus' as never });
+    expect(useStore.getState().settings.fontSize).toBe('standard');
+
+    actions.setSettings({ fontSize: 'xl' });
+    actions.setSettings({ fontSize: undefined });
+    expect(useStore.getState().settings.fontSize).toBe('standard');
   });
 });

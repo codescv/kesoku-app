@@ -360,7 +360,7 @@ describe('v0.1.21+ · version & mobile small-screen (< 768px) UI optimizations',
   it('global.css aligns .k-composer-input height and border-radius with .k-composer-btn on desktop and mobile', () => {
     const globalCss = readFileSync(resolve(__dirname, '../src/app/global.css'), 'utf8');
     expect(globalCss).toContain('height: 52px; min-height: 52px; max-height: 160px; resize: none; padding: 12px 16px; border-radius: 16px;');
-    expect(globalCss).toContain('.k-composer-input { height: 44px; min-height: 44px; padding: 9.5px 13px; border-radius: 14px; font-size: 16px; line-height: 22px; }');
+    expect(globalCss).toContain('.k-composer-input { height: 44px; min-height: 44px; padding: 9.5px 13px; border-radius: 14px; font-size: max(16px, calc(16px * var(--fs-chrome-scale))); line-height: 22px; }');
   });
 });
 
@@ -440,8 +440,8 @@ describe('v0.1.27 · TopBar declutter, pinned Notes polish & inline 角色与形
 
     const mobileBlock = globalCss.slice(globalCss.indexOf('@media (max-width: 767px)'));
     expect(mobileBlock).toContain('.k-topbar { --topbar-ctrl-h: 38px; height: 50px; padding: 0 10px; gap: 6px; }');
-    expect(mobileBlock).toContain('.k-topbar .k-role-capsule { padding: 0 10px 0 5px; gap: 6px; font-size: 14px; }');
-    expect(mobileBlock).toContain('.k-topbar .k-model-capsule { padding: 0 10px; font-size: 13px; }');
+    expect(mobileBlock).toContain('.k-topbar .k-role-capsule { padding: 0 10px 0 5px; gap: 6px; font-size: calc(14px * var(--fs-chrome-scale)); }');
+    expect(mobileBlock).toContain('.k-topbar .k-model-capsule { padding: 0 10px; font-size: calc(13px * var(--fs-chrome-scale)); }');
 
     // No stale mismatched heights on TopBar capsules
     expect(globalCss).not.toMatch(/\.k-model-capsule\s*\{[^}]*min-height:\s*(?:36|40)px/);

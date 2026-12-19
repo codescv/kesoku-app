@@ -119,12 +119,28 @@
   --font-ja: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', var(--font-sans);
   --font-mono: 'JetBrains Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', ui-monospace, monospace;
 
-  --fs-body: 17px;
+  /* Font size scale factor driven by Settings -> Font Size (xs / small / standard / large / xl). */
+  --fs-scale: 1;
+  --fs-chrome-scale: 1;
+
+  --fs-body-base: 17px;
+  --fs-ja-base: 20px;
+  --fs-rt-base: 11px;
+  --fs-capsule-base: 15px;
+  --fs-show-base: 34px;
+  --fs-choice-base: 16px;
+  --fs-choice-sub-base: 12.5px;
+  --fs-meta-base: 13px;
+
+  --fs-body: calc(var(--fs-body-base) * var(--fs-scale));
   --lh-body: 1.55;
-  --fs-ja: 20px;
-  --fs-rt: 11px;
-  --fs-capsule: 15px;
-  --fs-show: 34px;
+  --fs-ja: calc(var(--fs-ja-base) * var(--fs-scale));
+  --fs-rt: calc(var(--fs-rt-base) * var(--fs-scale));
+  --fs-capsule: calc(var(--fs-capsule-base) * var(--fs-chrome-scale));
+  --fs-show: calc(var(--fs-show-base) * var(--fs-scale));
+  --fs-choice: calc(var(--fs-choice-base) * var(--fs-scale));
+  --fs-choice-sub: calc(var(--fs-choice-sub-base) * var(--fs-scale));
+  --fs-meta: calc(var(--fs-meta-base) * var(--fs-scale));
 
   --r-sm: 10px;
   --r-md: 16px;
@@ -139,25 +155,41 @@
   --safe-r: max(env(safe-area-inset-right, 0px), var(--safe-right, 0px));
 }
 
+:root[data-fontsize='xs'] {
+  --fs-scale: 0.82;
+  --fs-chrome-scale: 0.88;
+}
+
+:root[data-fontsize='small'] {
+  --fs-scale: 0.9;
+  --fs-chrome-scale: 0.93;
+}
+
+:root[data-fontsize='standard'] {
+  --fs-scale: 1;
+  --fs-chrome-scale: 1;
+}
+
 :root[data-fontsize='large'] {
-  --fs-body: 19px;
-  --fs-ja: 23px;
-  --fs-rt: 12px;
+  --fs-scale: 1.12;
+  --fs-chrome-scale: 1.06;
+}
+
+:root[data-fontsize='xl'] {
+  --fs-scale: 1.24;
+  --fs-chrome-scale: 1.1;
 }
 
 /* Web typography & control scale (keeps native mobile iOS/Android unchanged). */
 :root[data-platform='web'] {
-  --fs-body: 14.5px;
+  --fs-body-base: 14.5px;
   --lh-body: 1.55;
-  --fs-ja: 17px;
-  --fs-rt: 10px;
-  --fs-capsule: 13.5px;
-  --fs-show: 28px;
+  --fs-ja-base: 17px;
+  --fs-rt-base: 10px;
+  --fs-capsule-base: 13.5px;
+  --fs-show-base: 28px;
+  --fs-choice-base: 14px;
+  --fs-choice-sub-base: 12px;
+  --fs-meta-base: 12.5px;
   --hit: 38px;
-}
-
-:root[data-platform='web'][data-fontsize='large'] {
-  --fs-body: 16.5px;
-  --fs-ja: 19.5px;
-  --fs-rt: 11px;
 }
