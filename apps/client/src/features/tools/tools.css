@@ -14,10 +14,10 @@
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  padding: 18px 16px calc(28px + var(--safe-b));
+  padding: 10px var(--k-gutter) calc(18px + var(--safe-b));
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--k-section-gap);
 }
 
 .k-tools-active-banner {
@@ -73,12 +73,12 @@
 .k-tools-section {
   background: var(--card);
   border: 1.5px solid var(--line);
-  border-radius: 22px;
-  padding: 16px 12px 20px;
+  border-radius: 18px;
+  padding: 12px 10px 14px;
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .k-tools-section-title {
@@ -93,13 +93,13 @@
 .k-tools-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 8px;
+  gap: 10px 6px;
 }
 
 @media (min-width: 540px) {
   .k-tools-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 18px 12px;
+    gap: 12px 10px;
   }
 }
 

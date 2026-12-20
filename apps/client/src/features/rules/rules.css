@@ -4,21 +4,21 @@
 .kr-sec {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 6px;
+  padding: 10px 12px;
   border-radius: var(--r-md);
   background: var(--subcard);
   border: 1px solid var(--line);
   min-width: 0;
 }
 .kr-sec-embedded {
-  margin: 12px 14px 14px;
+  margin: 10px var(--k-gutter) var(--k-gutter);
 }
 .k-col-right > .kr-sec-embedded:first-child {
-  margin-top: calc(14px + var(--safe-t));
+  margin-top: calc(var(--k-gutter) + var(--safe-t));
 }
 .k-col-right > .km-panel + .kr-sec-embedded {
-  margin: 4px 16px 16px;
+  margin: 4px var(--k-gutter) var(--k-gutter);
 }
 .kr-sec-head {
   display: flex;
@@ -253,8 +253,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 10px var(--k-gutter);
   border-bottom: 1px solid var(--line);
   flex-shrink: 0;
   min-width: 0;
@@ -319,10 +319,10 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 14px 16px 18px;
+  padding: 10px var(--k-gutter) 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--k-section-gap);
 }
 
 .kr-hint {
@@ -416,11 +416,11 @@
 .kr-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .kr-empty {
-  padding: 16px 14px;
+  padding: 12px;
   border-radius: 14px;
   background: var(--subcard);
   border: 1px dashed var(--line-strong);
@@ -432,8 +432,8 @@
 .kr-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 13px;
+  gap: 6px;
+  padding: 10px 11px;
   border-radius: 14px;
   background: var(--subcard);
   border: 1.5px solid var(--line);
@@ -524,8 +524,8 @@
 .kr-add-box {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 12px 13px;
+  gap: 7px;
+  padding: 10px 11px;
   border-radius: 14px;
   background: var(--subcard);
   border: 1.5px dashed var(--line-strong);
