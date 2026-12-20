@@ -68,10 +68,10 @@ button.k-pill { cursor: pointer; min-height: 36px; }
 .k-sheet-full { height: min(88vh, calc(100vh - var(--safe-t) - 12px)); height: min(88dvh, calc(100dvh - var(--safe-t) - 12px)); }
 .k-sheet-grip-area { display: grid; place-items: center; height: 24px; flex: none; touch-action: none; cursor: grab; }
 .k-sheet-grip { width: 44px; height: 5px; border-radius: 3px; background: var(--line-strong); }
-.k-sheet-head { display: flex; align-items: center; gap: 10px; padding: 4px 16px 10px; flex: none; touch-action: none; }
+.k-sheet-head { display: flex; align-items: center; gap: 8px; padding: 4px var(--k-gutter) 6px; flex: none; touch-action: none; }
 .k-sheet-head .k-icon-btn { touch-action: manipulation; }
 .k-sheet-title { flex: 1; font-size: 18px; font-weight: 800; }
-.k-sheet-body { overflow-y: auto; padding: 4px 18px 18px; flex: 1 1 auto; min-height: 0; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.k-sheet-body { overflow-y: auto; padding: 4px var(--k-gutter) 12px; flex: 1 1 auto; min-height: 0; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 @media (min-width: 1024px) {
   .k-sheet-root { align-items: center; }
   .k-sheet { border-radius: 24px; border-bottom: 1.5px solid var(--line); }

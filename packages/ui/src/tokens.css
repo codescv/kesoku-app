@@ -149,10 +149,23 @@
 
   --hit: 44px;
 
+  /* Shared layout spacing rhythm: outer gutter → section gap → card padding → inner stack/inline gaps. */
+  --k-gutter: 12px;
+  --k-section-gap: 10px;
+  --k-card-pad: 10px;
+  --k-stack-gap: 8px;
+  --k-inline-gap: 6px;
+
   --safe-t: max(env(safe-area-inset-top, 0px), var(--safe-top, 0px));
   --safe-b: max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px));
   --safe-l: max(env(safe-area-inset-left, 0px), var(--safe-left, 0px));
   --safe-r: max(env(safe-area-inset-right, 0px), var(--safe-right, 0px));
+}
+
+@media (max-width: 767px) {
+  :root {
+    --k-gutter: 10px;
+  }
 }
 
 :root[data-fontsize='xs'] {

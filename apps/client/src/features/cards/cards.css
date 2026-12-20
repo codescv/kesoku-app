@@ -2,10 +2,10 @@
    Tokens only (packages/ui/src/tokens.css) so light & dark both work. */
 
 .kc-card {
-  --kc-pad: 14px;
+  --kc-pad: var(--k-card-pad);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--k-stack-gap);
   padding: var(--kc-pad);
   border-radius: var(--r-md);
   background: var(--card);
@@ -98,16 +98,16 @@
 
 /* ---------- order / direction show cards (persona-free) ---------- */
 .kc-showcard { background: var(--card); }
-.kc-show { display: flex; flex-direction: column; gap: 12px; }
+.kc-show { display: flex; flex-direction: column; gap: 10px; }
 .kc-show-banner {
-  display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 14px;
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 14px;
   background: var(--warn-soft); border: 2px solid var(--warn-border);
 }
 .kc-show-headline { font-family: var(--font-ja); font-size: 26px; font-weight: 900; line-height: 1.3; color: var(--ink); }
 .kc-show-allergy { font-family: var(--font-ja); font-size: 24px; font-weight: 900; line-height: 1.35; color: var(--warn); }
 .kc-show-zh { font-size: 14px; font-weight: 700; color: var(--ink-2); }
-.kc-show-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.kc-show-item { padding: 12px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--card); display: flex; flex-direction: column; gap: 8px; }
+.kc-show-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.kc-show-item { padding: 10px 12px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--card); display: flex; flex-direction: column; gap: 6px; }
 .kc-show-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .kc-show-name { font-family: var(--font-ja); font-size: 28px; font-weight: 900; line-height: 1.25; }
 .kc-show-qty { font-size: 30px; font-weight: 900; color: var(--primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -150,16 +150,16 @@
 
 /* ---------- translation / breakdown ---------- */
 .kc-translation { border: 2px solid color-mix(in srgb, var(--m-translator) 55%, var(--line)); }
-.kc-tr-source { font-size: var(--fs-ja); font-weight: 800; line-height: 1.9; padding-bottom: 10px; border-bottom: 1.5px solid var(--line); }
+.kc-tr-source { font-size: var(--fs-ja); font-weight: 800; line-height: 1.9; padding-bottom: 8px; border-bottom: 1.5px solid var(--line); }
 .kc-tr-target { font-size: calc(24px * var(--fs-scale)); font-weight: 900; line-height: 1.4; }
 .kc-tr-back { font-size: calc(14px * var(--fs-scale)); font-weight: 700; color: var(--ink-2); }
 .kc-tr-regions { margin: 0; padding-left: 18px; font-size: calc(15px * var(--fs-scale)); }
 .kc-tr-notes { display: flex; flex-wrap: wrap; gap: 6px; }
 .kc-tr-notes .kc-badge-tag { white-space: normal; text-align: left; line-height: 1.45; }
-.kc-tr-variants { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1.5px solid var(--line); }
+.kc-tr-variants { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1.5px solid var(--line); }
 .kc-tr-variants-head { font-size: 12px; font-weight: 800; color: var(--ink-2); letter-spacing: 0.04em; }
-.kc-tr-variants-list { display: flex; flex-direction: column; gap: 8px; }
-.kc-tr-variant { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px; border-radius: 12px; background: var(--subcard); border: 1px solid var(--line); }
+.kc-tr-variants-list { display: flex; flex-direction: column; gap: 6px; }
+.kc-tr-variant { display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border-radius: 12px; background: var(--subcard); border: 1px solid var(--line); }
 .kc-tr-variant-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .kc-tr-variant-label { font-size: 12px; }
 .kc-tr-variant-acts { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
@@ -173,7 +173,7 @@
 .kc-tr-variant-target { font-size: calc(18px * var(--fs-scale)); font-weight: 800; line-height: 1.8; }
 .kc-tr-variant-back { font-size: var(--fs-meta); font-weight: 700; color: var(--ink-2); }
 .kc-tr-variant-note { font-size: calc(12px * var(--fs-scale)); font-weight: 600; color: var(--ink-2); opacity: 0.88; }
-.kc-tr-bd { padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); border: 1.5px solid var(--accent-border); }
+.kc-tr-bd { padding: 8px 10px; border-radius: 12px; background: var(--accent-soft); border: 1.5px solid var(--accent-border); }
 
 .kc-bd { display: flex; flex-direction: column; gap: 8px; }
 .kc-bd-source { font-size: var(--fs-ja); font-weight: 800; line-height: 1.9; }
@@ -189,7 +189,7 @@
 .kc-bd-note { margin: 0; font-size: calc(14px * var(--fs-scale)); color: var(--ink-2); font-weight: 600; }
 
 /* ---------- lesson / grading ---------- */
-.kc-step { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 14px; background: var(--subcard); }
+.kc-step { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 14px; background: var(--subcard); }
 .kc-step-danger { background: var(--danger-soft); }
 .kc-step-title { display: flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 900; color: var(--mode); }
 .kc-step-danger .kc-step-title { color: var(--danger); }
@@ -201,7 +201,7 @@
 .kc-gram-point { font-family: var(--font-ja); font-size: var(--fs-ja); font-weight: 900; }
 .kc-gram-explain { font-size: calc(15px * var(--fs-scale)); font-weight: 600; }
 .kc-dual { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
-.kc-dual-col { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); }
+.kc-dual-col { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); }
 .kc-dual-col.is-textbook { border-color: var(--primary-border); }
 .kc-dual-col.is-native { border-color: var(--warn-border); background: color-mix(in srgb, var(--warn-soft) 60%, var(--card)); }
 .kc-dual-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; font-weight: 900; }
@@ -223,7 +223,7 @@
 .kc-grade-v { font-family: var(--font-ja); font-size: 19px; font-weight: 800; }
 .kc-diff-del { background: var(--danger-soft); color: var(--danger); text-decoration: line-through; text-decoration-thickness: 2px; border-radius: 3px; }
 .kc-diff-ins { background: var(--ok-soft); color: var(--ok); text-decoration: none; border-radius: 3px; box-shadow: inset 0 -2px 0 var(--ok); }
-.kc-grade-up { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--warn-soft); border: 1.5px solid var(--warn-border); }
+.kc-grade-up { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 12px; background: var(--warn-soft); border: 1.5px solid var(--warn-border); }
 .kc-grade-up-head { font-size: 14px; font-weight: 900; color: var(--warn); }
 .kc-notes { margin: 0; padding-left: 18px; font-size: 14px; font-weight: 600; }
 .kc-grade-img { position: relative; padding: 0; border: 0; border-radius: 14px; overflow: hidden; cursor: zoom-in; background: var(--subcard); min-height: 120px; }

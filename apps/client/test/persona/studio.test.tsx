@@ -548,8 +548,8 @@ describe('PersonaStudio · inline secondary screen (v0.1.27)', () => {
     expect(personaCss).not.toMatch(/\.ps-root[^{]*\{[^}]*position:\s*fixed/);
   });
 
-  it('.ps-top header height matches .k-screen-head / .k-topbar (62px, 50px on mobile)', () => {
-    expect(cssRule(personaCss, '.ps-top')).toContain('min-height: 62px;');
+  it('.ps-top header height matches .k-screen-head / .k-topbar (54px, 50px on mobile)', () => {
+    expect(cssRule(personaCss, '.ps-top')).toContain('min-height: 54px;');
     const mobile = personaCss.slice(personaCss.indexOf('@media (max-width: 767px)'));
     expect(mobile).toMatch(/\.ps-top \{[^}]*min-height: 50px;/);
   });

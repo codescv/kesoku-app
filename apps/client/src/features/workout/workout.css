@@ -192,8 +192,8 @@
 }
 
 .k-wk-notice-card {
-  margin: 10px 12px 0;
-  padding: 12px 14px;
+  margin: 8px var(--k-gutter) 0;
+  padding: 10px 12px;
   border-radius: 16px;
   border: 1.5px solid var(--primary-border);
   background: var(--primary-soft);
@@ -201,7 +201,7 @@
   flex-direction: column;
   gap: 6px;
   max-width: 720px;
-  width: calc(100% - 24px);
+  width: calc(100% - var(--k-gutter) * 2);
   align-self: center;
   flex-shrink: 0;
 }
@@ -243,15 +243,15 @@
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  padding: 12px 12px 16px;
+  padding: 10px var(--k-gutter) 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .k-wk-home {
-  padding-bottom: calc(24px + var(--safe-b));
-  gap: 16px;
+  padding-bottom: calc(18px + var(--safe-b));
+  gap: 12px;
 }
 
 .k-wk-empty-stage {
@@ -292,8 +292,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 50px;
-  padding: 10px 12px;
+  min-height: 46px;
+  padding: 8px 10px;
   cursor: pointer;
   touch-action: manipulation;
   user-select: none;
@@ -348,11 +348,11 @@
 }
 
 .k-wk-card.is-active {
-  padding: 12px;
+  padding: 10px;
   border-color: var(--primary-border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .k-wk-card-head {
@@ -861,14 +861,14 @@
 .k-wk-recent-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .k-wk-recent-card {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-radius: 16px;
   border: 1.5px solid var(--line);
   background: var(--card);
