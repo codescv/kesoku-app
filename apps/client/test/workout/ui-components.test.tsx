@@ -259,9 +259,17 @@ describe('Tools hub, SessionPanel foot, TopBar active indicator & return paths',
     render(<Shell />);
     expect(screen.getByTestId('tools-panel')).toBeTruthy();
     expect(screen.getByTestId('tool-tile-workout')).toBeTruthy();
+    expect(screen.getByTestId('tool-tile-diary')).toBeTruthy();
     expect(screen.getByTestId('tool-tile-notes')).toBeTruthy();
     expect(screen.getByTestId('tool-tile-files')).toBeTruthy();
     expect(screen.getByTestId('tool-workout-active-badge')).toBeTruthy();
+
+    // Open Diary from Tools -> back goes to Tools
+    fireEvent.click(screen.getByTestId('tool-tile-diary'));
+    expect(useStore.getState().ui.screen).toBe('diary');
+    expect(useStore.getState().ui.toolReturnScreen).toBe('tools');
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(useStore.getState().ui.screen).toBe('tools');
 
     // Open Workout from Tools -> back goes to Tools
     fireEvent.click(screen.getByTestId('tool-tile-workout'));

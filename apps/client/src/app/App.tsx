@@ -87,7 +87,7 @@ function useLanguage() {
   }, [language]);
 }
 
-const RESTORABLE_SCREENS = new Set<Screen>(['chat', 'tools', 'workout', 'notes', 'files', 'memory', 'studio', 'settings']);
+const RESTORABLE_SCREENS = new Set<Screen>(['chat', 'tools', 'workout', 'diary', 'notes', 'files', 'memory', 'studio', 'settings']);
 
 async function restoreLocal() {
   const settings = await kvGet<Settings>('settings', DEFAULT_SETTINGS);
@@ -106,7 +106,7 @@ async function restoreLocal() {
   await workoutActions.hydrate().catch(() => {});
   const lastScreen = await kvGet<Screen>('last_screen', 'chat').catch(() => 'chat' as Screen);
   if (RESTORABLE_SCREENS.has(lastScreen) && lastScreen !== 'chat') {
-    const fallbackReturn = lastScreen === 'workout' || lastScreen === 'notes' || lastScreen === 'files' ? 'tools' : 'chat';
+    const fallbackReturn = lastScreen === 'workout' || lastScreen === 'diary' || lastScreen === 'notes' || lastScreen === 'files' ? 'tools' : 'chat';
     const savedReturn = await kvGet<'chat' | 'tools'>('last_tool_return_screen', fallbackReturn).catch(() => fallbackReturn);
     const toolReturnScreen = savedReturn === 'tools' || savedReturn === 'chat' ? savedReturn : fallbackReturn;
     actions.setUi({ screen: lastScreen, toolReturnScreen });
