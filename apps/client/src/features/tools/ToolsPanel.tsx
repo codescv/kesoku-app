@@ -6,8 +6,8 @@ import { selectHasActiveWorkout, useWorkoutStore } from '../workout/store';
 import './tools.css';
 
 interface ToolTileDef {
-  id: 'workout' | 'notes' | 'files';
-  screen: Extract<Screen, 'workout' | 'notes' | 'files'>;
+  id: 'workout' | 'diary' | 'notes' | 'files';
+  screen: Extract<Screen, 'workout' | 'diary' | 'notes' | 'files'>;
   icon: UiIconName;
   titleKey: MessageKey;
   descKey: MessageKey;
@@ -22,6 +22,14 @@ const TOOL_TILES: readonly ToolTileDef[] = [
     titleKey: 'tools.workout',
     descKey: 'tools.workoutDesc',
     toneClass: 'is-workout',
+  },
+  {
+    id: 'diary',
+    screen: 'diary',
+    icon: 'diary',
+    titleKey: 'tools.diary',
+    descKey: 'tools.diaryDesc',
+    toneClass: 'is-diary',
   },
   {
     id: 'notes',

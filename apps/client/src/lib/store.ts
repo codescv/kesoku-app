@@ -79,7 +79,7 @@ export interface Settings {
   galgameAutoHeight: boolean;
 }
 
-export type Screen = 'chat' | 'settings' | 'memory' | 'notes' | 'studio' | 'files' | 'tools' | 'workout';
+export type Screen = 'chat' | 'settings' | 'memory' | 'notes' | 'diary' | 'studio' | 'files' | 'tools' | 'workout';
 
 export interface Toast {
   id: number;

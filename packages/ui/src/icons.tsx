@@ -652,6 +652,28 @@ const UI_GLYPHS = {
       </>
     ),
   },
+  diary: {
+    tint: <rect x="5" y="3.5" width="14.5" height="17" rx="2.4" />,
+    ink: (
+      <>
+        <rect x="5" y="3.5" width="14.5" height="17" rx="2.4" />
+        <path d="M8.5 3.5v17M3.5 8h2.5M3.5 12h2.5M3.5 16h2.5" />
+        <path d="M12.5 3.5v6.5l2-1.4 2 1.4V3.5" />
+        <path d="M11.5 14h5M11.5 17h3.2" />
+      </>
+    ),
+  },
+  calendar: {
+    tint: <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />,
+    ink: (
+      <>
+        <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+        <path d="M8 3v4M16 3v4M3.5 10h17" />
+        <circle cx="9" cy="14.5" r="1" fill="currentColor" stroke="none" />
+        <circle cx="15" cy="14.5" r="1" fill="currentColor" stroke="none" />
+      </>
+    ),
+  },
   copy: {
     tint: <rect x="8.5" y="7.5" width="11" height="13" rx="2" />,
     ink: (

@@ -486,7 +486,7 @@ export function SessionPanel({ onNavigate }: { onNavigate?: () => void }) {
   const recentList = useMemo(() => list.slice(0, RECENT_SESSIONS_LIMIT), [list]);
   const pending = Object.values(proposals).filter((p) => (p.status ?? 'pending') === 'pending').length;
   const hasActiveWorkout = useWorkoutStore(selectHasActiveWorkout);
-  const toolsActive = screen === 'tools' || screen === 'notes' || screen === 'files' || screen === 'workout';
+  const toolsActive = screen === 'tools' || screen === 'diary' || screen === 'notes' || screen === 'files' || screen === 'workout';
   const draftRole = useStore((s) => s.ui.draftRole);
   const engineConfig = useStore((s) => s.engineConfig);
   const defaultRole = resolveDefaultRole(engineConfig);

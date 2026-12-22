@@ -148,6 +148,10 @@
   background: linear-gradient(145deg, #fb7145 0%, #ea580c 100%);
 }
 
+.k-tool-icon-plate.is-diary {
+  background: linear-gradient(145deg, #10b981 0%, #059669 100%);
+}
+
 .k-tool-icon-plate.is-notes {
   background: linear-gradient(145deg, #d97706 0%, #b45309 100%);
 }

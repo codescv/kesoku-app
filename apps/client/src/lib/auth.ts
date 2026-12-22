@@ -6,6 +6,7 @@ import { getHostBridge } from './hostBridge';
 import { clearMediaCache } from './mediaCache';
 import { clearLexicalCache } from './lexicalCache';
 import { clearSessionScrolls } from './scrollMemory';
+import { clearDiaryDrafts } from '../features/diary/diaryFormat';
 
 const TOKEN_KEY = 'kesoku.device_token';
 
@@ -283,6 +284,7 @@ export async function logout(): Promise<void> {
   await db.kv.delete('auth');
   clearLexicalCache();
   clearSessionScrolls({ persist: true });
+  clearDiaryDrafts();
   await clearMediaCache().catch(() => {});
 }
 

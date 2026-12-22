@@ -22,6 +22,7 @@ import { Launchpad } from '../features/session/Launchpad';
 import { makeCardContext } from '../features/session/cardContext';
 import { overlays, useOverlays } from '../features/session/overlays';
 import { MemoryPanel } from '../features/memory/MemoryPanel';
+import { DiaryPanel } from '../features/diary/DiaryPanel';
 import { NotesPanel } from '../features/notes/NotesPanel';
 import { HouseRulesModal, HouseRulesSection } from '../features/rules';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
@@ -784,6 +785,7 @@ export function Shell() {
     if (ui.screen === 'settings') return <SettingsScreen onClose={() => actions.setUi({ screen: 'chat' })} />;
     if (ui.screen === 'tools') return <ToolsPanel onClose={() => actions.setUi({ screen: 'chat', toolReturnScreen: 'chat' })} />;
     if (ui.screen === 'workout') return <WorkoutPanel onClose={closeTool} />;
+    if (ui.screen === 'diary') return <DiaryPanel onClose={closeTool} />;
     if (ui.screen === 'files') return <FileBrowser onClose={closeTool} />;
     if (ui.screen === 'notes') return <NotesPanel onClose={closeTool} />;
     if (ui.screen === 'memory')
