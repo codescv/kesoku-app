@@ -43,7 +43,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.82';
+export const APP_VERSION = '0.1.83';
 
 type Payload = Record<string, unknown>;
 
@@ -723,6 +723,16 @@ export const kesoku = {
     if (res?.member && typeof res.member === 'object') {
       actions.setRosterMember(sessionId, res.key || patch.key, res.member);
     }
+    return res;
+  },
+
+  async deleteRoster(sessionId: string, key: string): Promise<EngineToClientPayload<'roster.delete.result'>> {
+    const res = await kesoku.rpc<EngineToClientPayload<'roster.delete.result'>>(
+      'roster.delete',
+      { session_id: sessionId, key },
+      { session_id: sessionId },
+    );
+    actions.removeRosterMember(sessionId, res?.key || key);
     return res;
   },
 

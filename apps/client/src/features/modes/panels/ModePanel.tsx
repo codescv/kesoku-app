@@ -360,12 +360,16 @@ function RosterEditSheet({
   ctx,
   prefetchedCharacters,
   prefetchedLoaded = false,
+  readOnly,
+  onRequestDelete,
   onClose,
 }: {
   member: RosterMemberDraft | null;
   ctx: CardContext;
   prefetchedCharacters?: RegisteredCharacter[];
   prefetchedLoaded?: boolean;
+  readOnly?: boolean;
+  onRequestDelete?: (key: string) => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -632,6 +636,20 @@ function RosterEditSheet({
             )}
 
             <div className="km-roster-sheet-actions">
+              {!readOnly && ctx.deleteRoster && onRequestDelete && (
+                <button
+                  type="button"
+                  className="km-btn km-btn-ghost km-btn-dismiss km-roster-sheet-del"
+                  disabled={saving}
+                  onClick={() => {
+                    const targetKey = member.key;
+                    onClose();
+                    onRequestDelete(targetKey);
+                  }}
+                >
+                  <UiIcon name="trash" size={14} /> {t('panel.rosterDeleteBtn')}
+                </button>
+              )}
               <button type="button" className="km-btn km-btn-ghost" disabled={saving} onClick={onClose}>
                 {t('common.cancel')}
               </button>
@@ -648,22 +666,159 @@ function RosterEditSheet({
   return typeof document !== 'undefined' ? createPortal(sheetNode, document.body) : sheetNode;
 }
 
+interface RosterDeleteTarget {
+  key: string;
+  name: string;
+  ref: string;
+  prompt: string;
+}
+
+function RosterDeleteSheet({
+  target,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  target: RosterDeleteTarget | null;
+  busy: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: (key: string) => void;
+}) {
+  const t = useT();
+  const open = target !== null;
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!busyRef.current) cancelRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
+
+  const name = target?.name ?? '';
+  const close = () => {
+    if (!busyRef.current) onCancel();
+  };
+
+  const sheetNode = (
+    <div className="km-roster-sheet-portal">
+      <Sheet open={open} onClose={close} className="km-roster-sheet km-dismiss-sheet" title={t('panel.rosterDeleteTitle', { name })}>
+        {open && target && (
+          <div className="km-dismiss-body" data-testid="roster-delete-sheet" role="alertdialog" aria-label={t('panel.rosterDeleteTitle', { name })}>
+            <div className="km-dismiss-lead">
+              <span className="km-dismiss-icon is-danger" aria-hidden="true">
+                <UiIcon name="trash" size={18} />
+              </span>
+              <p>{t('panel.rosterDeleteBody', { name })}</p>
+            </div>
+            {(target.ref || target.prompt) && (
+              <div className="km-roster-del-preview">
+                {target.ref && <span className="kc-badge kc-badge-tag">{target.ref}</span>}
+                {target.prompt && <p className="km-roster-prompt">{target.prompt}</p>}
+              </div>
+            )}
+            <div className="km-inline-msg km-inline-warn">{t('panel.rosterDeleteWarn')}</div>
+            {error && (
+              <div className="km-inline-msg is-err" role="alert">
+                {error}
+              </div>
+            )}
+            <div className="km-dismiss-actions">
+              <button type="button" className="km-btn km-btn-ghost" disabled={busy} onClick={onCancel}>
+                {t('panel.rosterDeleteCancel')}
+              </button>
+              <button type="button" className="km-btn km-btn-danger" disabled={busy} onClick={() => onConfirm(target.key)}>
+                <UiIcon name="trash" size={14} /> {busy ? t('panel.rosterDeleting') : t('panel.rosterDeleteConfirm')}
+              </button>
+            </div>
+          </div>
+        )}
+      </Sheet>
+    </div>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(sheetNode, document.body) : sheetNode;
+}
+
+function buildRosterDeleteTarget(key: string, m: Dict): RosterDeleteTarget {
+  const base = obj(m.base_appearance);
+  const transformedObj = obj(m.transformed_appearance);
+  const isTf = str(m.form_state).toLowerCase() === 'transformed';
+  return {
+    key,
+    name: pick(m, 'name') || key,
+    ref: pick(m, 'ref') || pick(base, 'ref') || pick(m, 'visual_ref'),
+    prompt: isTf ? pick(transformedObj, 'prompt') || pick(m, 'prompt') : pick(base, 'prompt') || pick(m, 'prompt'),
+  };
+}
+
 function RosterPanel({
   stateFiles,
   modePrefs,
   modeDefaults,
   ctx,
+  readOnly,
 }: {
   stateFiles: Record<string, unknown>;
   modePrefs: Record<string, unknown>;
   modeDefaults?: Record<string, Record<string, unknown>>;
   ctx: CardContext;
+  readOnly?: boolean;
 }) {
   const t = useT();
   const storeCharacters = useStore((s) => s.characters);
   const [editing, setEditing] = useState<RosterMemberDraft | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<RosterDeleteTarget | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deletingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const sessionIdRef = useRef(ctx.sessionId);
+  sessionIdRef.current = ctx.sessionId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    setEditing(null);
+    setDeleteTarget(null);
+    setDeleting(false);
+    setDeleteError(null);
+    deletingRef.current = false;
+  }, [ctx.sessionId]);
   const roster = file(stateFiles, 'game/roster.json');
   const members = Object.entries(obj(roster.members ?? roster.cast ?? roster.characters)).filter(([, v]) => isObj(v)) as Array<[string, Dict]>;
+  const memberByKey = new Map(members);
+  const memberByKeyRef = useRef(memberByKey);
+  memberByKeyRef.current = memberByKey;
+  useEffect(() => {
+    if (deletingRef.current) return;
+    if (readOnly) {
+      if (editing) setEditing(null);
+      if (deleteTarget) {
+        setDeleteTarget(null);
+        setDeleteError(null);
+      }
+      return;
+    }
+    if (deleteTarget && !memberByKey.has(deleteTarget.key)) {
+      setDeleteTarget(null);
+      setDeleteError(null);
+    }
+  });
   const resolvedDefaults = modeDefaults ?? ctx.modeDefaults;
   const hasMemberRefs = members.some(([, m]) =>
     Boolean(pick(m, 'ref') || pick(obj(m.base_appearance), 'ref') || pick(m, 'visual_ref')),
@@ -754,24 +909,43 @@ function RosterPanel({
                     {isTransformed && <span className="kc-badge kc-badge-accent">{t('panel.rosterTransformedBadge')}</span>}
                     {role && <span className="kc-badge kc-badge-warn">{role}</span>}
                   </div>
-                  <button
-                    type="button"
-                    className="km-roster-edit-btn"
-                    aria-label={`${t('panel.rosterEditBtn')} ${name}`}
-                    onClick={() =>
-                      setEditing({
-                        key,
-                        name,
-                        ref,
-                        prompt: basePrompt,
-                        fusion: isFusion,
-                        isTransformed,
-                        transformPrompt,
-                      })
-                    }
-                  >
-                    {t('panel.rosterEditBtn')}
-                  </button>
+                  {!readOnly && (
+                    <div className="km-roster-acts">
+                      <button
+                        type="button"
+                        className="km-roster-edit-btn"
+                        aria-label={`${t('panel.rosterEditBtn')} ${name}`}
+                        onClick={() =>
+                          setEditing({
+                            key,
+                            name,
+                            ref,
+                            prompt: basePrompt,
+                            fusion: isFusion,
+                            isTransformed,
+                            transformPrompt,
+                          })
+                        }
+                      >
+                        {t('panel.rosterEditBtn')}
+                      </button>
+                      {ctx.deleteRoster && (
+                        <button
+                          type="button"
+                          className="km-roster-edit-btn km-roster-del-btn"
+                          aria-label={`${t('panel.rosterDeleteBtn')} ${name}`}
+                          title={t('panel.rosterDeleteBtn')}
+                          onClick={() => {
+                            if (deletingRef.current) return;
+                            setDeleteError(null);
+                            setDeleteTarget(buildRosterDeleteTarget(key, m));
+                          }}
+                        >
+                          <UiIcon name="trash" size={14} />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {isTransformed ? (
                   <>
@@ -812,7 +986,58 @@ function RosterPanel({
         ctx={ctx}
         prefetchedCharacters={effectiveCharacters}
         prefetchedLoaded={Boolean(fetchedChars)}
+        readOnly={readOnly}
+        onRequestDelete={(targetKey) => {
+          if (deletingRef.current) return;
+          const m = memberByKey.get(targetKey);
+          if (!m) return;
+          setDeleteError(null);
+          setDeleteTarget(buildRosterDeleteTarget(targetKey, m));
+        }}
         onClose={() => setEditing(null)}
+      />
+      <RosterDeleteSheet
+        target={deleteTarget}
+        busy={deleting}
+        error={deleteError}
+        onCancel={() => {
+          if (deletingRef.current) return;
+          setDeleteTarget(null);
+          setDeleteError(null);
+        }}
+        onConfirm={(targetKey) => {
+          if (!ctx.deleteRoster || deletingRef.current) return;
+          const reqSessionId = ctx.sessionId;
+          const displayName = deleteTarget?.name || targetKey;
+          deletingRef.current = true;
+          setDeleting(true);
+          setDeleteError(null);
+          void ctx
+            .deleteRoster(targetKey)
+            .then(() => {
+              if (mountedRef.current && sessionIdRef.current === reqSessionId) {
+                setDeleteTarget(null);
+              }
+              ctx.toast(t('panel.rosterDeletedToast', { name: displayName }));
+            })
+            .catch(() => {
+              if (
+                mountedRef.current &&
+                sessionIdRef.current === reqSessionId &&
+                memberByKeyRef.current.has(targetKey)
+              ) {
+                setDeleteError(t('panel.rosterDeleteFailed'));
+              } else {
+                ctx.toast(t('panel.rosterDeleteFailed'));
+              }
+            })
+            .finally(() => {
+              if (mountedRef.current && sessionIdRef.current === reqSessionId) {
+                deletingRef.current = false;
+                setDeleting(false);
+              }
+            });
+        }}
       />
     </Panel>
   );
@@ -2526,7 +2751,7 @@ class PanelBoundary extends Component<{ children?: ReactNode }, { failed: boolea
 /** Mode inspector panels (desktop right column / mobile half-sheet body). Unknown or `memory` → null. */
 export function ModePanel(props: ModePanelProps) {
   return (
-    <PanelBoundary key={props.panel}>
+    <PanelBoundary key={`${props.panel}:${props.ctx.sessionId}`}>
       <ModePanelInner {...props} />
     </PanelBoundary>
   );
@@ -2541,7 +2766,7 @@ function ModePanelInner({ panel, stateFiles, modePrefs, modeDefaults, ctx, readO
       content = <MistakesPanel stateFiles={sf} ctx={ctx} />;
       break;
     case 'roster':
-      content = <RosterPanel stateFiles={sf} modePrefs={prefs} modeDefaults={modeDefaults} ctx={ctx} />;
+      content = <RosterPanel stateFiles={sf} modePrefs={prefs} modeDefaults={modeDefaults} ctx={ctx} readOnly={readOnly} />;
       break;
     case 'party':
       content = <PartyPanel stateFiles={sf} ctx={ctx} readOnly={readOnly} />;

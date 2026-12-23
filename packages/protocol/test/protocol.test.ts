@@ -475,6 +475,19 @@ describe('roster editor & mode defaults frames', () => {
         member: { name: '角色甲', ref: 'lin_shuang', fusion: true, base_appearance: { ref: 'lin_shuang', prompt: '描述' } },
       })?.ok,
     ).toBe(true);
+
+    expect(validatePayload(ClientToEngine, 'roster.delete', { session_id: 's1', key: '角色甲' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'roster.delete', { session_id: '', key: '角色甲' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'roster.delete', { session_id: 's1', key: '' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'roster.delete', { session_id: 's1', key: 'k'.repeat(121) })?.ok).toBe(false);
+    expect(
+      validatePayload(EngineToClient, 'roster.delete.result', {
+        ok: true,
+        session_id: 's1',
+        key: '角色甲',
+        deleted: true,
+      })?.ok,
+    ).toBe(true);
   });
 
   it('validates party.update requests and results', () => {
