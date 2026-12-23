@@ -79,6 +79,8 @@ export interface CardContext {
   listCharacters?: () => Promise<RegisteredCharacter[]>;
   /** Update a character entry in the current session's roster (`roster.update`). */
   updateRoster?: (patch: RosterUpdatePatch) => Promise<unknown>;
+  /** Delete a character entry from the current session's roster (`roster.delete`). */
+  deleteRoster?: (key: string) => Promise<unknown>;
   /** Deploy, bench, swap, or dismiss teammates in the current session's party (`party.update`); resolves to the result payload. */
   updateParty?: (patch: PartyUpdatePatch) => Promise<unknown>;
   /** Native / browser TTS — only call from a user tap. */

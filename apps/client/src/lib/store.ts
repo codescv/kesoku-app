@@ -950,6 +950,22 @@ export const actions = {
       return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
     });
   },
+  removeRosterMember(sessionId: string, key: string) {
+    set((s) => {
+      const files = s.stateFiles[sessionId];
+      if (!files) return s;
+      const rawRoster = files['game/roster.json'];
+      if (!rawRoster || typeof rawRoster !== 'object' || Array.isArray(rawRoster)) return s;
+      const roster = { ...(rawRoster as Record<string, unknown>) };
+      const rawMembers = roster.members;
+      if (!rawMembers || typeof rawMembers !== 'object' || Array.isArray(rawMembers)) return s;
+      if (!Object.prototype.hasOwnProperty.call(rawMembers, key)) return s;
+      const members = { ...(rawMembers as Record<string, unknown>) };
+      delete members[key];
+      roster.members = members;
+      return { stateFiles: { ...s.stateFiles, [sessionId]: { ...files, 'game/roster.json': roster } } };
+    });
+  },
   setPartyMembers(sessionId: string, members: Record<string, unknown>) {
     set((s) => {
       const files = { ...(s.stateFiles[sessionId] ?? {}) };

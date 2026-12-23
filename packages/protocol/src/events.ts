@@ -129,6 +129,10 @@ export const ClientToEngine = {
     fusion: z.boolean().optional(),
     transform_prompt: z.string().max(2000).optional(),
   }),
+  'roster.delete': z.object({
+    session_id: sid,
+    key: z.string().min(1).max(120),
+  }),
   'party.update': z
     .object({
       session_id: sid,
@@ -478,6 +482,14 @@ export const EngineToClient = {
     .passthrough(),
   'character.list.result': z.object({ characters: z.array(RegisteredCharacterSchema) }).passthrough(),
   'roster.update.result': z.object({ session_id: z.string(), key: z.string(), member: z.record(z.unknown()) }).passthrough(),
+  'roster.delete.result': z
+    .object({
+      ok: z.literal(true),
+      session_id: z.string(),
+      key: z.string(),
+      deleted: z.boolean(),
+    })
+    .passthrough(),
   'party.update.result': z
     .object({
       ok: z.literal(true),

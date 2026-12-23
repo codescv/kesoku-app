@@ -1192,6 +1192,154 @@ describe('ModePanel', () => {
     }
   });
 
+  it('roster supports deleting a character from row button or edit sheet with confirmation, error handling, readOnly gate, and live sync', async () => {
+    const deferred = <T,>() => {
+      let resolve!: (v: T) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    let hold = deferred<unknown>();
+    const deleteRoster = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('network fail'))
+      .mockImplementationOnce(() => hold.promise)
+      .mockResolvedValueOnce({ ok: true, session_id: 's1', key: '角色乙', deleted: true });
+    const toast = vi.fn();
+    const ctx = makeCtx({ deleteRoster, updateRoster: vi.fn(), toast });
+    const sf = {
+      'game/roster.json': {
+        members: {
+          角色甲: { name: '角色甲', fusion: true, base_appearance: { ref: 'chen_mo', prompt: '狐耳少女' } },
+          角色乙: { name: '角色乙', base_appearance: { ref: 'lin_shuang', prompt: '游侠' } },
+        },
+      },
+    };
+
+    const { rerender } = render(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
+
+    // 1. Clicking row delete button opens confirmation sheet; Cancel closes without calling RPC.
+    fireEvent.click(screen.getByRole('button', { name: '删除 角色甲' }));
+    const delDialog = screen.getByTestId('roster-delete-sheet');
+    expect(within(delDialog).getByText(/将「角色甲」从本局演员定妆表中移除/)).toBeTruthy();
+    expect(within(delDialog).getByText('狐耳少女')).toBeTruthy();
+    fireEvent.click(within(delDialog).getByRole('button', { name: '取消' }));
+    expect(screen.queryByTestId('roster-delete-sheet')).toBeNull();
+    expect(deleteRoster).not.toHaveBeenCalled();
+
+    // 2. Confirming deletion shows inline error on failure and keeps sheet open.
+    fireEvent.click(screen.getByRole('button', { name: '删除 角色甲' }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId('roster-delete-sheet')).getByRole('button', { name: '确认删除' }));
+    });
+    expect(deleteRoster).toHaveBeenCalledWith('角色甲');
+    expect(within(screen.getByTestId('roster-delete-sheet')).getByRole('alert').textContent).toContain('删除角色失败');
+
+    // 3. While deletion is in flight, Escape does not dismiss the sheet and buttons are disabled.
+    fireEvent.click(within(screen.getByTestId('roster-delete-sheet')).getByRole('button', { name: '确认删除' }));
+    expect((within(screen.getByTestId('roster-delete-sheet')).getByRole('button', { name: '删除中…' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('roster-delete-sheet')).toBeTruthy();
+
+    await act(async () => {
+      hold.resolve({ ok: true, session_id: 's1', key: '角色甲', deleted: true });
+      await hold.promise;
+    });
+    expect(screen.queryByTestId('roster-delete-sheet')).toBeNull();
+    expect(toast).toHaveBeenCalledWith('已删除 角色甲');
+
+    // 4. Can also trigger delete from inside RosterEditSheet footer -> opens confirmation for 角色乙.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '编辑 角色乙' }));
+    });
+    fireEvent.click(within(screen.getByTestId('roster-edit-form')).getByRole('button', { name: '删除' }));
+    expect(screen.queryByTestId('roster-edit-form')).toBeNull();
+    expect(within(screen.getByTestId('roster-delete-sheet')).getByText(/将「角色乙」/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId('roster-delete-sheet')).getByRole('button', { name: '确认删除' }));
+    });
+    expect(deleteRoster).toHaveBeenLastCalledWith('角色乙');
+    expect(toast).toHaveBeenCalledWith('已删除 角色乙');
+
+    // 5. External state.sync removing a pending target withdraws an idle confirmation sheet,
+    //    while mid-flight state.sync keeps the sheet open until settled (and surfaces error if rejected).
+    fireEvent.click(screen.getByRole('button', { name: '删除 角色甲' }));
+    expect(screen.getByTestId('roster-delete-sheet')).toBeTruthy();
+    rerender(
+      <ModePanel
+        panel="roster"
+        stateFiles={{ 'game/roster.json': { members: { 角色乙: sf['game/roster.json'].members.角色乙 } } }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(screen.queryByTestId('roster-delete-sheet')).toBeNull();
+
+    let midflight = deferred<unknown>();
+    deleteRoster.mockImplementationOnce(() => midflight.promise);
+    rerender(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
+    fireEvent.click(screen.getByRole('button', { name: '删除 角色甲' }));
+    fireEvent.click(within(screen.getByTestId('roster-delete-sheet')).getByRole('button', { name: '确认删除' }));
+    // External sync drops 角色甲 while RPC is still in flight -> dialog remains open.
+    rerender(
+      <ModePanel
+        panel="roster"
+        stateFiles={{ 'game/roster.json': { members: { 角色乙: sf['game/roster.json'].members.角色乙 } } }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(screen.getByTestId('roster-delete-sheet')).toBeTruthy();
+    await act(async () => {
+      midflight.reject(new Error('gone'));
+      await midflight.promise.catch(() => {});
+    });
+    expect(screen.queryByTestId('roster-delete-sheet')).toBeNull();
+    expect(toast).toHaveBeenCalledWith('删除角色失败，请重试');
+
+    // 6. Idle Escape closes ONLY RosterDeleteSheet via capture-phase stopImmediatePropagation (not outer bubble Sheet).
+    const outerEscape = vi.fn();
+    window.addEventListener('keydown', outerEscape);
+    try {
+      rerender(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
+      fireEvent.click(screen.getByRole('button', { name: '删除 角色甲' }));
+      expect(screen.getByTestId('roster-delete-sheet')).toBeTruthy();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByTestId('roster-delete-sheet')).toBeNull();
+      expect(outerEscape).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', outerEscape);
+    }
+
+    // 7. Switching sessionId while sheet is open or in-flight resets state cleanly and toasts failures without leaking into session B.
+    let inflightA = deferred<unknown>();
+    deleteRoster.mockImplementationOnce(() => inflightA.promise);
+    fireEvent.click(screen.getByRole('button', { name: '删除 角色甲' }));
+    fireEvent.click(within(screen.getByTestId('roster-delete-sheet')).getByRole('button', { name: '确认删除' }));
+    rerender(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={makeCtx({ sessionId: 's2', deleteRoster, updateRoster: vi.fn(), toast })} />);
+    expect(screen.queryByTestId('roster-delete-sheet')).toBeNull();
+    await act(async () => {
+      inflightA.reject(new Error('fail-after-switch'));
+      await inflightA.promise.catch(() => {});
+    });
+    expect(toast).toHaveBeenCalledWith('删除角色失败，请重试');
+    expect(screen.queryByTestId('roster-delete-sheet')).toBeNull();
+
+    // 8. readOnly transition false -> true withdraws idle edit/delete sheets and hides action buttons.
+    const ctxS2 = makeCtx({ sessionId: 's2', deleteRoster, updateRoster: vi.fn(), toast });
+    rerender(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctxS2} />);
+    fireEvent.click(screen.getByRole('button', { name: '删除 角色甲' }));
+    expect(screen.getByTestId('roster-delete-sheet')).toBeTruthy();
+    rerender(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctxS2} readOnly />);
+    expect(screen.queryByTestId('roster-delete-sheet')).toBeNull();
+    expect(screen.queryByRole('button', { name: '删除 角色甲' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑 角色甲' })).toBeNull();
+  });
+
   it('roster casting policy shows effective precedence and supports preset/custom save as default vs session-only', async () => {
     const setModeDefaults = vi.fn(async () => ({ casting_policy: 'ask_all' }));
     const setModePrefs = vi.fn(async () => {});

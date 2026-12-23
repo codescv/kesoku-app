@@ -282,6 +282,30 @@ describe('client API', () => {
     useStore.setState({
       stateFiles: {
         [S]: {
+          'game/roster.json': {
+            members: {
+              角色甲: updatedMember,
+              角色乙: { name: '角色乙', ref: '', prompt: '保留项' },
+            },
+          },
+        },
+      },
+    });
+    rpc.mockResolvedValueOnce(makeEnvelope('roster.delete.result', { ok: true, session_id: S, key: '角色甲', deleted: true }));
+    const delRes = await kesoku.deleteRoster(S, '角色甲');
+    expect(delRes.deleted).toBe(true);
+    expect(rpc).toHaveBeenLastCalledWith('roster.delete', { session_id: S, key: '角色甲' }, { session_id: S });
+    const rosterAfterDel = useStore.getState().stateFiles[S]['game/roster.json'] as { members: Record<string, unknown> };
+    expect(Object.keys(rosterAfterDel.members)).toEqual(['角色乙']);
+
+    // Removing a missing key or uninitialized session is a safe no-op.
+    actions.removeRosterMember(S, '不存在');
+    actions.removeRosterMember('missing-sess', '角色乙');
+    expect(Object.keys((useStore.getState().stateFiles[S]['game/roster.json'] as { members: Record<string, unknown> }).members)).toEqual(['角色乙']);
+
+    useStore.setState({
+      stateFiles: {
+        [S]: {
           'game/party.json': {
             combo: 1,
             members: { 主角: { role: 'player' }, 乙: { role: 'active' }, 丙: { role: 'reserve' } },
