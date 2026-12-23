@@ -248,14 +248,85 @@ describe('diaryFormat pure helpers', () => {
     expect(parsedFenced[0]!.body).toContain('```md\n---\n### 08:00\ninside fence\n```');
   });
 
-  it('prunes stale drafts older than 30 days and clears all drafts on clearDiaryDrafts()', () => {
-    localStorage.setItem(`${DIARY_DRAFT_STORAGE_PREFIX}2026-01-01`, 'stale');
-    writeDiaryDraft('2026-12-22', 'fresh', '2026-12-22');
-    expect(readDiaryDraft('2026-12-22')).toBe('fresh');
+  it('prunes stale drafts by updatedAt TTL (preserving >30-day backfill drafts), stays backward-compatible with legacy strings, and clears on clearDiaryDrafts()', () => {
+    const now = Date.UTC(2026, 11, 23, 6, 0, 0);
+    const msPerDay = 24 * 60 * 60 * 1000;
+
+    // Legacy plain-string draft older than 30 days by dateKey is still pruned; recent legacy plain-string draft is readable.
+    localStorage.setItem(`${DIARY_DRAFT_STORAGE_PREFIX}2026-01-01`, 'legacy-stale');
+    localStorage.setItem(`${DIARY_DRAFT_STORAGE_PREFIX}2026-12-20`, 'legacy-fresh');
+    // Structured draft with updatedAt > 30 days ago is pruned even if dateKey is recent.
+    localStorage.setItem(
+      `${DIARY_DRAFT_STORAGE_PREFIX}2026-12-10`,
+      JSON.stringify({ text: 'aged-structured', updatedAt: now - 31 * msPerDay }),
+    );
+    // Legacy plain-string starting with '{' must not crash JSON.parse.
+    localStorage.setItem(`${DIARY_DRAFT_STORAGE_PREFIX}2026-12-21`, '{not-json-draft');
+
+    // Backfilling a date older than 30 days ago MUST survive keystrokes (never deleted by dateKey cutoff).
+    writeDiaryDraft('2026-06-15', '年中旅行补记草稿', '2026-12-23', now);
+    expect(readDiaryDraft('2026-06-15')).toBe('年中旅行补记草稿');
     expect(readDiaryDraft('2026-01-01')).toBe('');
+    expect(readDiaryDraft('2026-12-10')).toBe('');
+    expect(readDiaryDraft('2026-12-20')).toBe('legacy-fresh');
+    expect(readDiaryDraft('2026-12-21')).toBe('{not-json-draft');
+
+    // Subsequent writes to another date also keep the recently-edited backfill draft intact.
+    writeDiaryDraft('2026-12-23', 'fresh', '2026-12-23', now + 1000);
+    expect(readDiaryDraft('2026-06-15')).toBe('年中旅行补记草稿');
+    expect(readDiaryDraft('2026-12-23')).toBe('fresh');
 
     clearDiaryDrafts();
-    expect(readDiaryDraft('2026-12-22')).toBe('');
+    expect(readDiaryDraft('2026-12-23')).toBe('');
+    expect(readDiaryDraft('2026-06-15')).toBe('');
+  });
+
+  it('auto-closes unbalanced fenced code blocks in serializeDiaryDay without altering balanced blocks, and enforces CommonMark 0-3 space ATX header indentation', () => {
+    // Unclosed backtick fence in entry 0 must be auto-closed so entry 1 is never swallowed on reload.
+    const unclosedBackticks: DiaryEntry[] = [
+      { id: '1', timestamp: '21:00', body: '笔记：\n```ts\nconst x = 1;' },
+      { id: '2', timestamp: '09:00', body: '早上的重要记录' },
+    ];
+    const serializedBt = serializeDiaryDay(unclosedBackticks, '2026-12-23');
+    expect(serializedBt).toContain('const x = 1;\n```\n\n---\n\n### 09:00');
+    const reparsedBt = parseDiaryDay(serializedBt);
+    expect(reparsedBt).toHaveLength(2);
+    expect(reparsedBt[1]!.body).toBe('早上的重要记录');
+
+    // Unclosed 4-tilde fence must be closed with matching 4 tildes.
+    const unclosedTildes: DiaryEntry[] = [
+      { id: '1', timestamp: '22:00', body: '~~~~md\n### 08:00\n---' },
+      { id: '2', timestamp: '10:00', body: '不会被吞掉' },
+    ];
+    const serializedTilde = serializeDiaryDay(unclosedTildes, '2026-12-23');
+    expect(serializedTilde).toContain('---\n~~~~\n\n---\n\n### 10:00');
+    const reparsedTilde = parseDiaryDay(serializedTilde);
+    expect(reparsedTilde).toHaveLength(2);
+    expect(reparsedTilde[1]!.body).toBe('不会被吞掉');
+
+    // Already-balanced fence must remain byte-for-byte untouched.
+    const balanced: DiaryEntry[] = [{ id: '1', timestamp: '18:00', body: '```js\nconsole.log(1)\n```' }];
+    expect(serializeDiaryDay(balanced, '2026-12-23')).toBe('# 2026-12-23\n\n### 18:00\n```js\nconsole.log(1)\n```\n');
+
+    // CommonMark §4.2: 4-space or tab-indented `### HH:mm` is an indented code block, NOT a new card;
+    // 0-3 leading spaces and `### HH:mm <subtitle>` headers MUST continue splitting normally.
+    const indentedAndSubtitled = [
+      '# 2026-12-23',
+      '',
+      '### 09:00 Morning Standup',
+      '普通正文',
+      '    ### 10:00',
+      '\t### 11:00',
+      '',
+      '   ### 14:30 Afternoon Review',
+      '下午总结',
+    ].join('\n');
+    const parsedIndented = parseDiaryDay(indentedAndSubtitled);
+    expect(parsedIndented).toHaveLength(2);
+    expect(parsedIndented[0]!.timestamp).toBe('09:00 Morning Standup');
+    expect(parsedIndented[0]!.body).toBe('普通正文\n    ### 10:00\n\t### 11:00');
+    expect(parsedIndented[1]!.timestamp).toBe('14:30 Afternoon Review');
+    expect(parsedIndented[1]!.body).toBe('下午总结');
   });
 });
 
@@ -291,7 +362,7 @@ describe('DiaryPanel interactions & edge-case guards', () => {
     // Add first entry -> auto-saved to diary/YYYY-MM/YYYY-MM-DD.md with expected_sha256: null and noQueue: true
     const input = screen.getByLabelText('日记内容') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: '今天尝试了新咖啡豆，风味很干净' } });
-    expect(localStorage.getItem(`${DIARY_DRAFT_STORAGE_PREFIX}${today}`)).toBe('今天尝试了新咖啡豆，风味很干净');
+    expect(readDiaryDraft(today)).toBe('今天尝试了新咖啡豆，风味很干净');
     fireEvent.click(screen.getByTestId('diary-add-btn'));
 
     await waitFor(() => expect(screen.getAllByTestId('diary-card')).toHaveLength(1));
@@ -417,6 +488,136 @@ describe('DiaryPanel interactions & edge-case guards', () => {
 
     await waitFor(() => expect(screen.getByText('冷启动恢复后的日记')).toBeTruthy());
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does NOT wipe unsaved Raw or inline edits when WebSocket reconnects after a background workspace.list blip', async () => {
+    const today = formatLocalDateKey();
+    const todayPath = diaryRelPath(today);
+    const fs = mockWorkspaceFs({
+      [todayPath]: `# ${today}\n\n### 09:00\n原始第一条\n`,
+    });
+    let failFirstList = true;
+    rpcMock.mockImplementation(async (type: string, payload: Record<string, unknown>, opts?: Record<string, unknown>) => {
+      // Transient background workspace.list blip during initial mount while workspace.read succeeds.
+      if (type === 'workspace.list' && failFirstList) {
+        failFirstList = false;
+        throw new RpcError('TIMEOUT', 'transient list blip');
+      }
+      return fs.handler(type, payload, opts);
+    });
+
+    useStore.setState((s) => ({ conn: { ...s.conn, status: 'online', engineOnline: true } }));
+    render(<DiaryPanel />);
+    await waitFor(() => expect(screen.getByText('原始第一条')).toBeTruthy());
+
+    // Enter Raw view and type unsaved edits.
+    fireEvent.click(screen.getByRole('radio', { name: '源码' }));
+    const rawEditor = screen.getByLabelText(`${todayPath} Markdown 源码`) as HTMLTextAreaElement;
+    const dirtyRaw = `# ${today}\n\n### 09:00\n正在编辑中的源码内容（绝不能被重连清空）\n`;
+    fireEvent.change(rawEditor, { target: { value: dirtyRaw } });
+
+    const readsBeforeReconnect = rpcMock.mock.calls.filter(([t]) => t === 'workspace.read').length;
+
+    // Mobile/WebSocket disconnect -> reconnect cycle.
+    act(() => {
+      actions.setConn({ status: 'connecting', engineOnline: false });
+    });
+    act(() => {
+      actions.setConn({ status: 'online', engineOnline: true });
+    });
+    await waitFor(() =>
+      expect(rpcMock.mock.calls.filter(([t]) => t === 'workspace.list').length).toBeGreaterThanOrEqual(3),
+    );
+
+    // Background index refreshed, but workspace.read was NOT triggered and Raw draft is 100% preserved.
+    expect(rpcMock.mock.calls.filter(([t]) => t === 'workspace.read').length).toBe(readsBeforeReconnect);
+    expect(rawEditor.value).toBe(dirtyRaw);
+
+    // Discard and test inline card edit preservation on reconnect too.
+    fireEvent.click(screen.getByRole('radio', { name: '卡片' }));
+    fireEvent.click(screen.getByTestId('diary-unsaved-discard'));
+    await waitFor(() => expect(screen.getByText('原始第一条')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    const editBox = screen.getByLabelText('编辑日记内容') as HTMLTextAreaElement;
+    fireEvent.change(editBox, { target: { value: '正在编辑中的卡片内容' } });
+
+    // Even if a background list fails again before reconnect, inline edit must NOT be wiped.
+    failFirstList = true;
+    act(() => {
+      actions.setConn({ status: 'connecting', engineOnline: false });
+    });
+    act(() => {
+      actions.setConn({ status: 'online', engineOnline: true });
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect((screen.getByLabelText('编辑日记内容') as HTMLTextAreaElement).value).toBe('正在编辑中的卡片内容');
+  });
+
+  it('does NOT mutate Raw-tab saves even when the Raw text contains an unclosed fence', async () => {
+    const today = formatLocalDateKey();
+    const todayPath = diaryRelPath(today);
+    const fs = mockWorkspaceFs({
+      [todayPath]: `# ${today}\n\n### 09:00\n原文\n`,
+    });
+    rpcMock.mockImplementation(fs.handler);
+
+    render(<DiaryPanel />);
+    await waitFor(() => expect(screen.getByText('原文')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('radio', { name: '源码' }));
+    const rawEditor = screen.getByLabelText(`${todayPath} Markdown 源码`) as HTMLTextAreaElement;
+    const exactRaw = `# ${today}\n\n### 09:00\n\`\`\`ts\nconst draft = 1;\n`;
+    fireEvent.change(rawEditor, { target: { value: exactRaw } });
+    fireEvent.click(screen.getByTestId('diary-raw-save-btn'));
+
+    await waitFor(() => expect(fs.files.get(todayPath)).toBe(exactRaw));
+  });
+
+  it('guards unsaved inline edit when switching from Card A to Card B or toggling Edit off on dirty Card A', async () => {
+    const today = formatLocalDateKey();
+    const todayPath = diaryRelPath(today);
+    const fs = mockWorkspaceFs({
+      [todayPath]: `# ${today}\n\n### 20:00\n卡片A原文\n\n---\n\n### 09:00\n卡片B原文\n`,
+    });
+    rpcMock.mockImplementation(fs.handler);
+
+    render(<DiaryPanel />);
+    await waitFor(() => expect(screen.getAllByTestId('diary-card')).toHaveLength(2));
+
+    // Start editing Card A and make it dirty.
+    const editBtns = screen.getAllByRole('button', { name: '编辑' });
+    fireEvent.click(editBtns[0]!);
+    const editBoxA = screen.getByLabelText('编辑日记内容') as HTMLTextAreaElement;
+    fireEvent.change(editBoxA, { target: { value: '卡片A未保存修改' } });
+
+    // Clicking Edit on Card B triggers the inline unsaved guard instead of silently overwriting editingBody.
+    fireEvent.click(screen.getAllByRole('button', { name: '编辑' })[1]!);
+    expect(screen.getByTestId('diary-unsaved-guard')).toBeTruthy();
+    expect((screen.getByLabelText('编辑日记内容') as HTMLTextAreaElement).value).toBe('卡片A未保存修改');
+
+    // Save & Switch persists Card A and opens Card B's editor.
+    fireEvent.click(screen.getByTestId('diary-unsaved-save'));
+    await waitFor(() => expect(fs.files.get(todayPath)).toContain('卡片A未保存修改'));
+    await waitFor(() =>
+      expect((screen.getByLabelText('编辑日记内容') as HTMLTextAreaElement).value).toBe('卡片B原文'),
+    );
+
+    // Dirty Card B and click Edit toggle on Card B -> also guarded; Discard closes editor without saving.
+    fireEvent.change(screen.getByLabelText('编辑日记内容'), { target: { value: '卡片B放弃的草稿' } });
+    fireEvent.click(screen.getAllByRole('button', { name: '编辑' })[1]!);
+    expect(screen.getByTestId('diary-unsaved-guard')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('diary-unsaved-discard'));
+    await waitFor(() => expect(screen.queryByLabelText('编辑日记内容')).toBeNull());
+    expect(fs.files.get(todayPath)).toContain('卡片B原文');
+    expect(fs.files.get(todayPath)).not.toContain('卡片B放弃的草稿');
+
+    // Explicit Cancel button on an inline editor still exits directly without showing the guard.
+    fireEvent.click(screen.getAllByRole('button', { name: '编辑' })[1]!);
+    fireEvent.change(screen.getByLabelText('编辑日记内容'), { target: { value: '临时改动' } });
+    fireEvent.click(screen.getByTestId('diary-edit-cancel'));
+    expect(screen.queryByTestId('diary-unsaved-guard')).toBeNull();
+    expect(screen.queryByLabelText('编辑日记内容')).toBeNull();
   });
 
   it('keeps search bar mounted when deleting an entry drops count below 3 while search is non-empty', async () => {

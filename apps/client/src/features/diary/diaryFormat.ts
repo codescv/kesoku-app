@@ -29,7 +29,12 @@ const ENTRY_HEADER_RE =
   /^###\s+((?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T\s]+\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}:\d{2}(?::\d{2})?)(?:\s+.*)?|日记|Diary|日記)\s*$/u;
 
 export const DIARY_DRAFT_STORAGE_PREFIX = 'kesoku.diary.draft:';
-const MAX_DRAFT_AGE_DAYS = 30;
+const MAX_DRAFT_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+interface StoredDiaryDraft {
+  text: string;
+  updatedAt: number;
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -128,31 +133,80 @@ export function buildMonthGrid(monthKey: string): CalendarCell[] {
   return cells;
 }
 
-/** Read a locally cached unsent diary draft for `dateKey`. */
+function parseStoredDraft(raw: string): StoredDiaryDraft | null {
+  if (!raw.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof (parsed as { text?: unknown }).text === 'string' &&
+      typeof (parsed as { updatedAt?: unknown }).updatedAt === 'number' &&
+      Number.isFinite((parsed as { updatedAt: number }).updatedAt)
+    ) {
+      return {
+        text: (parsed as { text: string }).text,
+        updatedAt: (parsed as { updatedAt: number }).updatedAt,
+      };
+    }
+  } catch {
+    // Legacy plain-text draft that happened to begin with '{'.
+  }
+  return null;
+}
+
+/** Read a locally cached unsent diary draft for `dateKey` (supports JSON and legacy plain strings). */
 export function readDiaryDraft(dateKey: string): string {
   try {
-    return globalThis.localStorage?.getItem(`${DIARY_DRAFT_STORAGE_PREFIX}${dateKey}`) ?? '';
+    const raw = globalThis.localStorage?.getItem(`${DIARY_DRAFT_STORAGE_PREFIX}${dateKey}`);
+    if (raw === null || raw === undefined) return '';
+    const structured = parseStoredDraft(raw);
+    return structured ? structured.text : raw;
   } catch {
     return '';
   }
 }
 
-/** Persist or clear a local unsent diary draft and prune keys older than 30 days. */
-export function writeDiaryDraft(dateKey: string, text: string, today = formatLocalDateKey()): void {
+/**
+ * Persist or clear a local unsent diary draft as `{ text, updatedAt }` and prune stale drafts
+ * whose `updatedAt` (or legacy dateKey fallback) is older than 30 days. Never prunes `dateKey`.
+ */
+export function writeDiaryDraft(
+  dateKey: string,
+  text: string,
+  today = formatLocalDateKey(),
+  nowMs = Date.now(),
+): void {
   try {
     const storage = globalThis.localStorage;
     if (!storage) return;
     const key = `${DIARY_DRAFT_STORAGE_PREFIX}${dateKey}`;
-    if (text) storage.setItem(key, text);
-    else storage.removeItem(key);
+    if (text) {
+      const payload: StoredDiaryDraft = { text, updatedAt: nowMs };
+      storage.setItem(key, JSON.stringify(payload));
+    } else {
+      storage.removeItem(key);
+    }
 
-    const cutoff = shiftDateKey(today, -MAX_DRAFT_AGE_DAYS);
+    const legacyCutoffDate = shiftDateKey(today, -30);
     const toRemove: string[] = [];
     for (let i = 0; i < storage.length; i += 1) {
       const k = storage.key(i);
       if (!k || !k.startsWith(DIARY_DRAFT_STORAGE_PREFIX)) continue;
+      if (k === key) continue;
       const dk = k.slice(DIARY_DRAFT_STORAGE_PREFIX.length);
-      if (!isValidDateKey(dk) || dk < cutoff) toRemove.push(k);
+      if (!isValidDateKey(dk)) {
+        toRemove.push(k);
+        continue;
+      }
+      const raw = storage.getItem(k);
+      if (raw === null) continue;
+      const structured = parseStoredDraft(raw);
+      if (structured) {
+        if (nowMs - structured.updatedAt > MAX_DRAFT_AGE_MS) toRemove.push(k);
+      } else if (dk < legacyCutoffDate) {
+        toRemove.push(k);
+      }
     }
     for (const k of toRemove) storage.removeItem(k);
   } catch {
@@ -177,9 +231,28 @@ export function clearDiaryDrafts(): void {
 }
 
 function parseEntryHeader(line: string): string | null {
-  const m = ENTRY_HEADER_RE.exec(line.trim());
+  // CommonMark §4.2: ATX headings may have at most 0–3 leading spaces (4+ spaces or a leading tab is an indented code block).
+  const m = ENTRY_HEADER_RE.exec(line.replace(/^ {0,3}/, '').trimEnd());
   if (!m) return null;
   return (m[1] ?? '').trim() || tGlobal('diary.defaultLabel');
+}
+
+function closeUnbalancedFence(body: string): string {
+  let fence: { char: string; len: number } | null = null;
+  for (const line of body.split('\n')) {
+    if (fence) {
+      const closeRe = new RegExp(`^ {0,3}${fence.char}{${fence.len},}\\s*$`);
+      if (closeRe.test(line)) fence = null;
+      continue;
+    }
+    const fm = FENCE_OPEN_RE.exec(line);
+    if (fm) {
+      const marker = fm[1]!;
+      fence = { char: marker[0]!, len: marker.length };
+    }
+  }
+  if (!fence) return body;
+  return `${body}\n${fence.char.repeat(fence.len)}`;
 }
 
 function trimBlankLines(lines: string[]): string[] {
@@ -322,7 +395,8 @@ export function serializeDiaryDay(items: DiaryEntry[], dateKey: string, dayTitle
   const heading = (dayTitle ?? '').trim() || dateKey;
   const blocks = items.map((item) => {
     const ts = (item.timestamp || fallback).trim() || fallback;
-    const body = item.body.replace(/\r\n?/g, '\n').trim();
+    const rawBody = item.body.replace(/\r\n?/g, '\n').trim();
+    const body = rawBody ? closeUnbalancedFence(rawBody) : '';
     return body ? `### ${ts}\n${body}` : `### ${ts}`;
   });
   return `# ${heading}\n\n${blocks.join('\n\n---\n\n')}\n`;
