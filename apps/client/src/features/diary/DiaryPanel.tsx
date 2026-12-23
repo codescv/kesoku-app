@@ -32,6 +32,7 @@ type WorkspaceWriteResult = EngineToClientPayload<'workspace.write.result'>;
 type PendingNavAction =
   | { kind: 'date'; dateKey: string }
   | { kind: 'view'; mode: ViewMode }
+  | { kind: 'edit'; entry: DiaryEntry | null }
   | { kind: 'close' }
   | { kind: 'refresh' };
 
@@ -144,7 +145,8 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
   const monthDaysRef = useRef<Record<string, Record<string, RecordedDayMeta>>>({});
   const remoteShaRef = useRef<{ known: boolean; sha256: string | null }>({ known: false, sha256: null });
   const prevConnReadyRef = useRef(connReady);
-  const hadNetworkFailureRef = useRef(false);
+  const dayLoadFailedRef = useRef(false);
+  const indexLoadFailedRef = useRef(false);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -241,7 +243,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
         setMonthDays((prev) => ({ ...prev, [monthKey]: {} }));
         return { ok: true, map: {} };
       }
-      hadNetworkFailureRef.current = true;
+      indexLoadFailedRef.current = true;
       return { ok: false, map: monthDaysRef.current[monthKey] ?? {} };
     }
   }, []);
@@ -284,7 +286,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
           legacyFlatRef.current = {};
           return { ok: true, months: [], flat: {} };
         }
-        hadNetworkFailureRef.current = true;
+        indexLoadFailedRef.current = true;
         return { ok: false, months: [], flat: legacyFlatRef.current };
       }
     })();
@@ -330,6 +332,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
       try {
         const res = await kesoku.rpc<Partial<WorkspaceReadResult>>('workspace.read', { rel_path: canonical });
         if (!mountedRef.current || seq !== loadSeqRef.current) return;
+        dayLoadFailedRef.current = false;
         applyReadDocument(canonical, res);
       } catch (err) {
         if (!mountedRef.current || seq !== loadSeqRef.current) return;
@@ -343,17 +346,19 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
             try {
               const flatRes = await kesoku.rpc<Partial<WorkspaceReadResult>>('workspace.read', { rel_path: flatMeta.relPath });
               if (!mountedRef.current || seq !== loadSeqRef.current) return;
+              dayLoadFailedRef.current = false;
               applyReadDocument(flatMeta.relPath, flatRes);
               return;
             } catch (flatErr) {
               if (!mountedRef.current || seq !== loadSeqRef.current) return;
               if (!isNotFoundError(flatErr)) {
-                hadNetworkFailureRef.current = true;
+                dayLoadFailedRef.current = true;
                 setLoadError(tGlobal('diary.readFailed'));
                 return;
               }
             }
           }
+          dayLoadFailedRef.current = false;
           setActiveRelPath(diaryRelPath(dateKey));
           setDayTitle(null);
           setRawContent('');
@@ -363,7 +368,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
           // File does not exist yet -> CAS expects null on first create.
           remoteShaRef.current = { known: true, sha256: null };
         } else {
-          hadNetworkFailureRef.current = true;
+          dayLoadFailedRef.current = true;
           setActiveRelPath(canonical);
           setLoadError(tGlobal('diary.readFailed'));
         }
@@ -426,19 +431,6 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
     void loadDay(selectedDate);
     void loadMonthIndex(monthKeyOf(selectedDate));
   }, [selectedDate, loadDay, loadMonthIndex]);
-
-  // Auto-recover after cold boot restore or transient disconnect once engine reconnects.
-  useEffect(() => {
-    const wasReady = prevConnReadyRef.current;
-    prevConnReadyRef.current = connReady;
-    if (connReady && !wasReady && (hadNetworkFailureRef.current || loadError || historyError)) {
-      hadNetworkFailureRef.current = false;
-      void loadRootIndex();
-      void loadMonthIndex(monthKeyOf(selectedDate), true);
-      void loadDay(selectedDate);
-      if (viewMode === 'history') void loadAllHistory(true);
-    }
-  }, [connReady, historyError, loadAllHistory, loadDay, loadError, loadMonthIndex, loadRootIndex, selectedDate, viewMode]);
 
   const calendarCells = useMemo(() => buildMonthGrid(calendarMonth), [calendarMonth]);
 
@@ -637,6 +629,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
           setEditingId(null);
           setEditingBody('');
         }
+        setPendingAction((prev) => (prev?.kind === 'edit' && prev.entry?.id === id ? null : prev));
         actions.toast(tGlobal('diary.deleted'));
       }
     },
@@ -673,6 +666,43 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
   const inlineEditDirty = viewMode === 'cards' && editingId !== null && editingBody.trim() !== editingOriginal.trim();
   const hasUnsavedChanges = rawDirty || inlineEditDirty;
 
+  // Auto-recover after cold boot restore or transient disconnect once engine reconnects.
+  // Never wipe dirty Raw/inline edits or interrupt an in-flight save on reconnect.
+  useEffect(() => {
+    const wasReady = prevConnReadyRef.current;
+    prevConnReadyRef.current = connReady;
+    if (!connReady || wasReady) return;
+    const needDayReload = dayLoadFailedRef.current || loadError !== null;
+    const needIndexReload = indexLoadFailedRef.current || historyError !== null;
+    if (!needDayReload && !needIndexReload) return;
+
+    if (needIndexReload) {
+      indexLoadFailedRef.current = false;
+      void loadRootIndex();
+      void loadMonthIndex(monthKeyOf(selectedDate), true);
+      if (viewMode === 'history') void loadAllHistory(true);
+    }
+    if (needDayReload && !hasUnsavedChanges && !savingRef.current) {
+      dayLoadFailedRef.current = false;
+      if (!needIndexReload) {
+        void loadRootIndex();
+        void loadMonthIndex(monthKeyOf(selectedDate), true);
+      }
+      void loadDay(selectedDate);
+    }
+  }, [
+    connReady,
+    hasUnsavedChanges,
+    historyError,
+    loadAllHistory,
+    loadDay,
+    loadError,
+    loadMonthIndex,
+    loadRootIndex,
+    selectedDate,
+    viewMode,
+  ]);
+
   const runRefreshNow = useCallback(async () => {
     const nextToday = formatLocalDateKey();
     setTodayKey(nextToday);
@@ -697,6 +727,14 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
         setEditingId(null);
         setEditingBody('');
         setViewMode(act.mode);
+      } else if (act.kind === 'edit') {
+        if (act.entry) {
+          setEditingId(act.entry.id);
+          setEditingBody(act.entry.body);
+        } else {
+          setEditingId(null);
+          setEditingBody('');
+        }
       } else if (act.kind === 'close') {
         onClose?.();
       } else if (act.kind === 'refresh') {
@@ -706,6 +744,18 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
       }
     },
     [onClose, rawContent, runRefreshNow, viewMode],
+  );
+
+  const requestEditEntry = useCallback(
+    (entry: DiaryEntry | null) => {
+      if (savingRef.current) return;
+      if (hasUnsavedChanges) {
+        setPendingAction({ kind: 'edit', entry });
+        return;
+      }
+      commitNavigation({ kind: 'edit', entry });
+    },
+    [commitNavigation, hasUnsavedChanges],
   );
 
   const requestDateChange = useCallback(
@@ -1299,15 +1349,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
                                 aria-label={tr('common.edit')}
                                 title={tr('common.edit')}
                                 disabled={dayWriteBlocked}
-                                onClick={() => {
-                                  if (isEditing) {
-                                    setEditingId(null);
-                                    setEditingBody('');
-                                  } else {
-                                    setEditingId(item.id);
-                                    setEditingBody(item.body);
-                                  }
-                                }}
+                                onClick={() => requestEditEntry(isEditing ? null : item)}
                               >
                                 <UiIcon name="edit" size={15} />
                               </button>
