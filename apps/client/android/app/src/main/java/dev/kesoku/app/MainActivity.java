@@ -4,20 +4,28 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.ActionMode;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.annotation.Nullable;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.ServerPath;
 import com.getcapacitor.WebViewListener;
+import dev.kesoku.app.ota.VibeOtaManager;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Edge-to-edge host activity.
@@ -38,6 +46,12 @@ public class MainActivity extends BridgeActivity {
     private float safeLeftDp = 0f;
     private float imeDp = 0f;
     private volatile boolean systemMenuSuppressed = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean otaReadyConfirmed = new AtomicBoolean(false);
+    @Nullable private Runnable otaReadyCallback;
+    @Nullable private Runnable otaWatchdogRunnable;
+    private long otaWatchdogRemainingMs = 0L;
+    private long otaWatchdogArmedAtMs = 0L;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -59,7 +73,36 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(KesokuTtsPlugin.class);
         registerPlugin(KesokuUpdaterPlugin.class);
         registerPlugin(KesokuFeedbackPlugin.class);
+        registerPlugin(KesokuOtaPlugin.class);
+
+        // Evaluate silent next-launch OTA state once per process before Capacitor mounts web root.
+        VibeOtaManager.LaunchDecision otaLaunch =
+            KesokuOtaRuntime.prepareLaunchOnce(getApplicationContext());
+        if (otaLaunch.otaDirectory != null) {
+            bridgeBuilder.setServerPath(
+                new ServerPath(ServerPath.PathType.BASE_PATH, otaLaunch.otaDirectory.getAbsolutePath())
+            );
+        } else {
+            bridgeBuilder.setServerPath(
+                new ServerPath(ServerPath.PathType.ASSET_PATH, Bridge.DEFAULT_WEB_ASSET_DIR)
+            );
+        }
+        otaReadyConfirmed.set(!otaLaunch.needsConfirmation);
+        if (otaLaunch.needsConfirmation) {
+            otaWatchdogRemainingMs =
+                KesokuOtaRuntime.getManager(getApplicationContext()).getConfig().watchdogTimeoutMs;
+            otaReadyCallback = () -> {
+                otaReadyConfirmed.set(true);
+                mainHandler.post(this::cancelOtaWatchdog);
+            };
+            KesokuOtaRuntime.setOnAppReadyCallback(otaReadyCallback);
+        }
+
         super.onCreate(savedInstanceState);
+
+        if (otaLaunch.needsConfirmation && !otaReadyConfirmed.get()) {
+            armOtaWatchdog();
+        }
 
         Window window = getWindow();
         if (window != null) {
@@ -156,6 +199,81 @@ public class MainActivity extends BridgeActivity {
                 webView.postDelayed(this::syncSafeAreaCssVars, 600);
             }
         }
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (!otaReadyConfirmed.get() && otaWatchdogRemainingMs > 0L && otaWatchdogRunnable == null) {
+            armOtaWatchdog();
+        }
+    }
+
+    @Override
+    public void onStop() {
+        pauseOtaWatchdog();
+        super.onStop();
+    }
+
+    @Override
+    public void onDestroy() {
+        cancelOtaWatchdog();
+        KesokuOtaRuntime.clearOnAppReadyCallback(otaReadyCallback);
+        otaReadyCallback = null;
+        super.onDestroy();
+    }
+
+    private void armOtaWatchdog() {
+        if (otaReadyConfirmed.get() || otaWatchdogRemainingMs <= 0L) return;
+        cancelOtaWatchdog();
+        otaWatchdogArmedAtMs = SystemClock.elapsedRealtime();
+        otaWatchdogRunnable = () -> {
+            otaWatchdogRunnable = null;
+            otaWatchdogArmedAtMs = 0L;
+            if (otaReadyConfirmed.get() || isFinishing() || isDestroyed()) return;
+            VibeOtaManager mgr = KesokuOtaRuntime.getManager(getApplicationContext());
+            VibeOtaManager.RollbackResult rb = mgr.rollbackUnconfirmedLaunch("watchdog-timeout");
+            if (rb.rolledBack && getBridge() != null) {
+                WebView wv = getBridge().getWebView();
+                if (wv != null) {
+                    wv.clearCache(true);
+                }
+                if (rb.targetDirectory != null) {
+                    getBridge().setServerBasePath(rb.targetDirectory.getAbsolutePath());
+                } else {
+                    getBridge().setServerAssetPath(Bridge.DEFAULT_WEB_ASSET_DIR);
+                }
+                if (rb.needsConfirmation) {
+                    otaWatchdogRemainingMs = mgr.getConfig().watchdogTimeoutMs;
+                    armOtaWatchdog();
+                } else {
+                    otaReadyConfirmed.set(true);
+                    otaWatchdogRemainingMs = 0L;
+                }
+            }
+        };
+        mainHandler.postDelayed(otaWatchdogRunnable, otaWatchdogRemainingMs);
+    }
+
+    private void pauseOtaWatchdog() {
+        if (otaWatchdogRunnable != null) {
+            mainHandler.removeCallbacks(otaWatchdogRunnable);
+            otaWatchdogRunnable = null;
+            if (otaWatchdogArmedAtMs > 0L) {
+                long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - otaWatchdogArmedAtMs);
+                otaWatchdogRemainingMs = Math.max(1_000L, otaWatchdogRemainingMs - elapsed);
+                otaWatchdogArmedAtMs = 0L;
+            }
+        }
+    }
+
+    private void cancelOtaWatchdog() {
+        if (otaWatchdogRunnable != null) {
+            mainHandler.removeCallbacks(otaWatchdogRunnable);
+            otaWatchdogRunnable = null;
+        }
+        otaWatchdogArmedAtMs = 0L;
+        otaWatchdogRemainingMs = 0L;
     }
 
     @Override

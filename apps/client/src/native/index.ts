@@ -42,3 +42,19 @@ export {
   type SendFeedbackEmailOptions,
   type SendFeedbackEmailResult,
 } from './feedback';
+export {
+  getOtaStatus,
+  NativeOta,
+  notifyOtaAppReady,
+  OTA_BOOT_SYNC_DELAY_MS,
+  OTA_ERROR_RETRY_BACKOFF_MS,
+  OTA_FOREGROUND_SYNC_COOLDOWN_MS,
+  resetOtaClientState,
+  resetOtaToBundled,
+  syncOtaInBackground,
+  type KesokuOtaPlugin,
+  type OtaReadyResult,
+  type OtaStatus,
+  type OtaSyncResult,
+  type OtaSyncState,
+} from './ota';

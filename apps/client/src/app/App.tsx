@@ -10,6 +10,7 @@ import { AuthScreen } from '../features/auth/AuthScreen';
 import { workoutActions } from '../features/workout/store';
 import { workoutSync } from '../features/workout/sync';
 import { onDeepLink } from '../native/deeplinks';
+import { notifyOtaAppReady, OTA_BOOT_SYNC_DELAY_MS, syncOtaInBackground } from '../native/ota';
 import { getPlatform, isNative } from '../native/platform';
 import { Shell } from './Shell';
 
@@ -149,6 +150,19 @@ export function App() {
     };
   }, []);
 
+  // Silent next-launch OTA: confirm healthy mount to cancel native rollback watchdog, then check
+  // for newer signed web bundles in the background after first paint.
+  useEffect(() => {
+    if (!booted || !isNative()) return;
+    void notifyOtaAppReady();
+    const timer = setTimeout(() => {
+      void syncOtaInBackground({ force: true });
+    }, OTA_BOOT_SYNC_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [booted]);
+
   // Persist session list snapshot & last screen for offline start and purge removed sessions.
   useEffect(
     () =>
@@ -216,6 +230,7 @@ export function App() {
       if (now - lastForegroundAt >= 500) {
         lastForegroundAt = now;
         void workoutSync.onForeground();
+        if (isNative()) void syncOtaInBackground();
       }
     };
     const onVis = () => {

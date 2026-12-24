@@ -22,6 +22,7 @@ apps/client/android/capacitor-cordova-android-plugins/build/
 apps/client/android/keystore.properties
 *.jks
 *.keystore
+*.pem
 
 # iOS
 apps/client/ios/App/App/public/

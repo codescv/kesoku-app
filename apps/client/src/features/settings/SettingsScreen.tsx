@@ -17,7 +17,8 @@ import {
 } from '@kesoku/ui';
 import { APP_VERSION, kesoku } from '../../lib/client';
 import { findCatalogEntry, resolveEnabledModeList, resolveModelCatalog } from '../../lib/engineConfig';
-import { getPlatform } from '../../native/platform';
+import { getPlatform, isNative } from '../../native/platform';
+import { getOtaStatus, type OtaStatus } from '../../native/ota';
 import {
   downloadAndInstallApk,
   installApkFile,
@@ -390,7 +391,19 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     needsPermission: boolean;
   } | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [otaStatus, setOtaStatus] = useState<OtaStatus | null>(null);
   const isAndroid = getPlatform() === 'android';
+
+  useEffect(() => {
+    if (!isNative()) return;
+    let alive = true;
+    void getOtaStatus().then((st) => {
+      if (alive && st) setOtaStatus(st);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isAndroid) return;
@@ -417,9 +430,12 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     if (checkingUpdate || downloadingUpdate) return;
     setCheckingUpdate(true);
     setUpdateStatus(null);
+    // Compare GitHub APK release against the installed native APK version (not the OTA web bundle
+    // version) so a newer native binary with bridge updates is never hidden by a Web OTA bundle.
+    const installedApkVersion = otaStatus?.bundledVersion || APP_VERSION;
     let res: Awaited<ReturnType<typeof checkAndroidUpdate>>;
     try {
-      res = await checkAndroidUpdate(APP_VERSION);
+      res = await checkAndroidUpdate(installedApkVersion);
     } catch {
       setCheckingUpdate(false);
       const msg = tr('settings.checkUpdateFailed');
@@ -432,7 +448,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     if (!res.hasUpdate) {
       setDownloadedApk(null);
       setDownloadPercent(null);
-      const msg = tr('settings.alreadyLatest', { version: APP_VERSION });
+      const msg = tr('settings.alreadyLatest', { version: installedApkVersion });
       setUpdateStatus(msg);
       actions.toast(msg);
       return;
@@ -823,8 +839,13 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
         <section className="k-set-card">
           <div className="k-kv is-disabled">
             <span>{tr('settings.version')}</span>
-            <b>Kesoku v{APP_VERSION}</b>
+            <b>Kesoku v{otaStatus?.activeVersion || APP_VERSION}</b>
           </div>
+          {otaStatus?.pendingVersion && (
+            <p className="k-set-note" data-testid="ota-pending-note">
+              {tr('settings.otaPendingNextLaunch', { version: otaStatus.pendingVersion })}
+            </p>
+          )}
           {isAndroid && (
             <div className="k-update-box" data-testid="android-update-section">
               <button

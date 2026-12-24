@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "appId": "dev.kesoku.app",
+  "nativeBridgeVersion": 1,
+  "manifestUrl": "https://github.com/codescv/kesoku-app/releases/download/ota-latest/ota-manifest.json",
+  "allowedBundleHosts": [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com"
+  ],
+  "publicKeySpkiBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnGl/W+uSIyDcIVtuaQNqFyuvTnTAtvWOFHR78+l7rW3WARs6fk2wbtfPps1hkwiwouTIH7wij10Sjel5Kjfqcw=="
+}

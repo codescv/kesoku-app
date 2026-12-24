@@ -1,7 +1,7 @@
 {
   "name": "kesoku-app",
   "private": true,
-  "version": "0.1.83",
+  "version": "0.1.84",
   "description": "Kesoku — 4-platform client (Web PWA / Android / iOS) and Cloud Run relay for the self-hosted Kesoku Engine.",
   "license": "MIT",
   "type": "module",
@@ -20,7 +20,8 @@
     "check:native": "node scripts/check-native-deps.mjs",
     "check:terms": "node scripts/check-terms.mjs",
     "env:check": "./scripts/dev-env.sh sh -c 'command -v node pnpm'",
-    "build:apk": "bash scripts/build-android.sh"
+    "build:apk": "bash scripts/build-android.sh",
+    "release:ota": "node scripts/release-ota.mjs"
   },
   "devDependencies": {
     "@types/node": "~22.20.5",

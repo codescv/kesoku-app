@@ -565,6 +565,7 @@ export const ja = {
   'settings.feedbackGmailShareCopied': '宛先メールアドレスをコピーしました — 共有シートで Gmail を選び、宛先に貼り付けてください',
   'settings.feedbackNoMailApp': '利用可能なメールアプリが見つかりません',
   'settings.version': 'バージョン',
+  'settings.otaPendingNextLaunch': 'v{version} 準備完了（次回起動時に適用）',
   'settings.checkUpdate': 'アップデートを確認',
   'settings.checkingUpdate': '確認中…',
   'settings.downloadingUpdate': 'ダウンロード中…',
