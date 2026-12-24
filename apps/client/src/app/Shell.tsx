@@ -20,7 +20,8 @@ import { Composer } from '../features/session/Composer';
 import { SelectionQuote } from '../features/session/SelectionQuote';
 import { Launchpad } from '../features/session/Launchpad';
 import { makeCardContext } from '../features/session/cardContext';
-import { overlays, useOverlays } from '../features/session/overlays';
+import { overlays, useOverlays, type ImageOverlayState } from '../features/session/overlays';
+import { ImageInfoModal } from '../features/media/ImageInfoModal';
 import { MemoryPanel } from '../features/memory/MemoryPanel';
 import { DiaryPanel } from '../features/diary/DiaryPanel';
 import { NotesPanel } from '../features/notes/NotesPanel';
@@ -108,7 +109,7 @@ export function ImageLightbox({
   image,
   onClose,
 }: {
-  image: { url: string; bbox?: number[] };
+  image: ImageOverlayState;
   onClose: () => void;
 }) {
   const tr = useT();
@@ -197,6 +198,7 @@ export function ImageLightbox({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (useOverlays.getState().imageInfo) return;
         e.stopPropagation();
         onClose();
       }
@@ -572,19 +574,42 @@ export function ImageLightbox({
       onMouseMove={onMouseMove}
       onMouseUp={onMouseUp}
     >
-      <button
-        type="button"
-        className="k-imgview-close"
-        data-testid="imgview-close-btn"
-        aria-label={tr('shell.closeLightboxAria')}
-        onClick={(e) => {
-          e.stopPropagation();
-          clearSingleTapTimer();
-          onClose();
-        }}
-      >
-        <UiIcon name="close" size={20} />
-      </button>
+      <div className="k-imgview-tools">
+        {image.ref && (
+          <button
+            type="button"
+            className="k-imgview-tool k-imgview-info"
+            data-testid="imgview-info-btn"
+            title={tr('mediaInfo.tip')}
+            aria-label={tr('mediaInfo.tip')}
+            onClick={(e) => {
+              e.stopPropagation();
+              clearSingleTapTimer();
+              overlays.imageInfo({
+                ref: image.ref!,
+                sessionId: image.sessionId,
+                imageUrl: image.url,
+                name: image.name,
+              });
+            }}
+          >
+            <UiIcon name="info" size={20} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="k-imgview-tool k-imgview-close"
+          data-testid="imgview-close-btn"
+          aria-label={tr('shell.closeLightboxAria')}
+          onClick={(e) => {
+            e.stopPropagation();
+            clearSingleTapTimer();
+            onClose();
+          }}
+        >
+          <UiIcon name="close" size={20} />
+        </button>
+      </div>
       {isZoomed && (
         <button
           type="button"
@@ -627,7 +652,7 @@ export function ImageLightbox({
 
 function Overlays({ sessionId, modeId }: { sessionId: string | null; modeId: ModeId }) {
   const tr = useT();
-  const { fullscreen, peek, image } = useOverlays();
+  const { fullscreen, peek, image, imageInfo } = useOverlays();
   return (
     <>
       {fullscreen && (
@@ -639,6 +664,7 @@ function Overlays({ sessionId, modeId }: { sessionId: string | null; modeId: Mod
         </div>
       )}
       {image && <ImageLightbox image={image} onClose={() => overlays.image(null)} />}
+      {imageInfo && <ImageInfoModal target={imageInfo} onClose={() => overlays.imageInfo(null)} />}
       {peek && sessionId && <PeekSheet entry={peek.entry} glossary={peek.glossary} ctx={makeCardContext(sessionId, '', modeId)} onClose={() => overlays.peek(null)} />}
     </>
   );
@@ -680,7 +706,7 @@ export function Shell() {
   const [hudHeight, setHudHeight] = useState(46);
   const hudWrapRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
-  const hasOverlay = useOverlays((s) => Boolean(s.fullscreen || s.peek || s.image));
+  const hasOverlay = useOverlays((s) => Boolean(s.fullscreen || s.peek || s.image || s.imageInfo));
   const openDrawer = useCallback(() => actions.setUi({ drawerOpen: true }), []);
   const closeDrawer = useCallback(() => actions.setUi({ drawerOpen: false }), []);
 

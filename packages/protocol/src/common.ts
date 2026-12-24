@@ -437,3 +437,95 @@ export const RegisteredCharacterSchema = z
   })
   .passthrough();
 export type RegisteredCharacter = z.infer<typeof RegisteredCharacterSchema>;
+
+export const MediaInfoFileSchema = z
+  .object({
+    name: z.string(),
+    mime: z.string().optional(),
+    bytes: z.number().int().nonnegative().optional(),
+    mtime: z.number().optional(),
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+  })
+  .passthrough();
+export type MediaInfoFile = z.infer<typeof MediaInfoFileSchema>;
+
+export const MediaInfoRefSchema = z
+  .object({
+    index: z.number().int().positive(),
+    name: z.string().default(''),
+    ref_kind: z.enum(['base', 'mascot_identity', 'mascot_design', 'extra']).default('base'),
+    file: z.string().default(''),
+    ref: z.string().optional(),
+    auto: z.boolean().optional(),
+    form: z.string().optional(),
+    form_key: z.string().optional(),
+  })
+  .passthrough();
+export type MediaInfoRef = z.infer<typeof MediaInfoRefSchema>;
+
+export const MediaInfoCastSchema = z
+  .object({
+    name: z.string(),
+    has_ref: z.boolean().optional(),
+    mascot: z.boolean().optional(),
+    role: z.string().optional(),
+    outfit: z.string().optional(),
+    form: z.string().optional(),
+    form_key: z.string().optional(),
+    round_skill: z.string().optional(),
+    gear: z.array(z.string()).optional(),
+    marks: z.array(z.string()).optional(),
+    statuses: z.array(z.string()).optional(),
+  })
+  .passthrough();
+export type MediaInfoCast = z.infer<typeof MediaInfoCastSchema>;
+
+export const MediaInfoSceneSchema = z
+  .object({
+    location: z.string().optional(),
+    multi_panel: z.boolean().optional(),
+    panels: z.array(z.string()).optional(),
+    absent_names: z.array(z.string()).optional(),
+  })
+  .passthrough();
+export type MediaInfoScene = z.infer<typeof MediaInfoSceneSchema>;
+
+export const MediaInfoResultSchema = z
+  .object({
+    ok: z.literal(true).optional(),
+    available: z.boolean(),
+    reconstructed: z.boolean().optional(),
+    ref: z.string(),
+    file: MediaInfoFileSchema.optional(),
+    producer: z.string().optional(),
+    job_id: z.string().optional(),
+    turn: z.number().int().positive().optional(),
+    created_at: z.number().optional(),
+    model: z.string().optional(),
+    aspect_ratio: z.string().optional(),
+    image_size: z.string().optional(),
+    shot: z.string().optional(),
+    extra: z.boolean().optional(),
+    dry_run: z.boolean().optional(),
+    elapsed_ms: z.number().nonnegative().optional(),
+    safety_retries: z.number().int().nonnegative().optional(),
+    rewrite_model: z.string().optional(),
+    enhanced: z.boolean().optional(),
+    prompt_format: z.enum(['json', 'prose']).optional(),
+    compiler_model: z.string().optional(),
+    compiler_ms: z.number().nonnegative().optional(),
+    compiler_error: z.string().optional(),
+    compiler_skip_reason: z.string().optional(),
+    style_arg: z.string().optional(),
+    style_summary: z.string().optional(),
+    style_line: z.string().optional(),
+    brief: z.string().optional(),
+    base_prompt: z.string().optional(),
+    final_prompt: z.string().optional(),
+    refs: z.array(MediaInfoRefSchema).optional(),
+    cast: z.array(MediaInfoCastSchema).optional(),
+    scene: MediaInfoSceneSchema.optional(),
+  })
+  .passthrough();
+export type MediaInfoResult = z.infer<typeof MediaInfoResultSchema>;

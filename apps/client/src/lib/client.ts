@@ -736,6 +736,15 @@ export const kesoku = {
     return res;
   },
 
+  async getMediaInfo(ref: string, sessionId?: string): Promise<EngineToClientPayload<'media.info.result'>> {
+    const payload: Payload = { ref };
+    if (sessionId) payload.session_id = sessionId;
+    return kesoku.rpc<EngineToClientPayload<'media.info.result'>>('media.info', payload, {
+      ...(sessionId ? { session_id: sessionId } : {}),
+      timeoutMs: 20_000,
+    });
+  },
+
   async updateParty(sessionId: string, patch: PartyUpdatePatch): Promise<EngineToClientPayload<'party.update.result'>> {
     const payload: Payload = {
       session_id: sessionId,
