@@ -159,6 +159,32 @@ describe('client → engine payloads', () => {
     expect(validatePayload(ClientToEngine, 'user_profile.put', { nickname: '小张', profile_md: '## 基本信息\n- 工程师', cameo_opt_in: false })?.ok).toBe(true);
     expect(validatePayload(ClientToEngine, 'user_profile.put', { nickname: '小张', bio: '工程师', cameo_opt_in: false })?.ok).toBe(true);
     expect(validatePayload(EngineToClient, 'user_profile.get.result', { nickname: '小张', bio: '', profile_md: '## 基本信息\n- 工程师', cameo_opt_in: false, avatar_rev: 0 })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'media.info', { session_id: 's1', ref: 'scene_01.png' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'media.info', { ref: 'characters/g/a.png' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'media.info', { ref: '' })?.ok).toBe(false);
+    expect(
+      validatePayload(EngineToClient, 'media.info.result', {
+        ok: true,
+        available: true,
+        reconstructed: false,
+        ref: 'scene_01.png',
+        file: { name: 'scene_01.png', mime: 'image/png', bytes: 1024, width: 1280, height: 720 },
+        model: 'image-gen-test',
+        enhanced: true,
+        prompt_format: 'json',
+        final_prompt: '{"art_style":"watercolor"}',
+        refs: [{ index: 1, name: 'Alice', ref_kind: 'base', file: 'a.jpg', ref: 'characters/g/a.jpg' }],
+        cast: [{ name: 'Alice', has_ref: true, mascot: false, outfit: 'jacket' }],
+      })?.ok,
+    ).toBe(true);
+    expect(
+      validatePayload(EngineToClient, 'media.info.result', {
+        ok: true,
+        available: false,
+        ref: 'photo.jpg',
+        file: { name: 'photo.jpg', mime: 'image/jpeg', bytes: 512 },
+      })?.ok,
+    ).toBe(true);
   });
   it('returns null for unknown types', () => {
     expect(validatePayload(ClientToEngine, 'nope', {})).toBeNull();

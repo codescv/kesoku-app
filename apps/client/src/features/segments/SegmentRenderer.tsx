@@ -485,14 +485,15 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
       </div>
     );
   }
-  if (url)
-    return (
+  if (url) {
+    const infoRef = !sticker && typeof seg.ref === 'string' && seg.ref.trim() ? seg.ref.trim() : undefined;
+    const imgBtn = (
       <button
         type="button"
         className={['k-media', 'k-media-img', sticker && 'is-sticker', imgLoaded ? 'is-loaded' : 'is-loading', className].filter(Boolean).join(' ')}
         onClick={(e) => {
           e.stopPropagation();
-          overlays.image(url);
+          overlays.image(url, undefined, infoRef ? { ref: infoRef, sessionId: ctx.sessionId, name: seg.name } : undefined);
         }}
         aria-label={sticker ? t('common.viewSticker') : t('common.viewLargeImage')}
       >
@@ -512,6 +513,26 @@ export function MediaImage({ seg, ctx, className, autoHydrate }: { seg: FileSegm
         />
       </button>
     );
+    if (!infoRef) return imgBtn;
+    return (
+      <div className="k-media-wrap">
+        {imgBtn}
+        <button
+          type="button"
+          className="k-media-info-btn"
+          data-testid="media-info-btn"
+          title={t('mediaInfo.tip')}
+          aria-label={t('mediaInfo.tip')}
+          onClick={(e) => {
+            e.stopPropagation();
+            overlays.imageInfo({ ref: infoRef, sessionId: ctx.sessionId, imageUrl: url, name: seg.name });
+          }}
+        >
+          <UiIcon name="info" size={15} />
+        </button>
+      </div>
+    );
+  }
   if (lazyOnly)
     return (
       <button

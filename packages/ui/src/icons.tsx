@@ -316,6 +316,16 @@ const UI_GLYPHS = {
     ink: <path d="M2.8 12S6.2 5.8 12 5.8c1.6 0 3 .4 4.2 1M21.2 12s-3.4 6.2-9.2 6.2c-1.6 0-3-.4-4.2-1M10 14a2.8 2.8 0 0 1 4-4M4.5 4.5l15 15" />,
   },
   maximize: { ink: <path d="M14.5 4H20v5.5M20 4l-6.2 6.2M9.5 20H4v-5.5M4 20l6.2-6.2" /> },
+  info: {
+    tint: <circle cx="12" cy="12" r="8.5" />,
+    ink: (
+      <>
+        <circle cx="12" cy="12" r="8.5" />
+        <Dot cx={12} cy={8.2} r={1.05} />
+        <path d="M12 11.4v4.6" />
+      </>
+    ),
+  },
   log: {
     tint: <rect x="4.5" y="4" width="15" height="16" rx="2.5" />,
     ink: (

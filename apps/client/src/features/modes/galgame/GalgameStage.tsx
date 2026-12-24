@@ -999,7 +999,10 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
   };
   useEffect(() => {
     const ownedElsewhere = () =>
-      !!document.querySelector(ESCAPE_OWNER_SELECTOR) || !!useOverlays.getState().image || !!stageRef.current?.querySelector('.k-hud-policy-pop');
+      !!document.querySelector(ESCAPE_OWNER_SELECTOR) ||
+      !!useOverlays.getState().image ||
+      !!useOverlays.getState().imageInfo ||
+      !!stageRef.current?.querySelector('.k-hud-policy-pop');
     const isTextField = (target: EventTarget | null) => {
       const el = target as HTMLElement | null;
       if (!el) return false;
@@ -1293,8 +1296,26 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
         </div>
         <div className="gg-top-actions">
           <PolicyBadge modeId="galgame" policy={policy} onPolicyChange={onPolicyChange} glass />
+          {cgUrl && cgRef?.ref && (
+            <button
+              type="button"
+              className="gg-hud-btn gg-info"
+              data-testid="gg-info-btn"
+              aria-label={t('mediaInfo.tip')}
+              title={t('mediaInfo.tip')}
+              onClick={() => overlays.imageInfo({ ref: cgRef.ref!, sessionId: ctx.sessionId, imageUrl: cgUrl })}
+            >
+              <UiIcon name="info" size={17} />
+            </button>
+          )}
           {uiHidden && cgUrl && (
-            <button type="button" className="gg-hud-btn gg-zoom" aria-label={t('galgame.zoomCg')} title={t('galgame.zoomCg')} onClick={() => overlays.image(cgUrl)}>
+            <button
+              type="button"
+              className="gg-hud-btn gg-zoom"
+              aria-label={t('galgame.zoomCg')}
+              title={t('galgame.zoomCg')}
+              onClick={() => overlays.image(cgUrl, undefined, cgRef?.ref ? { ref: cgRef.ref, sessionId: ctx.sessionId } : undefined)}
+            >
               <UiIcon name="maximize" size={17} />
             </button>
           )}

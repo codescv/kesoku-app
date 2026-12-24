@@ -43,7 +43,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.83';
+export const APP_VERSION = '0.1.84';
 
 type Payload = Record<string, unknown>;
 
@@ -734,6 +734,15 @@ export const kesoku = {
     );
     actions.removeRosterMember(sessionId, res?.key || key);
     return res;
+  },
+
+  async getMediaInfo(ref: string, sessionId?: string): Promise<EngineToClientPayload<'media.info.result'>> {
+    const payload: Payload = { ref };
+    if (sessionId) payload.session_id = sessionId;
+    return kesoku.rpc<EngineToClientPayload<'media.info.result'>>('media.info', payload, {
+      ...(sessionId ? { session_id: sessionId } : {}),
+      timeoutMs: 20_000,
+    });
   },
 
   async updateParty(sessionId: string, patch: PartyUpdatePatch): Promise<EngineToClientPayload<'party.update.result'>> {

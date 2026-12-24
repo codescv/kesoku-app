@@ -7,6 +7,7 @@ import {
   EngineConfigSchema,
   LexTokenSchema,
   LlmOverrideSchema,
+  MediaInfoResultSchema,
   MemoryFileSchema,
   MemoryPolicySchema,
   MemoryProposalSchema,
@@ -269,6 +270,7 @@ export const ClientToEngine = {
   /** Relay-consumed. */
   'media.refresh': z.object({ object: z.string().max(200) }),
   'media.hydrate': z.object({ session_id: sid.optional(), message_id: z.string().optional(), ref: z.string().max(400) }),
+  'media.info': z.object({ session_id: sid.optional(), ref: z.string().min(1).max(1024) }),
   'lexical.explain': z
     .object({
       session_id: sid,
@@ -541,6 +543,7 @@ export const EngineToClient = {
   'voice.preview.result': ok,
   'media.ticket.ok': z.object({ object: z.string(), put_url: z.string(), expires_at: z.number(), max_bytes: z.number().int(), headers: z.record(z.string()).optional() }).passthrough(),
   'media.refresh.ok': z.object({ object: z.string(), url: z.string(), expires_at: z.number() }).passthrough(),
+  'media.info.result': MediaInfoResultSchema,
   'lexical.explain.result': z
     .object({
       text: z.string().optional(),
