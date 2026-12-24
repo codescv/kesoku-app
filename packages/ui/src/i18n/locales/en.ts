@@ -563,6 +563,7 @@ export const en = {
   'settings.feedbackGmailShareCopied': 'Recipient email copied — select Gmail in the share sheet and paste To:',
   'settings.feedbackNoMailApp': 'No email app available',
   'settings.version': 'Version',
+  'settings.otaPendingNextLaunch': 'v{version} ready for next launch',
   'settings.checkUpdate': 'Check for Updates',
   'settings.checkingUpdate': 'Checking for updates…',
   'settings.downloadingUpdate': 'Downloading update…',

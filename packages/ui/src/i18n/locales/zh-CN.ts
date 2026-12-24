@@ -565,6 +565,7 @@ export const zhCN = {
   'settings.feedbackGmailShareCopied': '已复制收件邮箱 — 请在分享菜单中选择 Gmail 并粘贴收件人',
   'settings.feedbackNoMailApp': '未找到可用的邮件应用',
   'settings.version': '版本',
+  'settings.otaPendingNextLaunch': 'v{version} 已就绪，下次启动生效',
   'settings.checkUpdate': '检查更新',
   'settings.checkingUpdate': '检查更新中…',
   'settings.downloadingUpdate': '正在下载更新…',
