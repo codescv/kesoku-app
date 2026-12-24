@@ -219,7 +219,12 @@ function MediaPreview({ file }: { file: ReadResult }) {
   if (file.mime.startsWith('image/')) {
     return (
       <div className="k-fb-media">
-        <button type="button" className="k-fb-img-btn" onClick={() => overlays.image(url)} aria-label={t('common.viewLargeImage')}>
+        <button
+          type="button"
+          className="k-fb-img-btn"
+          onClick={() => overlays.image(url, undefined, { ref, name: file.name })}
+          aria-label={t('common.viewLargeImage')}
+        >
           <img src={url} alt={file.name} />
         </button>
       </div>

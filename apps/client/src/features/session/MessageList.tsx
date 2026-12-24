@@ -298,7 +298,7 @@ export function UserImageThumb({
       aria-label={ariaLabel}
       onClick={(e) => {
         e.stopPropagation();
-        overlays.image(url);
+        overlays.image(url, undefined, a.ref ? { ref: a.ref, sessionId, name: a.filename } : undefined);
       }}
     >
       <img
