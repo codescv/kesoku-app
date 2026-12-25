@@ -24,6 +24,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.ServerPath;
 import com.getcapacitor.WebViewListener;
 import dev.kesoku.app.ota.VibeOtaManager;
+import dev.kesoku.app.ota.VibeOtaWatchdog;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -49,9 +50,21 @@ public class MainActivity extends BridgeActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean otaReadyConfirmed = new AtomicBoolean(false);
     @Nullable private Runnable otaReadyCallback;
-    @Nullable private Runnable otaWatchdogRunnable;
-    private long otaWatchdogRemainingMs = 0L;
-    private long otaWatchdogArmedAtMs = 0L;
+    private final VibeOtaWatchdog otaWatchdog = new VibeOtaWatchdog(
+        SystemClock::elapsedRealtime,
+        new VibeOtaWatchdog.Scheduler() {
+            @Override
+            public void schedule(Runnable task, long delayMs) {
+                mainHandler.postDelayed(task, delayMs);
+            }
+
+            @Override
+            public void cancel(Runnable task) {
+                mainHandler.removeCallbacks(task);
+            }
+        },
+        this::onOtaWatchdogTimeout
+    );
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -89,12 +102,14 @@ public class MainActivity extends BridgeActivity {
             );
         }
         otaReadyConfirmed.set(!otaLaunch.needsConfirmation);
+        long initialWatchdogTimeoutMs = 0L;
         if (otaLaunch.needsConfirmation) {
-            otaWatchdogRemainingMs =
+            initialWatchdogTimeoutMs =
                 KesokuOtaRuntime.getManager(getApplicationContext()).getConfig().watchdogTimeoutMs;
             otaReadyCallback = () -> {
                 otaReadyConfirmed.set(true);
-                mainHandler.post(this::cancelOtaWatchdog);
+                otaWatchdog.disarm();
+                mainHandler.post(otaWatchdog::disarm);
             };
             KesokuOtaRuntime.setOnAppReadyCallback(otaReadyCallback);
         } else {
@@ -104,7 +119,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         if (otaLaunch.needsConfirmation && !otaReadyConfirmed.get()) {
-            armOtaWatchdog();
+            otaWatchdog.arm(initialWatchdogTimeoutMs);
         }
 
         Window window = getWindow();
@@ -207,82 +222,52 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStart() {
         super.onStart();
-        if (!otaReadyConfirmed.get() && otaWatchdogRemainingMs > 0L && otaWatchdogRunnable == null) {
-            armOtaWatchdog();
+        if (!otaReadyConfirmed.get()) {
+            otaWatchdog.resume();
         }
     }
 
     @Override
     public void onStop() {
-        pauseOtaWatchdog();
+        otaWatchdog.pause();
         super.onStop();
     }
 
     @Override
     public void onDestroy() {
-        cancelOtaWatchdog();
+        otaWatchdog.disarm();
         KesokuOtaRuntime.clearOnAppReadyCallback(otaReadyCallback);
         otaReadyCallback = null;
         super.onDestroy();
     }
 
-    private void armOtaWatchdog() {
-        if (otaReadyConfirmed.get() || otaWatchdogRemainingMs <= 0L) return;
-        cancelOtaWatchdog();
-        otaWatchdogArmedAtMs = SystemClock.elapsedRealtime();
-        otaWatchdogRunnable = () -> {
-            otaWatchdogRunnable = null;
-            otaWatchdogArmedAtMs = 0L;
-            if (otaReadyConfirmed.get() || isFinishing() || isDestroyed()) return;
-            VibeOtaManager mgr = KesokuOtaRuntime.getManager(getApplicationContext());
-            VibeOtaManager.RollbackResult rb =
-                KesokuOtaRuntime.rollbackUnconfirmedLaunch(getApplicationContext(), "watchdog-timeout");
-            if (rb.rolledBack && getBridge() != null) {
-                WebView wv = getBridge().getWebView();
-                if (wv != null) {
-                    wv.clearCache(true);
-                }
-                if (rb.targetDirectory != null) {
-                    getBridge().setServerBasePath(rb.targetDirectory.getAbsolutePath());
-                } else {
-                    getBridge().setServerAssetPath(Bridge.DEFAULT_WEB_ASSET_DIR);
-                }
-                if (rb.needsConfirmation) {
-                    otaWatchdogRemainingMs = mgr.getConfig().watchdogTimeoutMs;
-                    armOtaWatchdog();
-                } else {
-                    otaReadyConfirmed.set(true);
-                    otaWatchdogRemainingMs = 0L;
-                    otaReadyCallback = null;
-                }
-            } else if (!rb.needsConfirmation) {
+    private void onOtaWatchdogTimeout() {
+        if (otaReadyConfirmed.get() || isFinishing() || isDestroyed()) return;
+        VibeOtaManager mgr = KesokuOtaRuntime.getManager(getApplicationContext());
+        VibeOtaManager.RollbackResult rb =
+            KesokuOtaRuntime.rollbackUnconfirmedLaunch(getApplicationContext(), "watchdog-timeout");
+        if (rb.rolledBack && getBridge() != null) {
+            WebView wv = getBridge().getWebView();
+            if (wv != null) {
+                wv.clearCache(true);
+            }
+            if (rb.targetDirectory != null) {
+                getBridge().setServerBasePath(rb.targetDirectory.getAbsolutePath());
+            } else {
+                getBridge().setServerAssetPath(Bridge.DEFAULT_WEB_ASSET_DIR);
+            }
+            if (rb.needsConfirmation) {
+                otaWatchdog.arm(mgr.getConfig().watchdogTimeoutMs);
+            } else {
                 otaReadyConfirmed.set(true);
-                otaWatchdogRemainingMs = 0L;
+                otaWatchdog.disarm();
                 otaReadyCallback = null;
             }
-        };
-        mainHandler.postDelayed(otaWatchdogRunnable, otaWatchdogRemainingMs);
-    }
-
-    private void pauseOtaWatchdog() {
-        if (otaWatchdogRunnable != null) {
-            mainHandler.removeCallbacks(otaWatchdogRunnable);
-            otaWatchdogRunnable = null;
-            if (otaWatchdogArmedAtMs > 0L) {
-                long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - otaWatchdogArmedAtMs);
-                otaWatchdogRemainingMs = Math.max(1_000L, otaWatchdogRemainingMs - elapsed);
-                otaWatchdogArmedAtMs = 0L;
-            }
+        } else if (!rb.needsConfirmation) {
+            otaReadyConfirmed.set(true);
+            otaWatchdog.disarm();
+            otaReadyCallback = null;
         }
-    }
-
-    private void cancelOtaWatchdog() {
-        if (otaWatchdogRunnable != null) {
-            mainHandler.removeCallbacks(otaWatchdogRunnable);
-            otaWatchdogRunnable = null;
-        }
-        otaWatchdogArmedAtMs = 0L;
-        otaWatchdogRemainingMs = 0L;
     }
 
     @Override
