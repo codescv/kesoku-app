@@ -341,6 +341,7 @@ function createInitialFixtureState() {
   return {
     personas,
     sessions,
+    workspaceFiles: {},
     policies: { ...defaultPolicies },
     defaultPolicies,
     defaultLlm: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true },
@@ -725,6 +726,38 @@ function handleWsConnection(socket, req) {
       case 'workspace.list':
         reply(msg, 'workspace.list.result', { entries: [] });
         return;
+      case 'workspace.read': {
+        const rel = String(p.rel_path ?? '');
+        if (!(rel in state.workspaceFiles)) {
+          reply(msg, 'error', { code: 'NOT_FOUND', message: `Not found: ${rel}` });
+          return;
+        }
+        const content = state.workspaceFiles[rel];
+        const sha256 = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+        reply(msg, 'workspace.read.result', {
+          rel_path: rel,
+          name: rel.split('/').pop() || rel,
+          kind: 'text',
+          size: Buffer.byteLength(content, 'utf8'),
+          sha256,
+          content,
+          writable: true,
+        });
+        return;
+      }
+      case 'workspace.write': {
+        const rel = String(p.path ?? p.rel_path ?? '');
+        const content = String(p.content ?? '');
+        state.workspaceFiles[rel] = content;
+        const sha256 = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+        reply(msg, 'workspace.write.result', {
+          rel_path: rel,
+          path: rel,
+          bytes_written: Buffer.byteLength(content, 'utf8'),
+          sha256,
+        });
+        return;
+      }
       default:
         reply(msg, `${type}.result`, { ok: true });
     }

@@ -3,10 +3,15 @@ feature: hud-drawer-and-modals
 watches:
   - packages/hud/src/**
   - packages/ui/src/primitives.tsx
+  - packages/ui/src/ime.ts
   - apps/client/src/app/TopBar.tsx
   - apps/client/src/app/MobileDrawer.tsx
   - apps/client/src/features/rules/**
   - apps/client/src/features/modes/**
+  - apps/client/src/features/files/FileBrowser.tsx
+  - apps/client/src/features/notes/NotesPanel.tsx
+  - apps/client/src/features/proposals/ProposalCard.tsx
+  - apps/client/src/features/cards/kinds/LessonCard.tsx
   - apps/client/src/features/memory/MemoryPanel.tsx
   - e2e/hud-drawer-and-modals.spec.ts
 ---
@@ -20,7 +25,7 @@ watches:
 
 ## Selectors (`data-testid` & DOM)
 - HUD & TopBar: `data-testid="mode-hud-wrap"`, `data-testid="capsule-rules-btn"`, `data-testid="capsule-rules-count"`, `data-testid="topbar-role-<id>"`, `.k-hud-mistakes`, `.k-hud-policy-badge`.
-- Sheet & Drawer: `data-testid="sheet-handle"`, `data-testid="memory-role-select"`, `.k-drawer[role="dialog"]`, `.km-mistakes`.
+- Sheet & Drawer: `data-testid="sheet-handle"`, `data-testid="memory-role-select"`, `data-testid="file-browser"`, `data-testid="notes-panel"`, `data-testid="notes-pin-toggle"`, `.k-drawer[role="dialog"]`, `.km-mistakes`, `.km-lesson`.
 - HouseRulesModal: `data-testid="house-rules-backdrop"`, `data-testid="house-rules-modal"`, `data-testid="house-rules-close"`, `data-testid="house-rules-active-list"`, `data-testid="house-rules-retired-toggle"`, `data-testid="house-rules-retired-list"`, `data-testid="rule-card-<id>"`, `data-testid="rules-add-textarea"`, `data-testid="rules-add-submit"`.
 
 ## Shortcuts & Gestures
@@ -30,15 +35,21 @@ watches:
 
 ## Observable Invariants
 - **Safe backdrop drag-dismiss**: `mousedown`/`pointerdown` inside `house-rules-modal` followed by `mouseup` on `house-rules-backdrop` never dismisses the modal (`backdropDownRef` tracks origin).
-- **IME composition guard**: `Escape` and `Ctrl/Cmd+Enter` while `isComposing: true` (or `keyCode === 229`) never dismiss `HouseRulesModal` or prematurely submit incomplete candidate text.
+- **IME composition guard**: `Escape` and `Enter`/`Ctrl+Enter` while `isComposing: true` (or `keyCode === 229` / `key === 'Process'`) never dismiss `HouseRulesModal`, `FileBrowser` new-entry bar, `Sheet` / `RosterEditSheet`, or `ProposalCard` inline edits.
+- **Flat vector icons & plain workspace copy**: `NotesPanel` (`notes-pin-toggle`, `.k-note-pin-badge`), `LessonPanel`, `MistakesPanel`, and `LessonCard` use flat SVG `<UiIcon />` glyphs with zero chrome emoji and never expose `$AWD` envvar paths.
 - Opening and dismissing `MobileDrawer` and mobile `Sheet` panels at `390×844` produce zero horizontal overflow and zero console/page errors.
 
 ## Source Anchors
 - `packages/hud/src/ModeHud.tsx`
 - `packages/hud/src/PolicyBadge.tsx`
 - `packages/ui/src/primitives.tsx`
+- `packages/ui/src/ime.ts`
 - `apps/client/src/app/TopBar.tsx`
 - `apps/client/src/app/MobileDrawer.tsx`
 - `apps/client/src/features/rules/HouseRulesModal.tsx`
+- `apps/client/src/features/files/FileBrowser.tsx`
+- `apps/client/src/features/notes/NotesPanel.tsx`
+- `apps/client/src/features/proposals/ProposalCard.tsx`
+- `apps/client/src/features/cards/kinds/LessonCard.tsx`
 - `apps/client/src/features/memory/MemoryPanel.tsx`
 - `e2e/hud-drawer-and-modals.spec.ts`

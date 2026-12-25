@@ -1,7 +1,7 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { RegisteredCharacter } from '@kesoku/protocol';
-import { HpBar, ProgressBar, Sheet, UiIcon, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
+import { HpBar, ProgressBar, Sheet, UiIcon, isImeEvent, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
 import { VERSION_LABELS, comboGauge, partyCombos, resolveGameVersion, trpgPhase, type HudPanel } from '@kesoku/hud';
 import type { CardContext, PartyUpdatePatch, RosterUpdatePatch } from '../../cards/types';
 import { MatchupRows, TypeBadge, matchupOf } from '../../cards/pokemon';
@@ -65,7 +65,16 @@ function MistakesPanel({ stateFiles, ctx }: { stateFiles: Record<string, unknown
   const t = useT();
   const items = mistakeItems(stateFiles);
   return (
-    <Panel title={t('panel.mistakesTitle')} badge={items.length ? <span className="kc-badge kc-badge-danger-soft">{t('panel.dueCount', { count: items.length })}</span> : undefined} className="km-mistakes">
+    <Panel
+      title={
+        <>
+          <UiIcon name="book" size={16} className="km-panel-title-icon is-danger" />
+          <span>{t('panel.mistakesTitle')}</span>
+        </>
+      }
+      badge={items.length ? <span className="kc-badge kc-badge-danger-soft">{t('panel.dueCount', { count: items.length })}</span> : undefined}
+      className="km-mistakes"
+    >
       {!items.length && <Empty>{t('panel.noDueMistakes')}</Empty>}
       <ul className="km-list">
         {items.map((it, i) => {
@@ -416,7 +425,7 @@ function RosterEditSheet({
   useEffect(() => {
     if (!member) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isImeEvent(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         onCloseRef.current();
@@ -696,7 +705,7 @@ function RosterDeleteSheet({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isImeEvent(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!busyRef.current) cancelRef.current();
@@ -1750,7 +1759,7 @@ function PartySwapSheet({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isImeEvent(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         onCloseRef.current();
@@ -2082,7 +2091,7 @@ function PartyDismissSheet({ target, busy, error, onCancel, onConfirm }: PartyDi
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isImeEvent(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!busyRef.current) cancelRef.current();
@@ -2666,7 +2675,16 @@ function LessonPanel({ stateFiles, ctx }: { stateFiles: Record<string, unknown>;
   const head = [book, no ? (/^\d+$/.test(no) ? t('hud.lessonNo', { no }) : no) : ''].filter(Boolean).join(' ');
   return (
     <>
-      <Panel title={`📘 ${head || t('panel.lessonOutlineFallback')}`} badge={segs.length ? <span className="kc-badge kc-badge-mode">{Math.min(idx + 1, segs.length)}/{segs.length}</span> : undefined} className="km-lesson">
+      <Panel
+        title={
+          <>
+            <UiIcon name="book" size={16} className="km-panel-title-icon" />
+            <span>{head || t('panel.lessonOutlineFallback')}</span>
+          </>
+        }
+        badge={segs.length ? <span className="kc-badge kc-badge-mode">{Math.min(idx + 1, segs.length)}/{segs.length}</span> : undefined}
+        className="km-lesson"
+      >
         {title && <div className="km-lesson-title">《{title}》</div>}
         {segs.length > 0 && <ProgressBar value={Math.min(idx + 1, segs.length)} max={segs.length} />}
         {!segs.length && <Empty>{t('panel.noLessonLoaded')}</Empty>}

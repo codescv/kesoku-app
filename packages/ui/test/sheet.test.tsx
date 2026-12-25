@@ -226,4 +226,23 @@ describe('<Sheet> pull-down-at-top dismiss & smooth close', () => {
     });
     expect(container.querySelector('.k-sheet')).toBeNull();
   });
+
+  it('ignores Escape during IME composition and closes only on clean Escape', () => {
+    const onClose = vi.fn();
+    render(
+      <Sheet open onClose={onClose} title="编辑角色">
+        <input aria-label="name" />
+      </Sheet>,
+    );
+
+    const imeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    Object.defineProperty(imeEsc, 'isComposing', { value: true });
+    window.dispatchEvent(imeEsc);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', bubbles: true, cancelable: true }));
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

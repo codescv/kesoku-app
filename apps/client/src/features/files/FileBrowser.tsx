@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { EngineToClientPayload } from '@kesoku/protocol';
-import { UiIcon, fileIconName, formatLocaleDate, t as tGlobal, useLocale, useT, type UiIconName, type ResolvedLocale, type MessageKey } from '@kesoku/ui';
+import { UiIcon, fileIconName, formatLocaleDate, isImeEvent, t as tGlobal, useLocale, useT, type UiIconName, type ResolvedLocale, type MessageKey } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { getHostBridge, isSameOriginUrl, rewriteHostMediaUrl } from '../../lib/hostBridge';
 import { actions, useStore } from '../../lib/store';
@@ -678,7 +678,13 @@ export function FileBrowser({ onClose }: { onClose: () => void }) {
                   autoCorrect="off"
                   spellCheck={false}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') setCreating(null);
+                    if (isImeEvent(e)) return;
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.nativeEvent.stopPropagation();
+                      setCreating(null);
+                    }
                   }}
                 />
                 <button type="submit" className="fb-act is-primary" disabled={busy || !validEntryName(newName)} aria-label={t('common.create')} title={t('common.create')}>

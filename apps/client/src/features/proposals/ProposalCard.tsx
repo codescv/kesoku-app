@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { MemoryProposal, ProposalOp } from '@kesoku/protocol';
 import { kesoku } from '../../lib/client';
 import { actions } from '../../lib/store';
-import { UiIcon, useT } from '@kesoku/ui';
+import { UiIcon, isImeEvent, useT } from '@kesoku/ui';
 
 /**
  * Inline `confirm_only` memory confirmation card (UI doc §5.1). Not a modal, never steals focus.
@@ -73,7 +73,15 @@ export function ProposalCard({ proposal, compact }: { proposal: MemoryProposal; 
                 value={op.text}
                 onChange={(e) => setOps((arr) => arr.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))}
                 onBlur={() => setEditing(null)}
-                onKeyDown={(e) => e.key === 'Enter' && setEditing(null)}
+                onKeyDown={(e) => {
+                  if (isImeEvent(e)) return;
+                  if (e.key === 'Enter' || e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.nativeEvent.stopPropagation();
+                    setEditing(null);
+                  }
+                }}
               />
             ) : (
               <button type="button" className="k-proposal-text" onClick={() => setEditing(i)} title={tr('proposal.tapToEdit')}>

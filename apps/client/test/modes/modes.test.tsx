@@ -460,9 +460,15 @@ describe('ModePanel', () => {
     rerender(<ModePanel panel="dex" stateFiles={sf} modePrefs={{ game_version: 'sv' }} ctx={ctx} />);
     expect(screen.getByText('朱／紫 SV')).toBeTruthy();
     rerender(<ModePanel panel="lesson" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
-    expect(screen.getByText('📘 初级 第21课')).toBeTruthy();
+    expect(screen.getByText('初级 第21课')).toBeTruthy();
+    expect(document.querySelector('.km-lesson .km-panel-title [data-ui-icon="book"]')).toBeTruthy();
+    expect(document.querySelector('.km-lesson .km-panel-title')?.textContent ?? '').not.toMatch(/📘/u);
     expect(screen.getByText('2/3')).toBeTruthy();
     expect(screen.getByText('居酒屋')).toBeTruthy();
+    rerender(<ModePanel panel="mistakes" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
+    expect(screen.getByText('待复习错题本')).toBeTruthy();
+    expect(document.querySelector('.km-mistakes .km-panel-title [data-ui-icon="book"]')).toBeTruthy();
+    expect(document.querySelector('.km-mistakes .km-panel-title')?.textContent ?? '').not.toMatch(/📕/u);
   });
 
   it('equipRows: exclusive flag and trigger tags (object & legacy string triggers)', () => {
@@ -1164,6 +1170,17 @@ describe('ModePanel', () => {
       const form = screen.getByTestId('roster-edit-form');
       expect(container.contains(form)).toBe(false);
       expect(form.closest('.km-roster-sheet-portal')?.parentElement).toBe(document.body);
+
+      // IME composition Escape (isComposing / keyCode 229) MUST NOT close RosterEditSheet or the underlying Sheet.
+      const imeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      Object.defineProperty(imeEsc, 'isComposing', { value: true });
+      window.dispatchEvent(imeEsc);
+      expect(screen.getByTestId('roster-edit-form')).toBeTruthy();
+      const ime229 = new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true });
+      window.dispatchEvent(ime229);
+      expect(screen.getByTestId('roster-edit-form')).toBeTruthy();
+      // Reset the raw keydown spy: IME events intentionally propagate without preventDefault/stopImmediatePropagation.
+      outerEscape.mockClear();
 
       // Capture-phase Escape closes ONLY RosterEditSheet and stops propagation to outer sheet listener.
       fireEvent.keyDown(window, { key: 'Escape' });

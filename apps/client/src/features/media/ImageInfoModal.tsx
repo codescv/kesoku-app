@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { MediaInfoCast, MediaInfoRef, MediaInfoResult } from '@kesoku/protocol';
-import { UiIcon, useT } from '@kesoku/ui';
+import { UiIcon, isImeEvent, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { copyText } from '../../native';
 import type { ImageInfoTarget } from '../session/overlays';
@@ -168,7 +168,7 @@ export function ImageInfoModal({ target, onClose }: ImageInfoModalProps) {
   // Capture-phase Escape closes ImageInfoModal first without dismissing ImageLightbox underneath.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isImeEvent(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         onClose();

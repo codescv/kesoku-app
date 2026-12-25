@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineToClientPayload } from '@kesoku/protocol';
-import { Segmented, UiIcon, formatLocaleDate, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
+import { Segmented, UiIcon, formatLocaleDate, isImeEvent, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { actions, useStore } from '../../lib/store';
+import { copyText } from '../../native/selection';
 import { Markdown } from '../segments/Markdown';
 import {
   buildMonthGrid,
@@ -637,10 +638,9 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
   );
 
   const handleCopy = useCallback(async (body: string) => {
+    if (!body) return;
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(body);
-      }
+      await copyText(body);
       actions.toast(tGlobal('common.copiedClipboard'));
     } catch {
       actions.toast(tGlobal('common.copyFailed'), 'error');
@@ -1223,6 +1223,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
               value={rawDraft}
               onChange={(e) => setRawDraft(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeEvent(e)) return;
                 if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
                   e.preventDefault();
                   void handleSaveRaw();
@@ -1257,7 +1258,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
                 value={composerText}
                 onChange={(e) => handleComposerChange(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (isImeEvent(e)) return;
                   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                     e.preventDefault();
                     void handleAddEntry();
@@ -1358,6 +1359,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
                                 className="k-diary-act"
                                 aria-label={tr('common.copy')}
                                 title={tr('common.copy')}
+                                disabled={!item.body}
                                 onClick={() => void handleCopy(item.body)}
                               >
                                 <UiIcon name="copy" size={15} />
@@ -1387,11 +1389,14 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
                               onChange={(e) => setEditingBody(e.target.value)}
                               disabled={saving}
                               onKeyDown={(e) => {
-                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                if (isImeEvent(e)) return;
                                 if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                                   e.preventDefault();
                                   void handleSaveCardEdit(item.id);
                                 } else if (e.key === 'Escape' && !saving) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  e.nativeEvent.stopPropagation();
                                   setEditingId(null);
                                   setEditingBody('');
                                 }

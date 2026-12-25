@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
+import { isImeEvent } from '@kesoku/ui';
 
 const LOCK_SLOP_PX = 10;
 const HORIZ_RATIO = 1.25;
@@ -401,7 +402,7 @@ export function MobileDrawer({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.defaultPrevented || e.key !== 'Escape' || isImeEvent(e)) return;
       if (hasDomOverlay(CLOSE_BLOCK_SELECTOR)) return;
       onCloseRef.current();
     };

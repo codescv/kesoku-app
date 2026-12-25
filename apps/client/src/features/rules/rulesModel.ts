@@ -278,11 +278,4 @@ export function extractTombstoneConflict(err: unknown): TombstoneConflict | null
   return { id, text };
 }
 
-/** True when a keyboard event originates from an active IME composition session. */
-export function isImeEvent(e: {
-  isComposing?: boolean;
-  keyCode?: number;
-  nativeEvent?: { isComposing?: boolean; keyCode?: number };
-}): boolean {
-  return Boolean(e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229 || e.nativeEvent?.keyCode === 229);
-}
+export { isImeEvent } from '@kesoku/ui';

@@ -6,7 +6,7 @@ import type {
 } from 'react';
 import type { MemoryPolicy, ModeId } from '@kesoku/protocol';
 import { ModeHud, detectActiveMode, normalizeModeId } from '@kesoku/hud';
-import { ModeIcon, Sheet, UiIcon, modeMeta, useT } from '@kesoku/ui';
+import { ModeIcon, Sheet, UiIcon, isImeEvent, modeMeta, useT } from '@kesoku/ui';
 import { kesoku } from '../lib/client';
 import { resolveDefaultRole } from '../lib/engineConfig';
 import { actions, useStore } from '../lib/store';
@@ -197,7 +197,7 @@ export function ImageLightbox({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isImeEvent(e)) {
         if (useOverlays.getState().imageInfo) return;
         e.stopPropagation();
         onClose();
@@ -787,7 +787,7 @@ export function Shell() {
         const draftRole = s.ui.roleFilter ?? (s.currentSessionId ? s.sessions[s.currentSessionId]?.role : null) ?? s.ui.draftRole ?? null;
         useStore.setState({ currentSessionId: null });
         actions.setUi({ launchpad: true, screen: 'chat', draftRole });
-      } else if (e.key === 'Escape') {
+      } else if (e.key === 'Escape' && !e.defaultPrevented && !isImeEvent(e)) {
         if (useStore.getState().ui.inspector?.kind === 'word') actions.setUi({ inspector: null });
         if ((desktop || tablet) && useStore.getState().ui.drawerOpen) actions.setUi({ drawerOpen: false });
       }

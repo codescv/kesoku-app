@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
-import { UiIcon, modeMeta, useLocale, useT } from '@kesoku/ui';
+import { UiIcon, isImeEvent, modeMeta, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { isImageMedia, putCachedImage } from '../../lib/mediaCache';
 import { clampChoiceForWire, formatChoiceText, formatPickedMessage, MAX_WIRE_CHOICE_CHARS } from '../../lib/pick';
@@ -881,6 +881,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
             }}
             onPaste={handlePaste}
             onKeyDown={(e) => {
+              if (isImeEvent(e)) return;
               if (e.key === 'Escape') {
                 if (sttRef.current) {
                   e.preventDefault();
@@ -899,7 +900,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
                 }
               }
               // Plain Enter / Shift+Enter keep the native textarea behavior (insert a newline).
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 if (canSend) void send();
               }

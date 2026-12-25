@@ -5,6 +5,9 @@ watches:
   - apps/client/src/features/session/Composer.tsx
   - apps/client/src/features/session/MediaPickerSheet.tsx
   - apps/client/src/features/session/SelectionQuote.tsx
+  - apps/client/src/features/session/cardContext.ts
+  - apps/client/src/features/diary/DiaryPanel.tsx
+  - apps/client/src/native/selection.ts
   - apps/client/src/features/segments/**
   - apps/client/src/features/stream/**
   - apps/client/src/features/media/**
@@ -33,12 +36,15 @@ watches:
 - Inline (`$...$`) and display (`$$...$$`) LaTeX formulas render via KaTeX DOM nodes with zero `.k-math-fallback` errors.
 - Ready image segments load cleanly from same-origin `/local-media/...` with `naturalWidth > 0`, while pending media entries (`media.pending`) never downgrade into `.k-media-failed`.
 - Visible timeline text contains zero raw protocol envelope keys (`reply_to`, `session_id`, `client_msg_id`) or template leaks (`[object Object]`, `undefined`, `NaN`).
-- Pressing `Ctrl+Enter` during active IME composition (`isComposing: true`) never dispatches a message prematurely.
+- Pressing `Ctrl+Enter` or `Escape` during active IME composition (`isComposing: true` / `keyCode === 229`) never dispatches a message or cancels active staged input prematurely.
+- All clipboard copy entrypoints (`NotesPanel`, `DiaryPanel`, `cardContext.copy`, `SelectionQuote`, `ImageInfoModal`) route through unified `copyText()` and fall back cleanly to hidden-textarea `execCommand('copy')` when `navigator.clipboard.writeText` is blocked.
 - Both desktop (`1280×800` Light) and mobile (`390×844` Dark) chat timelines render with zero horizontal overflow; mobile user bubbles align with the `14px` horizontal timeline gutter and fenced `.k-code > code` blocks preserve trailing right padding during horizontal scroll.
 
 ## Source Anchors
 - `apps/client/src/features/session/MessageList.tsx`
 - `apps/client/src/features/session/Composer.tsx`
+- `apps/client/src/features/session/cardContext.ts`
+- `apps/client/src/native/selection.ts`
 - `apps/client/src/features/segments/SegmentRenderer.tsx`
 - `apps/client/src/features/segments/MathFormula.tsx`
 - `e2e/chat-timeline-and-media.spec.ts`

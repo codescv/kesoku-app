@@ -503,7 +503,9 @@
 .k-col-right > .km-panel:first-child { padding-top: calc(var(--k-gutter) + var(--safe-t)); }
 .k-col-right > .km-panel + .km-panel { margin-top: 0; border-top: 1px solid var(--line); }
 .km-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.km-panel-title { font-size: 18px; font-weight: 900; line-height: 1.3; }
+.km-panel-title { display: inline-flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 900; line-height: 1.3; min-width: 0; }
+.km-panel-title-icon { flex-shrink: 0; color: var(--mode, var(--primary)); }
+.km-panel-title-icon.is-danger { color: var(--danger); }
 .k-sheet-body > .km-panel:first-child { border: 0; padding: 0; background: transparent; }
 .k-sheet-body > .km-panel:first-child > .km-panel-head > .km-panel-title { display: none; }
 .km-sub { font-size: 13px; font-weight: 900; color: var(--ink-2); margin-top: 2px; }

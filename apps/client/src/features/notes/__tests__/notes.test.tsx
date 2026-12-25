@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { setUiLanguage } from '@kesoku/ui';
 
 const rpcMock = vi.hoisted(() => vi.fn());
@@ -452,7 +452,7 @@ describe('NotesPanel interactions', () => {
     const firstSha = fakeSha256(emptyFs.content!);
 
     // 2. Subsequent write chains the returned res.sha256
-    fireEvent.click(screen.getByRole('button', { name: '置顶' }));
+    fireEvent.click(within(screen.getByTestId('note-card')).getByRole('button', { name: '置顶' }));
     await waitFor(() => expect(document.querySelectorAll('.k-note-card.is-pinned')).toHaveLength(1));
     expect(rpcMock).toHaveBeenCalledWith(
       'workspace.write',
@@ -517,7 +517,9 @@ describe('NotesPanel interactions', () => {
     const composer = screen.getByLabelText('新便签内容') as HTMLTextAreaElement;
     fireEvent.change(composer, { target: { value: '并发测试新便签' } });
 
-    const pinBtns = screen.getAllByRole('button', { name: '置顶' });
+    const pinBtns = screen
+      .getAllByTestId('note-card')
+      .map((card) => within(card).getByRole('button', { name: '置顶' }));
     const delBtns = screen.getAllByRole('button', { name: '删除' });
     const addBtn = screen.getByTestId('notes-add-btn');
 
@@ -580,7 +582,8 @@ describe('NotesPanel interactions', () => {
     await waitFor(() => expect(screen.getByTestId('notes-readonly-banner')).toBeTruthy());
     expect((screen.getByLabelText('新便签内容') as HTMLTextAreaElement).disabled).toBe(true);
     expect(screen.getByTestId('notes-add-btn').hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('button', { name: '置顶' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByTestId('notes-pin-toggle').hasAttribute('disabled')).toBe(true);
+    expect(within(screen.getByTestId('note-card')).getByRole('button', { name: '置顶' }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('button', { name: '编辑' }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('button', { name: '删除' }).hasAttribute('disabled')).toBe(true);
     cleanup();
@@ -737,5 +740,53 @@ describe('NotesPanel interactions', () => {
     await waitFor(() => expect(useStore.getState().ui.inspector).toEqual({ kind: 'memory' }));
     expect(confirmSpy).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
+  });
+
+  it('uses flat SVG pin icons without chrome emojis or $AWD envvar hints and falls back to execCommand on restricted clipboard', async () => {
+    rpcMock.mockImplementation(async (type: string) => {
+      if (type === 'workspace.read') {
+        return { content: '### 📌 2026-12-26 02:40\n测试便签复制兜底内容\n', size: 48, writable: true };
+      }
+      return {};
+    });
+
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    const writeText = vi.fn().mockRejectedValue(new DOMException('Clipboard blocked', 'NotAllowedError'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, writable: true, value: execCommand });
+
+    try {
+      const { container } = render(<NotesPanel />);
+      await waitFor(() => expect(screen.getByTestId('note-card')).toBeTruthy());
+
+      // Chrome uses flat SVG pin icon on both toggle and pinned badge, with zero 📌 emoji or $AWD path leak.
+      const pinToggle = screen.getByTestId('notes-pin-toggle');
+      expect(pinToggle.querySelector('[data-ui-icon="pin"]')).toBeTruthy();
+      expect(pinToggle.textContent ?? '').not.toMatch(/📌/u);
+      const pinBadge = container.querySelector('.k-note-pin-badge');
+      expect(pinBadge?.querySelector('[data-ui-icon="pin"]')).toBeTruthy();
+      expect(pinBadge?.textContent ?? '').not.toMatch(/📌/u);
+      expect(container.querySelector('.k-notes-hint')?.textContent ?? '').not.toContain('$AWD');
+      expect(container.querySelector('.k-notes-hint')?.textContent ?? '').toContain('工作区 notes.md');
+
+      // Restricted clipboard writeText rejection falls back to execCommand('copy') and shows success toast.
+      fireEvent.click(within(screen.getByTestId('note-card')).getByRole('button', { name: '复制' }));
+      await waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
+      expect(writeText).toHaveBeenCalledWith('测试便签复制兜底内容');
+      expect(useStore.getState().toasts.some((t) => t.text === '已复制到剪贴板' && t.tone !== 'error')).toBe(true);
+
+      // When both clipboard API and execCommand fail, surface error toast.
+      useStore.setState(initialState(), true);
+      execCommand.mockReturnValueOnce(false);
+      fireEvent.click(within(screen.getByTestId('note-card')).getByRole('button', { name: '复制' }));
+      await waitFor(() => expect(useStore.getState().toasts.some((t) => t.text === '复制失败' && t.tone === 'error')).toBe(true));
+    } finally {
+      if (origClipboard) Object.defineProperty(navigator, 'clipboard', origClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (origExecCommand) Object.defineProperty(document, 'execCommand', origExecCommand);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
   });
 });

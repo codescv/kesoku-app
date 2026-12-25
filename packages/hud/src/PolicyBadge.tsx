@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { MEMORY_POLICIES, type MemoryPolicy, type ModeId } from '@kesoku/protocol';
-import { getPolicyBadge, Segmented, UiIcon, useLocale, useT } from '@kesoku/ui';
+import { getPolicyBadge, isImeEvent, Segmented, UiIcon, useLocale, useT } from '@kesoku/ui';
 
 export interface PolicyBadgeProps {
   /** Used only for the segmented control's accent colour (`--m-<mode_id>`). */
@@ -34,7 +34,9 @@ export function PolicyBadge({ modeId, policy, onPolicyChange, glass, className }
     const onDown = (e: PointerEvent | MouseEvent) => {
       if (rootRef.current && e.target instanceof Node && !rootRef.current.contains(e.target)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isImeEvent(e)) setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {

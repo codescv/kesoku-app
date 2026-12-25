@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useT } from './i18n';
 import { UiIcon } from './icons';
+import { isImeEvent } from './ime';
 
 type Tone = 'neutral' | 'primary' | 'accent' | 'ok' | 'warn' | 'danger' | 'mode';
 
@@ -237,7 +238,8 @@ export function Sheet({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.defaultPrevented) return;
+      if (e.key === 'Escape' && !isImeEvent(e)) {
         setExitDragY(0);
         onCloseRef.current();
       }

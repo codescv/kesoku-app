@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useT } from '@kesoku/ui';
+import { UiIcon, useT } from '@kesoku/ui';
 import type { CardContext, CardProps } from '../types';
 import { CardShell, Ja, LineVoice, toLine, type LineLike } from '../parts';
 import { arr, isObj, obj, pick, strList, type Dict } from '../util';
@@ -60,7 +60,10 @@ export function LessonCard({ data, ctx }: CardProps<Dict>) {
       tone="mode"
       head={
         <>
-          <span className="kc-title">📘 {title || t('card.lessonFallback')}</span>
+          <span className="kc-title">
+            <UiIcon name="book" size={15} className="kc-title-icon" />
+            <span>{title || t('card.lessonFallback')}</span>
+          </span>
           {lessonTag && <span className="kc-badge kc-badge-mode">{/^\d+$/.test(lessonTag) ? t('hud.lessonNo', { no: lessonTag }) : lessonTag}</span>}
         </>
       }
@@ -95,14 +98,18 @@ export function LessonCard({ data, ctx }: CardProps<Dict>) {
         <Step n="③" title={t('card.stepCompare')}>
           <div className="kc-dual">
             <div className="kc-dual-col is-textbook">
-              <div className="kc-dual-head">{t('card.textbookHead')}</div>
+              <div className="kc-dual-head">
+                <UiIcon name="book" size={14} />
+                <span>{t('card.textbookHead')}</span>
+              </div>
               {textbook.map((l, i) => (
                 <LineRow key={i} line={l} ctx={ctx} />
               ))}
             </div>
             <div className="kc-dual-col is-native">
               <div className="kc-dual-head">
-                {t('card.nativeHead')}
+                <UiIcon name="spark" size={14} />
+                <span>{t('card.nativeHead')}</span>
                 {scenes.map((s) => (
                   <span key={s} className="kc-badge kc-badge-warn">
                     {s}

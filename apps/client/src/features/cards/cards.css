@@ -25,7 +25,8 @@
 .kc-tone-mode { border-color: color-mix(in srgb, var(--mode) 38%, var(--line)); }
 
 .kc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
-.kc-title { font-size: var(--fs-body); font-weight: 900; letter-spacing: 0.01em; }
+.kc-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-body); font-weight: 900; letter-spacing: 0.01em; min-width: 0; }
+.kc-title-icon { flex-shrink: 0; color: var(--mode, var(--primary)); }
 .kc-title-accent { color: var(--accent); }
 
 /* ---------- badges / buttons ---------- */

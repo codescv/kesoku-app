@@ -4,6 +4,7 @@ import type { CardContext } from '../cards/types';
 import { kesoku } from '../../lib/client';
 import { actions, useStore } from '../../lib/store';
 import { speak } from '../../native/tts';
+import { copyText } from '../../native/selection';
 import { overlays } from './overlays';
 import { explainLexical, showWordInInspector } from '../../lib/lexical';
 
@@ -38,7 +39,8 @@ export function makeCardContext(sessionId: string, messageId: string, modeId: st
       speak({ text, lang }).catch(() => actions.toast(t('tts.unsupported'), 'error'));
     },
     copy: (text) => {
-      void navigator.clipboard?.writeText(text).then(
+      if (!text) return;
+      void copyText(text).then(
         () => actions.toast(t('common.copied')),
         () => actions.toast(t('common.copyFailed'), 'error'),
       );

@@ -79,6 +79,38 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
       await expect(composer).toHaveValue('');
 
       await assertNoHorizontalOverflow(page, 'chat-desktop-after-send');
+
+      // Restricted embedded iframe clipboard fallback: when navigator.clipboard.writeText rejects,
+      // NotesPanel copy must fall back to document.execCommand('copy') and show success toast.
+      await page.getByTestId('inspector-tab-notes').click();
+      await expect(page.getByTestId('notes-panel')).toBeVisible();
+      await page.locator('.k-notes-input').fill('受限环境剪贴板兜底验证');
+      await page.getByTestId('notes-add-btn').click();
+      await expect(page.getByTestId('note-card')).toHaveCount(1);
+      await page.evaluate(() => {
+        (window as unknown as { __execCopyCalls?: string[] }).__execCopyCalls = [];
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            writeText: () => Promise.reject(new DOMException('Clipboard blocked in iframe', 'NotAllowedError')),
+          },
+        });
+        const orig = document.execCommand?.bind(document);
+        document.execCommand = ((cmd: string) => {
+          (window as unknown as { __execCopyCalls?: string[] }).__execCopyCalls?.push(cmd);
+          if (cmd === 'copy') return true;
+          return orig ? orig(cmd) : false;
+        }) as typeof document.execCommand;
+      });
+      await page.locator('[data-testid="note-card"] button[aria-label="复制"]').click();
+      await expect(page.locator('.k-toast', { hasText: '已复制到剪贴板' })).toBeVisible();
+      await expect(page.locator('.k-toast.is-err', { hasText: '复制失败' })).toHaveCount(0);
+      const copyFallbackCalls = await page.evaluate(
+        () => (window as unknown as { __execCopyCalls?: string[] }).__execCopyCalls ?? [],
+      );
+      expect(copyFallbackCalls).toContain('copy');
+      await assertNoHorizontalOverflow(page, 'notes-clipboard-desktop-light');
+
       errors.assertZeroErrors('chat-timeline-desktop');
     } finally {
       await context.close();

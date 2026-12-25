@@ -718,4 +718,18 @@ describe('MobileDrawer · gesture conflict avoidance', () => {
     expect(root.getAttribute('aria-hidden')).toBe('true');
     expect(document.activeElement).not.toBe(btn);
   });
+
+  it('ignores Escape during IME composition and closes only on clean Escape', () => {
+    render(<DrawerHarness initialOpen />);
+    expect(screen.getByTestId('harness-state').textContent).toBe('open');
+
+    const imeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    Object.defineProperty(imeEsc, 'isComposing', { value: true });
+    window.dispatchEvent(imeEsc);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true }));
+    expect(screen.getByTestId('harness-state').textContent).toBe('open');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('harness-state').textContent).toBe('closed');
+  });
 });

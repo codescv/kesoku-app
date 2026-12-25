@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { MemoryProposal } from '@kesoku/protocol';
 import { actions, initialState, useStore } from '../src/lib/store';
 import { watchPendingMode } from '../src/lib/client';
+import { ProposalCard } from '../src/features/proposals/ProposalCard';
 import { MessageList, anchorProposals } from '../src/features/session/MessageList';
 import type { ChatItem } from '../src/lib/types';
 
@@ -56,6 +57,29 @@ describe('proposal anchoring (live engine uses the triggering user message_id)',
     const { container } = render(<MessageList sessionId={S} modeId="jp_classroom" />);
     const rows = [...container.querySelectorAll('.k-row-user, .k-proposal')].map((e) => e.className.split(' ')[0]);
     expect(rows).toEqual(['k-row', 'k-proposal']);
+  });
+
+  it('ProposalCard inline edit ignores Enter/Escape during IME composition and exits on clean Enter/Escape', () => {
+    const { container } = render(<ProposalCard proposal={prop('u1')} />);
+    fireEvent.click(screen.getByRole('button', { name: /11 月大阪出差/ }));
+    const input = container.querySelector('input.k-proposal-edit') as HTMLInputElement;
+    expect(input).toBeTruthy();
+    fireEvent.change(input, { target: { value: '11 月去大阪出差一周' } });
+
+    for (const key of ['Enter', 'Escape']) {
+      const imeEv = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      Object.defineProperty(imeEv, 'isComposing', { value: true });
+      input.dispatchEvent(imeEv);
+      expect(container.querySelector('input.k-proposal-edit')).toBeTruthy();
+    }
+    const ime229 = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true });
+    input.dispatchEvent(ime229);
+    expect(container.querySelector('input.k-proposal-edit')).toBeTruthy();
+
+    // Clean Enter exits edit mode and preserves edited text.
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(container.querySelector('input.k-proposal-edit')).toBeNull();
+    expect(screen.getByText(/11 月去大阪出差一周/)).toBeTruthy();
   });
 });
 

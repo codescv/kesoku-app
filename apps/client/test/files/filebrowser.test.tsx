@@ -153,6 +153,29 @@ describe('FileBrowser · CRUD', () => {
     expect(calls('workspace.write')[0]![1]).toEqual({ path: 'todo.md', content: '', overwrite: false });
   });
 
+  it('ignores Escape during active IME composition in the new-file input and closes only on clean Escape', async () => {
+    await renderRoot();
+    fireEvent.click(screen.getByRole('button', { name: '新建文件' }));
+    const input = screen.getByLabelText('新文件名称，如 notes.md') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '会议纪要' } });
+
+    // IME composition Escape (isComposing=true and keyCode=229) must keep create bar open and preserve text.
+    const imeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    Object.defineProperty(imeEsc, 'isComposing', { value: true });
+    input.dispatchEvent(imeEsc);
+    expect(screen.getByLabelText('新文件名称，如 notes.md')).toBeTruthy();
+    expect((screen.getByLabelText('新文件名称，如 notes.md') as HTMLInputElement).value).toBe('会议纪要');
+
+    const ime229 = new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true });
+    input.dispatchEvent(ime229);
+    expect(screen.getByLabelText('新文件名称，如 notes.md')).toBeTruthy();
+    expect((screen.getByLabelText('新文件名称，如 notes.md') as HTMLInputElement).value).toBe('会议纪要');
+
+    // Clean Escape after composition ends closes the create bar.
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByLabelText('新文件名称，如 notes.md')).toBeNull();
+  });
+
   it('refuses to create a file whose name already exists in the listing', async () => {
     await renderRoot();
     fireEvent.click(screen.getByRole('button', { name: '新建文件' }));

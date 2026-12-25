@@ -759,4 +759,41 @@ describe('DiaryPanel interactions & edge-case guards', () => {
     render(<SessionPanel />);
     expect(screen.getByTestId('sidebar-tools-btn').classList.contains('is-active')).toBe(true);
   });
+
+  it('falls back to execCommand when clipboard.writeText is blocked and omits $AWD envvar from workspace hint', async () => {
+    const today = formatLocalDateKey();
+    const todayPath = diaryRelPath(today);
+    const fs = mockWorkspaceFs({ [todayPath]: `# ${today}\n\n### 10:15\n测试日记复制兜底内容\n` });
+    rpcMock.mockImplementation(fs.handler);
+
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    const writeText = vi.fn().mockRejectedValue(new DOMException('Clipboard blocked', 'NotAllowedError'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, writable: true, value: execCommand });
+
+    try {
+      const { container } = render(<DiaryPanel />);
+      await waitFor(() => expect(screen.getByTestId('diary-card')).toBeTruthy());
+
+      expect(container.querySelector('.k-diary-hint')?.textContent ?? '').not.toContain('$AWD');
+      expect(container.querySelector('.k-diary-hint')?.textContent ?? '').toContain(`工作区 ${todayPath}`);
+
+      fireEvent.click(screen.getByRole('button', { name: '复制' }));
+      await waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
+      expect(writeText).toHaveBeenCalledWith('测试日记复制兜底内容');
+      expect(useStore.getState().toasts.some((t) => t.text === '已复制到剪贴板' && t.tone !== 'error')).toBe(true);
+
+      useStore.setState(initialState(), true);
+      execCommand.mockReturnValueOnce(false);
+      fireEvent.click(screen.getByRole('button', { name: '复制' }));
+      await waitFor(() => expect(useStore.getState().toasts.some((t) => t.text === '复制失败' && t.tone === 'error')).toBe(true));
+    } finally {
+      if (origClipboard) Object.defineProperty(navigator, 'clipboard', origClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (origExecCommand) Object.defineProperty(document, 'execCommand', origExecCommand);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
+  });
 });

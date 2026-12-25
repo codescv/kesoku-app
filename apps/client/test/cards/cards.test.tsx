@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { CARD_KINDS, GenericCardSafe, getCard } from '../../src/features/cards';
+import { makeCardContext } from '../../src/features/session/cardContext';
+import { initialState, useStore } from '../../src/lib/store';
 import { makeCtx } from './ctx';
 
 function renderKind(kind: string, data: Record<string, unknown>, ctx = makeCtx()) {
@@ -282,10 +284,50 @@ describe('pkmn_matchup / lesson / grading', () => {
       native: [{ ja: '明日、雨降りそうじゃない？' }],
       pitfalls: [{ wrong: '降るだと思います', right: '降ると思います', note: '动词后不加だ' }],
     });
-    for (const t of ['例句', '语法点', '📘 课本标准', '常见误区']) expect(screen.getAllByText(new RegExp(t)).length).toBeGreaterThan(0);
+    for (const t of ['例句', '语法点', '课本标准', '真人地道', '常见误区']) expect(screen.getAllByText(new RegExp(t)).length).toBeGreaterThan(0);
+    expect(container.querySelector('.kc-title [data-ui-icon="book"]')).toBeTruthy();
+    expect(container.querySelector('.kc-dual-col.is-textbook [data-ui-icon="book"]')).toBeTruthy();
+    expect(container.querySelector('.kc-dual-col.is-native [data-ui-icon="spark"]')).toBeTruthy();
+    expect(container.textContent ?? '').not.toMatch(/[📘🔥]/u);
     expect(container.querySelectorAll('.k-voice')).toHaveLength(1);
     expect(container.querySelector('audio')).toBeNull();
     expect(container.querySelector('rt')?.textContent).toBe('あした');
+  });
+
+  it('makeCardContext.copy falls back to execCommand when clipboard.writeText is blocked and ignores empty text', async () => {
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const origExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    const writeText = vi.fn().mockRejectedValue(new DOMException('Clipboard blocked', 'NotAllowedError'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, writable: true, value: execCommand });
+
+    try {
+      useStore.setState(initialState(), true);
+      const ctx = makeCardContext('s1', 'm1', 'chat');
+
+      // Empty string is a no-op with no false-positive toast.
+      ctx.copy('');
+      expect(writeText).not.toHaveBeenCalled();
+      expect(useStore.getState().toasts).toHaveLength(0);
+
+      ctx.copy('回退复制测试');
+      await vi.waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
+      expect(writeText).toHaveBeenCalledWith('回退复制测试');
+      await vi.waitFor(() => expect(useStore.getState().toasts.some((t) => t.text === '已复制' && t.tone !== 'error')).toBe(true));
+
+      // When both Clipboard API and execCommand fail, surface error toast.
+      useStore.setState(initialState(), true);
+      execCommand.mockReturnValueOnce(false);
+      ctx.copy('失败复制测试');
+      await vi.waitFor(() => expect(useStore.getState().toasts.some((t) => t.text === '复制失败' && t.tone === 'error')).toBe(true));
+    } finally {
+      useStore.setState(initialState(), true);
+      if (origClipboard) Object.defineProperty(navigator, 'clipboard', origClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (origExecCommand) Object.defineProperty(document, 'execCommand', origExecCommand);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
   });
 
   it('grading shows the verdict badge and diff highlight', () => {

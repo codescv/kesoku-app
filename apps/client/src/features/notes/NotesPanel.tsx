@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineToClientPayload } from '@kesoku/protocol';
-import { Segmented, UiIcon, t as tGlobal, useT } from '@kesoku/ui';
+import { Segmented, UiIcon, isImeEvent, t as tGlobal, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { closeUnbalancedFence, stepFenceLine, type MarkdownFenceState } from '../../lib/markdownFence';
 import { actions } from '../../lib/store';
+import { copyText } from '../../native/selection';
 import { Markdown } from '../segments/Markdown';
 
 export interface StickyNoteItem {
@@ -433,10 +434,9 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
   );
 
   const handleCopy = useCallback(async (body: string) => {
+    if (!body) return;
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(body);
-      }
+      await copyText(body);
       actions.toast(tGlobal('common.copiedClipboard'));
     } catch {
       actions.toast(tGlobal('common.copyFailed'), 'error');
@@ -748,7 +748,7 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
               value={rawDraft}
               onChange={(e) => setRawDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (isImeEvent(e)) return;
                 if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
                   e.preventDefault();
                   void handleSaveRaw();
@@ -781,7 +781,7 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (isImeEvent(e)) return;
                   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                     e.preventDefault();
                     void handleAddNote();
@@ -800,7 +800,8 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
                   disabled={writeBlocked}
                   onClick={() => setComposerPinned((v) => !v)}
                 >
-                  {t('notes.pinToggle')}
+                  <UiIcon name="pin" size={14} styleVariant={composerPinned ? 'duotone' : 'line'} />
+                  <span>{t('notes.pinToggle')}</span>
                 </button>
                 <span className="k-notes-hint">{t('notes.savedInWorkspace')}</span>
                 <button
@@ -854,8 +855,8 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
                       <div className="k-note-head">
                         <span className="k-note-meta">
                           {item.pinned && (
-                            <span className="k-note-pin-badge" title={t('notes.pinnedTitle')}>
-                              📌
+                            <span className="k-note-pin-badge">
+                              <UiIcon name="pin" size={13} styleVariant="duotone" title={t('notes.pinnedTitle')} />
                             </span>
                           )}
                           <span className="k-note-time">{item.timestamp}</span>
@@ -886,6 +887,7 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
                             className="k-note-act"
                             aria-label={t('common.copy')}
                             title={t('common.copy')}
+                            disabled={!item.body}
                             onClick={() => void handleCopy(item.body)}
                           >
                             <UiIcon name="copy" size={15} />
@@ -913,11 +915,14 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
                               onChange={(e) => setEditingBody(e.target.value)}
                               disabled={saving}
                               onKeyDown={(e) => {
-                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                if (isImeEvent(e)) return;
                                 if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                                   e.preventDefault();
                                   void handleSaveCardEdit(item.id);
                                 } else if (e.key === 'Escape' && !saving) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  e.nativeEvent.stopPropagation();
                                   setEditingId(null);
                                   setEditingBody('');
                                   setPendingAction(null);

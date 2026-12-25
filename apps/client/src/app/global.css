@@ -1087,7 +1087,7 @@ html, body, #root { width: 100%; max-width: 100vw; overflow-x: hidden; }
 .k-note-card.is-pinned { border-color: var(--accent-border, var(--accent)); background: linear-gradient(165deg, var(--accent-soft) 0%, var(--card, var(--bg-card)) 62%); }
 .k-note-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 5px; border-bottom: 1px dashed var(--line, var(--border)); }
 .k-note-meta { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.k-note-pin-badge { font-size: 13px; line-height: 1; }
+.k-note-pin-badge { display: inline-flex; align-items: center; color: var(--accent); line-height: 1; }
 .k-note-time { font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-note-card.is-pinned .k-note-time { color: var(--accent); }
 .k-note-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }

@@ -12,7 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 import type { BilingualSegment, FileSegment, LexToken, MemoryPolicy, Segment } from '@kesoku/protocol';
 import { PolicyBadge, SceneChips } from '@kesoku/hud';
-import { RubyText, Sheet, UiIcon, VoicePill, parseRubyNotation, resolveRubyParts, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
+import { RubyText, Sheet, UiIcon, VoicePill, isImeEvent, parseRubyNotation, resolveRubyParts, t as tGlobal, useT, type RubyPart } from '@kesoku/ui';
 import type { ChatItem, StreamPreview } from '../../../lib/types';
 import { explainLexical, useLexicalPrefetch } from '../../../lib/lexical';
 import { useStore } from '../../../lib/store';
@@ -1013,10 +1013,10 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
     // time the bubbling listener below runs.
     let snap: { ev: KeyboardEvent; owned: boolean } | null = null;
     const onCapture = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') snap = { ev: e, owned: ownedElsewhere() };
+      if (e.key === 'Escape' && !isImeEvent(e)) snap = { ev: e, owned: ownedElsewhere() };
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || isImeEvent(e)) return;
       if (e.key === 'Escape') {
         const owned = (snap?.ev === e && snap.owned) || ownedElsewhere();
         snap = null;

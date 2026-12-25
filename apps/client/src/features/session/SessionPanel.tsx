@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TouchEvent as ReactTouchEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { SessionSummary } from '@kesoku/protocol';
-import { Avatar, ModeIcon, UiIcon, formatLocaleDate, modeMeta, useLocale, useT, type ResolvedLocale, type MessageKey } from '@kesoku/ui';
+import { Avatar, ModeIcon, UiIcon, formatLocaleDate, isImeEvent, modeMeta, useLocale, useT, type ResolvedLocale, type MessageKey } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
 import { resolveDefaultRole } from '../../lib/engineConfig';
 import { actions, useStore } from '../../lib/store';
@@ -232,7 +232,9 @@ function SessionEditMenu({
   }, []);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isImeEvent(e)) onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);

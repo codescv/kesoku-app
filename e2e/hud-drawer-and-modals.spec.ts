@@ -19,6 +19,17 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       await expect(page.getByTestId('mode-hud-wrap')).toBeVisible();
       await expect(page.locator('.k-hud-mistakes')).toBeVisible();
 
+      // Verify LessonPanel & MistakesPanel titles use flat vector icons with zero chrome emoji.
+      const lessonTitle = page.locator('.km-lesson .km-panel-title');
+      const mistakesTitle = page.locator('.km-mistakes .km-panel-title');
+      await expect(lessonTitle).toBeVisible();
+      await expect(lessonTitle.locator('[data-ui-icon="book"]')).toBeVisible();
+      expect(await lessonTitle.innerText()).not.toMatch(/[📘📕]/u);
+      await expect(mistakesTitle).toBeVisible();
+      await expect(mistakesTitle.locator('[data-ui-icon="book"]')).toBeVisible();
+      expect(await mistakesTitle.innerText()).not.toMatch(/[📘📕]/u);
+      await captureVibeScoutScreenshot(page, 'kesoku-jp-classroom-desktop-dark');
+
       // Toggle PolicyBadge popover and change memory policy
       const policyBtn = page.locator('.k-hud-policy-badge');
       await policyBtn.click();
@@ -118,6 +129,55 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       expect(selectMetrics!.caretRightGap).toBeGreaterThanOrEqual(8);
       expect(selectMetrics!.caretInsideSelect).toBe(true);
       await assertNoHorizontalOverflow(page, 'memory-dropdown-desktop-dark');
+
+      // Verify Tools -> Workspace Files IME Escape guard (composing Escape must not dismiss new-file input).
+      await page.getByTestId('sidebar-tools-btn').click();
+      await expect(page.getByTestId('tools-panel')).toBeVisible();
+      await page.getByTestId('tool-tile-files').click();
+      await expect(page.getByTestId('file-browser')).toBeVisible();
+      await page.getByRole('button', { name: '新建文件', exact: true }).click();
+      const createInput = page.locator('.fb-create-input');
+      await expect(createInput).toBeVisible();
+      await createInput.fill('输入法组词测试.md');
+      await createInput.evaluate((el) => {
+        el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            isComposing: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      await page.waitForTimeout(80);
+      await expect(createInput).toBeVisible();
+      await expect(createInput).toHaveValue('输入法组词测试.md');
+      await createInput.evaluate((el) => {
+        el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      });
+      await createInput.press('Escape');
+      await expect(createInput).toHaveCount(0);
+      await assertNoHorizontalOverflow(page, 'file-browser-desktop-dark');
+
+      // Verify Tools -> Notes uses flat vector pin icons and plain-Chinese workspace hint (no $AWD or 📌 emoji).
+      await page.getByTestId('sidebar-tools-btn').click();
+      await page.getByTestId('tool-tile-notes').click();
+      await expect(page.getByTestId('notes-panel')).toBeVisible();
+      const pinToggle = page.getByTestId('notes-pin-toggle');
+      await expect(pinToggle.locator('[data-ui-icon="pin"]')).toBeVisible();
+      expect(await pinToggle.innerText()).not.toMatch(/📌/u);
+      const notesHint = await page.locator('.k-notes-hint').first().innerText();
+      expect(notesHint).not.toContain('$AWD');
+      expect(notesHint).toContain('工作区 notes.md');
+      await pinToggle.click();
+      await page.locator('.k-notes-input').fill('置顶测试便签');
+      await page.getByTestId('notes-add-btn').click();
+      await expect(page.getByTestId('note-card')).toHaveCount(1);
+      await expect(page.locator('.k-note-pin-badge [data-ui-icon="pin"]')).toBeVisible();
+      expect(await page.locator('.k-note-pin-badge').innerText()).not.toMatch(/📌/u);
+      await assertNoHorizontalOverflow(page, 'notes-desktop-dark');
+      await captureVibeScoutScreenshot(page, 'kesoku-notes-desktop-dark');
 
       errors.assertZeroErrors('hud-modal-desktop-dark');
     } finally {

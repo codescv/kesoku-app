@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { t as tGlobal, useT } from '@kesoku/ui';
+import { isImeEvent, t as tGlobal, useT } from '@kesoku/ui';
 import { actions } from '../../lib/store';
 import { hapticTap } from '../../native/haptics';
 import { isNative } from '../../native/platform';
@@ -396,7 +396,7 @@ export function SelectionQuote({ sessionId, disabled }: { sessionId: string | nu
     };
     const onResize = () => setSel(null);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSel(null);
+      if (e.key === 'Escape' && !isImeEvent(e)) setSel(null);
     };
 
     document.addEventListener('touchstart', onPressStart, { capture: true, passive: true });
