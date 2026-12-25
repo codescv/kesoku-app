@@ -82,7 +82,7 @@ public class KesokuOtaPlugin extends Plugin {
     @PluginMethod
     public void resetToBundled(PluginCall call) {
         try {
-            KesokuOtaRuntime.getManager(getContext()).resetToBundled();
+            KesokuOtaRuntime.resetToBundled(getContext());
             JSObject ret = new JSObject();
             ret.put("ok", true);
             call.resolve(ret);
