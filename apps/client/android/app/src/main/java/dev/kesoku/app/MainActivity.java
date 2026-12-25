@@ -75,7 +75,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(KesokuFeedbackPlugin.class);
         registerPlugin(KesokuOtaPlugin.class);
 
-        // Evaluate silent next-launch OTA state once per process before Capacitor mounts web root.
+        // Evaluate silent next-launch OTA state once per process (and read live state on Activity
+        // recreate) before Capacitor mounts web root.
         VibeOtaManager.LaunchDecision otaLaunch =
             KesokuOtaRuntime.prepareLaunchOnce(getApplicationContext());
         if (otaLaunch.otaDirectory != null) {
@@ -96,6 +97,8 @@ public class MainActivity extends BridgeActivity {
                 mainHandler.post(this::cancelOtaWatchdog);
             };
             KesokuOtaRuntime.setOnAppReadyCallback(otaReadyCallback);
+        } else {
+            KesokuOtaRuntime.setOnAppReadyCallback(null);
         }
 
         super.onCreate(savedInstanceState);
@@ -232,7 +235,8 @@ public class MainActivity extends BridgeActivity {
             otaWatchdogArmedAtMs = 0L;
             if (otaReadyConfirmed.get() || isFinishing() || isDestroyed()) return;
             VibeOtaManager mgr = KesokuOtaRuntime.getManager(getApplicationContext());
-            VibeOtaManager.RollbackResult rb = mgr.rollbackUnconfirmedLaunch("watchdog-timeout");
+            VibeOtaManager.RollbackResult rb =
+                KesokuOtaRuntime.rollbackUnconfirmedLaunch(getApplicationContext(), "watchdog-timeout");
             if (rb.rolledBack && getBridge() != null) {
                 WebView wv = getBridge().getWebView();
                 if (wv != null) {
@@ -249,7 +253,12 @@ public class MainActivity extends BridgeActivity {
                 } else {
                     otaReadyConfirmed.set(true);
                     otaWatchdogRemainingMs = 0L;
+                    otaReadyCallback = null;
                 }
+            } else if (!rb.needsConfirmation) {
+                otaReadyConfirmed.set(true);
+                otaWatchdogRemainingMs = 0L;
+                otaReadyCallback = null;
             }
         };
         mainHandler.postDelayed(otaWatchdogRunnable, otaWatchdogRemainingMs);
