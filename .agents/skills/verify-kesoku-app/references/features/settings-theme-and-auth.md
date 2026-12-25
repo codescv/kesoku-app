@@ -15,14 +15,14 @@ watches:
 - Unauthenticated sessions render `AuthScreen` with a 6-digit pairing code form (or Google Sign-In when enabled by `/auth/config`), inline `role="alert"` error banners for invalid/rate-limited codes, and immediate transition into `Shell` on pairing success.
 
 ## Selectors (`data-testid` & DOM)
-- Settings controls: `data-testid="sidebar-settings-btn"`, `data-testid="settings-language-row"`, `data-testid="settings-fontsize-row"`, `data-testid="settings-fontsize-pct"`, `data-testid="settings-fontsize-preview"`, `data-testid="settings-open-models"`, `data-testid="settings-open-memory"`, `data-testid="settings-media-cache-card"`, `data-testid="settings-logout-btn"`.
+- Settings controls: `data-testid="sidebar-settings-btn"`, `data-testid="settings-language-row"`, `data-testid="settings-theme-row"`, `data-testid="settings-fontsize-row"`, `data-testid="settings-fontsize-pct"`, `data-testid="settings-fontsize-preview"`, `data-testid="settings-galgame-height-row"`, `data-testid="settings-open-models"`, `data-testid="settings-open-memory"`, `data-testid="settings-media-cache-card"`, `data-testid="settings-logout-btn"`.
 - Connection diagnostics & banners: `.k-conn-card`, `.k-conn-detail`, `.k-conn-dot.is-ok`, `.k-conn-dot.is-bad`, `.k-connbar.is-offline`.
 - Auth screen: `.k-auth`, `.k-code-input`, `.k-auth-form`, `.k-auth-err[role="alert"]`.
 
 ## Observable Invariants
 - Switching Theme (`system` | `light` | `dark`) updates `document.documentElement.dataset.theme`, `dataset.resolvedTheme`, `style.colorScheme`, and `<meta name="theme-color">` immediately.
 - Switching Language (`system` | `zh-CN` | `en` | `ja`) updates `document.documentElement.lang` and re-renders translated headings/labels live without reload.
-- Switching Font Size (`xs` | `small` | `standard` | `large` | `xl`) updates `dataset.fontsize` and `settings-fontsize-pct` (`82%`..`124%`).
+- Switching Font Size (`xs` | `small` | `standard` | `large` | `xl`) updates `dataset.fontsize` and `settings-fontsize-pct` (`82%`..`124%`); all Appearance card rows (`Language`, `Theme`, `Font Size`, `Galgame Box Height`) share the same stacked full-width segmented layout.
 - When the relay reports `engine_online: false`, `.k-connbar.is-offline` and `.k-conn-dot.is-bad` render cleanly without uncaught errors.
 - Submitting an invalid (`401`) or rate-limited (`429`) 6-digit code shows `.k-auth-err[role="alert"]`; submitting a valid code pairs and loads `.k-shell`.
 

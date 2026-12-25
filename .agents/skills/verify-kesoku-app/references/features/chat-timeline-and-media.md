@@ -34,7 +34,7 @@ watches:
 - Ready image segments load cleanly from same-origin `/local-media/...` with `naturalWidth > 0`, while pending media entries (`media.pending`) never downgrade into `.k-media-failed`.
 - Visible timeline text contains zero raw protocol envelope keys (`reply_to`, `session_id`, `client_msg_id`) or template leaks (`[object Object]`, `undefined`, `NaN`).
 - Pressing `Ctrl+Enter` during active IME composition (`isComposing: true`) never dispatches a message prematurely.
-- Both desktop (`1280×800` Light) and mobile (`390×844` Dark) chat timelines render with zero horizontal overflow.
+- Both desktop (`1280×800` Light) and mobile (`390×844` Dark) chat timelines render with zero horizontal overflow; mobile user bubbles align with the `14px` horizontal timeline gutter and fenced `.k-code > code` blocks preserve trailing right padding during horizontal scroll.
 
 ## Source Anchors
 - `apps/client/src/features/session/MessageList.tsx`

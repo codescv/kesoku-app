@@ -49,4 +49,14 @@ describe('MemoryPanel Markdown preview', () => {
     fireEvent.click(screen.getByRole('button', { name: /预览/ }));
     expect(container.querySelector('textarea')).toBeNull();
   });
+
+  it('wraps the role selector with a custom chevron icon for balanced spacing', async () => {
+    const { container } = render(<MemoryPanel />);
+    await waitFor(() => expect(m.rpc).toHaveBeenCalledWith('memory.list', { role: 'mio' }));
+    const wrap = container.querySelector('.k-memory-role-wrap');
+    expect(wrap).toBeTruthy();
+    const select = screen.getByTestId('memory-role-select') as HTMLSelectElement;
+    expect(wrap?.contains(select)).toBe(true);
+    expect(wrap?.querySelector('.k-memory-role-caret')).toBeTruthy();
+  });
 });

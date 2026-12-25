@@ -158,13 +158,22 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
         <h2>
           <UiIcon name="brain" size={20} /> {tr('session.memory')}
         </h2>
-        <select value={role} onChange={(e) => setRole(e.target.value)} aria-label={tr('memory.roleAria')}>
-          {roles.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </select>
+        <span className="k-memory-role-wrap">
+          <select
+            className="k-memory-role-select"
+            data-testid="memory-role-select"
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+            aria-label={tr('memory.roleAria')}
+          >
+            {roles.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+          <UiIcon name="chevron-down" size={15} className="k-memory-role-caret" />
+        </span>
       </div>
 
       <section className="k-memory-pending">

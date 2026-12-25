@@ -92,6 +92,33 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       await page.keyboard.press('Escape');
       await expect(modal).toHaveCount(0);
 
+      // Verify desktop right-column Memory role dropdown has balanced chevron spacing
+      await page.locator('[data-session-id="sess-math-media"] .k-srow-main').click();
+      const roleSelect = page.locator('.k-col-right [data-testid="memory-role-select"]');
+      await expect(roleSelect).toBeVisible();
+      const selectMetrics = await page.evaluate(() => {
+        const sel = document.querySelector<HTMLSelectElement>('.k-col-right [data-testid="memory-role-select"]');
+        const caret = document.querySelector<HTMLElement>('.k-col-right .k-memory-role-caret');
+        if (!sel || !caret) return null;
+        const sRect = sel.getBoundingClientRect();
+        const cRect = caret.getBoundingClientRect();
+        const cs = getComputedStyle(sel);
+        return {
+          appearance: cs.appearance,
+          padLeft: parseFloat(cs.paddingLeft),
+          padRight: parseFloat(cs.paddingRight),
+          caretRightGap: sRect.right - parseFloat(cs.borderRightWidth) - cRect.right,
+          caretInsideSelect: cRect.left > sRect.left && cRect.right < sRect.right,
+        };
+      });
+      expect(selectMetrics).not.toBeNull();
+      expect(selectMetrics!.appearance).toBe('none');
+      expect(selectMetrics!.padLeft).toBeGreaterThanOrEqual(10);
+      expect(selectMetrics!.padRight).toBeGreaterThanOrEqual(30);
+      expect(selectMetrics!.caretRightGap).toBeGreaterThanOrEqual(8);
+      expect(selectMetrics!.caretInsideSelect).toBe(true);
+      await assertNoHorizontalOverflow(page, 'memory-dropdown-desktop-dark');
+
       errors.assertZeroErrors('hud-modal-desktop-dark');
     } finally {
       await context.close();

@@ -24,7 +24,7 @@ test.describe('Settings, Theme, i18n & Auth/Connection Diagnostics', () => {
       await expect(page.locator('.k-conn-detail')).toContainText('dev-e2e-1');
 
       // Switch Theme -> Dark
-      const themeGroup = page.locator('.k-settings .k-kv', { hasText: /主题|Theme/ }).locator('[role="radiogroup"]');
+      const themeGroup = page.getByTestId('settings-theme-row').locator('[role="radiogroup"]');
       await themeGroup.locator('[role="radio"]').nth(2).click();
       await expect
         .poll(async () => page.evaluate(() => document.documentElement.dataset.resolvedTheme))
@@ -40,6 +40,41 @@ test.describe('Settings, Theme, i18n & Auth/Connection Diagnostics', () => {
       await page.getByTestId('settings-fontsize-row').locator('[role="radio"]').nth(3).click();
       await expect(page.getByTestId('settings-fontsize-pct')).toHaveText('112%');
       await expect.poll(async () => page.evaluate(() => document.documentElement.dataset.fontsize)).toBe('large');
+
+      // Verify all Appearance card rows share identical stacked layout (label above full-width segmented bar)
+      const appearanceLayout = await page.evaluate(() => {
+        const ids = [
+          'settings-language-row',
+          'settings-theme-row',
+          'settings-fontsize-row',
+          'settings-galgame-height-row',
+        ];
+        return ids.map((id) => {
+          const row = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+          const label = row?.firstElementChild as HTMLElement | null;
+          const seg = row?.querySelector<HTMLElement>('[role="radiogroup"]') ?? null;
+          if (!row || !label || !seg) return null;
+          const rRect = row.getBoundingClientRect();
+          const lRect = label.getBoundingClientRect();
+          const sRect = seg.getBoundingClientRect();
+          return {
+            id,
+            stacked: sRect.top >= lRect.bottom - 1,
+            leftDelta: Math.abs(sRect.left - rRect.left),
+            rightDelta: Math.abs(sRect.right - rRect.right),
+            width: sRect.width,
+          };
+        });
+      });
+      for (const row of appearanceLayout) {
+        expect(row).not.toBeNull();
+        expect(row!.stacked, `${row!.id} should stack control below label`).toBe(true);
+        expect(row!.leftDelta, `${row!.id} segmented left edge`).toBeLessThanOrEqual(1.5);
+        expect(row!.rightDelta, `${row!.id} segmented right edge`).toBeLessThanOrEqual(1.5);
+      }
+      expect(Math.abs(appearanceLayout[0]!.width - appearanceLayout[1]!.width)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(appearanceLayout[1]!.width - appearanceLayout[2]!.width)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(appearanceLayout[2]!.width - appearanceLayout[3]!.width)).toBeLessThanOrEqual(1.5);
 
       await assertNoHorizontalOverflow(page, 'settings-en-dark');
       await captureVibeScoutScreenshot(page, 'kesoku-settings-en-dark');

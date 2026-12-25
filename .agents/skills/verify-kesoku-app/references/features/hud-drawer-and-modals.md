@@ -7,6 +7,7 @@ watches:
   - apps/client/src/app/MobileDrawer.tsx
   - apps/client/src/features/rules/**
   - apps/client/src/features/modes/**
+  - apps/client/src/features/memory/MemoryPanel.tsx
   - e2e/hud-drawer-and-modals.spec.ts
 ---
 
@@ -19,7 +20,7 @@ watches:
 
 ## Selectors (`data-testid` & DOM)
 - HUD & TopBar: `data-testid="mode-hud-wrap"`, `data-testid="capsule-rules-btn"`, `data-testid="capsule-rules-count"`, `data-testid="topbar-role-<id>"`, `.k-hud-mistakes`, `.k-hud-policy-badge`.
-- Sheet & Drawer: `data-testid="sheet-handle"`, `.k-drawer[role="dialog"]`, `.km-mistakes`.
+- Sheet & Drawer: `data-testid="sheet-handle"`, `data-testid="memory-role-select"`, `.k-drawer[role="dialog"]`, `.km-mistakes`.
 - HouseRulesModal: `data-testid="house-rules-backdrop"`, `data-testid="house-rules-modal"`, `data-testid="house-rules-close"`, `data-testid="house-rules-active-list"`, `data-testid="house-rules-retired-toggle"`, `data-testid="house-rules-retired-list"`, `data-testid="rule-card-<id>"`, `data-testid="rules-add-textarea"`, `data-testid="rules-add-submit"`.
 
 ## Shortcuts & Gestures
@@ -39,4 +40,5 @@ watches:
 - `apps/client/src/app/TopBar.tsx`
 - `apps/client/src/app/MobileDrawer.tsx`
 - `apps/client/src/features/rules/HouseRulesModal.tsx`
+- `apps/client/src/features/memory/MemoryPanel.tsx`
 - `e2e/hud-drawer-and-modals.spec.ts`

@@ -439,6 +439,11 @@ describe('Cross-platform mobile font scaling parity', () => {
     expect(screen.getByTestId('settings-fontsize-pct').textContent).toBe('100%');
     expect(screen.getByTestId('settings-fontsize-preview')).toBeTruthy();
 
+    // All Appearance card controls share consistent stacked k-kv-stack layout
+    for (const id of ['settings-language-row', 'settings-theme-row', 'settings-fontsize-row', 'settings-galgame-height-row']) {
+      expect(screen.getByTestId(id).className).toContain('k-kv-stack');
+    }
+
     for (let i = 0; i < FONT_SIZE_OPTIONS.length; i++) {
       const tier = FONT_SIZE_OPTIONS[i]!;
       fireEvent.click(radios[i]!);

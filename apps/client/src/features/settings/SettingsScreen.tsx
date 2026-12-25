@@ -754,7 +754,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           </button>
         </section>
 
-        <section className="k-set-card">
+        <section className="k-set-card k-set-appearance">
           <h2>
             <UiIcon name="palette" size={20} /> {tr('settings.appearance')}
           </h2>
@@ -773,7 +773,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               ]}
             />
           </div>
-          <div className="k-kv">
+          <div className="k-kv k-kv-stack" data-testid="settings-theme-row">
             <span>{tr('settings.theme')}</span>
             <Segmented
               ariaLabel={tr('settings.theme')}
@@ -817,7 +817,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               </div>
             </div>
           </div>
-          <div className="k-kv" data-testid="settings-galgame-height-row">
+          <div className="k-kv k-kv-stack" data-testid="settings-galgame-height-row">
             <span>{tr('settings.galgameBoxHeight')}</span>
             <Segmented<'fixed' | 'auto'>
               ariaLabel={tr('settings.galgameBoxHeight')}

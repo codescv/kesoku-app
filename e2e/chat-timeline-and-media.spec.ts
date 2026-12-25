@@ -103,6 +103,46 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
       const resolvedTheme = await page.evaluate(() => document.documentElement.dataset.resolvedTheme);
       expect(resolvedTheme).toBe('dark');
 
+      // Mobile user bubble keeps comfortable right margin aligned with timeline content gutter
+      const mobileLayout = await page.evaluate(() => {
+        const bubble = document.querySelector<HTMLElement>('[data-msg-key="m_math_u_final"] .k-bubble-user');
+        const tableWrap = document.querySelector<HTMLElement>('[data-msg-key="m_math_a_final"] .k-table-wrap');
+        const pre = document.querySelector<HTMLElement>('[data-msg-key="m_math_a_final"] pre.k-code');
+        const code = pre?.querySelector<HTMLElement>('code') ?? null;
+        if (!bubble || !tableWrap || !pre || !code) return null;
+        const bRect = bubble.getBoundingClientRect();
+        const tRect = tableWrap.getBoundingClientRect();
+        const codeStyle = getComputedStyle(code);
+        const padLeft = parseFloat(codeStyle.paddingLeft);
+        const padRight = parseFloat(codeStyle.paddingRight);
+        // Measure trailing buffer when scrolled to the far right edge
+        pre.scrollLeft = pre.scrollWidth;
+        const preRect = pre.getBoundingClientRect();
+        const codeRect = code.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const textRect = range.getBoundingClientRect();
+        const scrolledTrailingGap = preRect.right - parseFloat(getComputedStyle(pre).borderRightWidth) - textRect.right;
+        pre.scrollLeft = 0;
+        return {
+          vw: window.innerWidth,
+          bubbleRightGap: window.innerWidth - bRect.right,
+          tableRightGap: window.innerWidth - tRect.right,
+          padLeft,
+          padRight,
+          codeWidth: codeRect.width,
+          textWidth: textRect.width,
+          scrolledTrailingGap,
+        };
+      });
+      expect(mobileLayout).not.toBeNull();
+      expect(mobileLayout!.bubbleRightGap).toBeGreaterThanOrEqual(13);
+      expect(Math.abs(mobileLayout!.bubbleRightGap - mobileLayout!.tableRightGap)).toBeLessThanOrEqual(1.5);
+      expect(mobileLayout!.padLeft).toBeGreaterThanOrEqual(12);
+      expect(mobileLayout!.padRight).toBeGreaterThanOrEqual(12);
+      expect(mobileLayout!.codeWidth).toBeGreaterThanOrEqual(mobileLayout!.textWidth + 22);
+      expect(mobileLayout!.scrolledTrailingGap).toBeGreaterThanOrEqual(11);
+
       await assertNoHorizontalOverflow(page, 'chat-mobile-dark');
       await captureVibeScoutScreenshot(page, 'kesoku-chat-mobile-dark');
       errors.assertZeroErrors('chat-timeline-mobile-dark');
