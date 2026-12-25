@@ -1,4 +1,5 @@
 import { t as tGlobal } from '@kesoku/ui';
+import { closeUnbalancedFence, stepFenceLine, type MarkdownFenceState } from '../../lib/markdownFence';
 
 export interface DiaryEntry {
   id: string;
@@ -21,8 +22,6 @@ export interface CalendarCell {
 const DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MONTH_KEY_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const DATE_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/i;
-// CommonMark §4.5: backtick fence info strings may not contain backticks (prevents `` ```code``` `` opening a fence).
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
 const HR_LINE_RE = /^ {0,3}---+\s*$/;
 const DAY_TITLE_RE = /^#\s+(\d{4}-\d{2}-\d{2}(?:\s+.*)?)$/;
 const ENTRY_HEADER_RE =
@@ -237,24 +236,6 @@ function parseEntryHeader(line: string): string | null {
   return (m[1] ?? '').trim() || tGlobal('diary.defaultLabel');
 }
 
-function closeUnbalancedFence(body: string): string {
-  let fence: { char: string; len: number } | null = null;
-  for (const line of body.split('\n')) {
-    if (fence) {
-      const closeRe = new RegExp(`^ {0,3}${fence.char}{${fence.len},}\\s*$`);
-      if (closeRe.test(line)) fence = null;
-      continue;
-    }
-    const fm = FENCE_OPEN_RE.exec(line);
-    if (fm) {
-      const marker = fm[1]!;
-      fence = { char: marker[0]!, len: marker.length };
-    }
-  }
-  if (!fence) return body;
-  return `${body}\n${fence.char.repeat(fence.len)}`;
-}
-
 function trimBlankLines(lines: string[]): string[] {
   let start = 0;
   let end = lines.length;
@@ -302,7 +283,7 @@ export function parseDiaryDocument(raw: string): ParsedDiaryDocument {
   const rawBlocks: string[][] = [];
   let current: string[] = [];
   let currentHasHeader = false;
-  let fence: { char: string; len: number } | null = null;
+  let fence: MarkdownFenceState | null = null;
 
   const flush = () => {
     const trimmed = trimBlankLines(current);
@@ -316,17 +297,9 @@ export function parseDiaryDocument(raw: string): ParsedDiaryDocument {
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
-    if (fence) {
-      current.push(line);
-      const closeRe = new RegExp(`^ {0,3}${fence.char}{${fence.len},}\\s*$`);
-      if (closeRe.test(line)) fence = null;
-      continue;
-    }
-
-    const fm = FENCE_OPEN_RE.exec(line);
-    if (fm) {
-      const marker = fm[1]!;
-      fence = { char: marker[0]!, len: marker.length };
+    const step = stepFenceLine(line, fence);
+    fence = step.nextFence;
+    if (step.inFence) {
       current.push(line);
       continue;
     }
