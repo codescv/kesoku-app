@@ -1,0 +1,113 @@
+import { expect, test } from '@playwright/test';
+import {
+  assertNoHorizontalOverflow,
+  captureVibeScoutScreenshot,
+  openKesokuPage,
+} from './helpers/kesoku';
+
+test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
+  test('@chat-timeline-and-media renders Markdown, KaTeX math, ready & pending media, lightbox, IME-safe composer, and zero protocol jargon on desktop light', async ({
+    browser,
+  }) => {
+    const { context, page, errors } = await openKesokuPage(browser, {
+      viewport: 'desktop',
+      colorScheme: 'light',
+    });
+
+    try {
+      await page.locator('[data-session-id="sess-math-media"] .k-srow-main').click();
+      const finalRow = page.locator('[data-msg-key="m_math_a_final"]');
+      await expect(finalRow).toBeVisible();
+
+      // Markdown structure (heading, table, code block; Markdown.tsx shifts ## -> h3)
+      await expect(finalRow.locator('h3')).toContainText('高斯积分与质能关系');
+      await expect(finalRow.locator('table')).toBeVisible();
+      await expect(finalRow.locator('pre code')).toContainText('gaussianHalf');
+
+      // KaTeX inline & display formulas render cleanly with zero fallback errors
+      await expect(finalRow.locator('.k-math-inline .katex')).toBeVisible();
+      await expect(finalRow.locator('.k-math-block .katex')).toBeVisible();
+      await expect(finalRow.locator('.k-math-fallback')).toHaveCount(0);
+
+      // Ready image loads from isolated 127.0.0.1 /local-media endpoint
+      const img = finalRow.locator('.k-media-img img');
+      await expect(img).toBeVisible();
+      await expect.poll(async () => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+
+      // Pending media placeholder renders pending indicator (never failed state)
+      await expect(finalRow.locator('.k-media-failed')).toHaveCount(0);
+
+      // Zero raw protocol envelope or template jargon leaks in visible timeline text
+      const visibleText = await page.locator('.k-stage').innerText();
+      expect(visibleText).not.toMatch(/"reply_to"|"session_id"|"client_msg_id"|\[object Object\]|\bundefined\b|\bNaN\b/);
+
+      await assertNoHorizontalOverflow(page, 'chat-desktop-light');
+      await captureVibeScoutScreenshot(page, 'kesoku-chat-desktop-light');
+
+      // Lightbox open & close
+      await finalRow.locator('.k-media-img').click();
+      await expect(page.getByTestId('imgview-frame')).toBeVisible();
+      await page.getByTestId('imgview-close-btn').click();
+      await expect(page.getByTestId('imgview-frame')).toHaveCount(0);
+
+      // Composer IME composition Enter guard: Ctrl+Enter while isComposing=true MUST NOT send
+      const composer = page.locator('.k-composer-input');
+      await composer.fill('验证输入法合成回车守卫');
+      const countBeforeIme = await page.locator('.k-row-user').count();
+      await composer.evaluate((el) => {
+        el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            ctrlKey: true,
+            isComposing: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      await page.waitForTimeout(120);
+      expect(await page.locator('.k-row-user').count()).toBe(countBeforeIme);
+      await expect(composer).toHaveValue('验证输入法合成回车守卫');
+
+      // Real send works cleanly after composition ends
+      await composer.evaluate((el) => {
+        el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      });
+      await page.locator('.k-composer-send').click();
+      await expect(page.locator('.k-row-assistant').last()).toContainText('验证输入法合成回车守卫');
+      await expect(composer).toHaveValue('');
+
+      await assertNoHorizontalOverflow(page, 'chat-desktop-after-send');
+      errors.assertZeroErrors('chat-timeline-desktop');
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('@chat-timeline-and-media renders cleanly on mobile dark (390x844) with zero horizontal overflow', async ({
+    browser,
+  }) => {
+    const { context, page, errors } = await openKesokuPage(browser, {
+      viewport: 'mobile',
+      colorScheme: 'dark',
+    });
+
+    try {
+      // Open math/media session directly from Launchpad resume row
+      await page.locator('.k-resume-row', { hasText: '高斯积分与公式笔记' }).click();
+      const finalRow = page.locator('[data-msg-key="m_math_a_final"]');
+      await expect(finalRow).toBeVisible();
+      await expect(finalRow.locator('.k-math-block .katex')).toBeVisible();
+
+      const resolvedTheme = await page.evaluate(() => document.documentElement.dataset.resolvedTheme);
+      expect(resolvedTheme).toBe('dark');
+
+      await assertNoHorizontalOverflow(page, 'chat-mobile-dark');
+      await captureVibeScoutScreenshot(page, 'kesoku-chat-mobile-dark');
+      errors.assertZeroErrors('chat-timeline-mobile-dark');
+    } finally {
+      await context.close();
+    }
+  });
+});

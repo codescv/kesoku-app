@@ -1,0 +1,44 @@
+---
+feature: chat-timeline-and-media
+watches:
+  - apps/client/src/features/session/MessageList.tsx
+  - apps/client/src/features/session/Composer.tsx
+  - apps/client/src/features/session/MediaPickerSheet.tsx
+  - apps/client/src/features/session/SelectionQuote.tsx
+  - apps/client/src/features/segments/**
+  - apps/client/src/features/stream/**
+  - apps/client/src/features/media/**
+  - apps/client/src/lib/mediaCache.ts
+  - e2e/chat-timeline-and-media.spec.ts
+---
+
+# Chat Timeline, KaTeX Math & Media (`@chat-timeline-and-media`)
+
+## User-Facing Cues
+- `MessageList` renders user bubbles and assistant segment rows with avatars, timestamps (`msg-time`), rich Markdown (headings, tables, fenced code blocks), inline & block KaTeX formulas (`.k-math-inline`, `.k-math-block`), ready images, pending media placeholders, and interactive question choice pills.
+- Tapping a ready image opens the full-screen `ImageLightbox` (`imgview-frame`) with zoom reset and close/info actions.
+- Persistent bottom `Composer` hosts a multi-line textarea (plain `Enter` inserts newline, `Ctrl/Cmd+Enter` sends when not composing), photo picker, voice record, dictation, and Send button.
+
+## Selectors (`data-testid` & DOM)
+- Timeline & math: `data-testid="msg-time"`, `.k-stage-scroll`, `.k-row-user`, `.k-row-assistant`, `.k-math-inline .katex`, `.k-math-block .katex`, `.k-math-fallback`.
+- Media & lightbox: `data-testid="media-info-btn"`, `data-testid="imgview-frame"`, `data-testid="imgview-close-btn"`, `data-testid="imgview-info-btn"`, `data-testid="imgview-reset-zoom"`.
+- Composer & staged state: `data-testid="composer-pick"`, `data-testid="composer-pick-chip"`, `data-testid="composer-quote"`, `data-testid="composer-stt-bar"`, `data-testid="composer-recording-bar"`, `.k-composer-input`, `.k-composer-send`.
+
+## Shortcuts
+- `Ctrl/Cmd+Enter` in `.k-composer-input`: sends message only when `!e.nativeEvent.isComposing`.
+- `Escape` in `.k-composer-input`: cancels active dictation, quote, or staged pick.
+- `Escape` in `ImageLightbox`: closes preview unless `ImageInfoModal` is open above it.
+
+## Observable Invariants
+- Inline (`$...$`) and display (`$$...$$`) LaTeX formulas render via KaTeX DOM nodes with zero `.k-math-fallback` errors.
+- Ready image segments load cleanly from same-origin `/local-media/...` with `naturalWidth > 0`, while pending media entries (`media.pending`) never downgrade into `.k-media-failed`.
+- Visible timeline text contains zero raw protocol envelope keys (`reply_to`, `session_id`, `client_msg_id`) or template leaks (`[object Object]`, `undefined`, `NaN`).
+- Pressing `Ctrl+Enter` during active IME composition (`isComposing: true`) never dispatches a message prematurely.
+- Both desktop (`1280×800` Light) and mobile (`390×844` Dark) chat timelines render with zero horizontal overflow.
+
+## Source Anchors
+- `apps/client/src/features/session/MessageList.tsx`
+- `apps/client/src/features/session/Composer.tsx`
+- `apps/client/src/features/segments/SegmentRenderer.tsx`
+- `apps/client/src/features/segments/MathFormula.tsx`
+- `e2e/chat-timeline-and-media.spec.ts`

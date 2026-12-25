@@ -13,6 +13,9 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
+    "verify:select": "node scripts/select-features.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:feature": "node scripts/run-feature-e2e.mjs",
     "build": "pnpm --filter @kesoku/client run build && pnpm --filter @kesoku/relay run build",
     "dev:client": "pnpm --filter @kesoku/client dev",
     "dev:relay": "pnpm --filter @kesoku/relay dev",
@@ -24,6 +27,7 @@
     "release:ota": "node scripts/release-ota.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.52.0",
     "@types/node": "~22.20.5",
     "typescript": "~5.9.3",
     "vitest": "^4.1.0"

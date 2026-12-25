@@ -1,0 +1,865 @@
+#!/usr/bin/env node
+/**
+ * Isolated local 127.0.0.1 mock HTTP + WebSocket relay for Kesoku E2E tests.
+ * Zero external network calls, zero live engine / Firebase / cloud storage traffic.
+ */
+import crypto from 'node:crypto';
+import http from 'node:http';
+
+const HOST = '127.0.0.1';
+const PORT = Number(process.env.KESOKU_MOCK_RELAY_PORT || 4178);
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const AUTH_COOKIE = 'kesoku_e2e_session=valid';
+const VALID_PAIR_CODE = '483920';
+const RATE_LIMIT_CODE = '999999';
+
+const SAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280" viewBox="0 0 480 280">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="280" rx="16" fill="url(#bg)"/>
+  <circle cx="96" cy="112" r="44" fill="#38bdf8" fill-opacity="0.25"/>
+  <rect x="164" y="84" width="248" height="22" rx="6" fill="#f8fafc" fill-opacity="0.9"/>
+  <rect x="164" y="122" width="184" height="14" rx="4" fill="#cbd5e1" fill-opacity="0.7"/>
+  <text x="40" y="236" fill="#e2e8f0" font-family="sans-serif" font-size="18" font-weight="600">Kesoku Sample Visual Card</text>
+</svg>`;
+
+const BASE_TS = 1_760_000_000;
+
+function makeId(prefix = 'evt') {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
+function envelope(type, payload, opts = {}) {
+  return {
+    v: 1,
+    type,
+    id: opts.id ?? makeId('evt'),
+    ts: opts.ts ?? Date.now() / 1000,
+    ...(opts.session_id ? { session_id: opts.session_id } : {}),
+    ...(opts.seq !== undefined ? { seq: opts.seq } : {}),
+    ...(opts.reply_to ? { reply_to: opts.reply_to } : {}),
+    payload,
+  };
+}
+
+function buildMathMediaMessages() {
+  const msgs = [];
+  let seq = 1;
+  for (let i = 1; i <= 10; i++) {
+    msgs.push({
+      message_id: `m_math_u_${i}`,
+      role: 'user',
+      ts: BASE_TS + seq * 30,
+      seq: seq++,
+      text: `第 ${i} 轮讨论：请给出本节推导摘要和边界条件说明。`,
+    });
+    msgs.push({
+      message_id: `m_math_a_${i}`,
+      role: 'assistant',
+      turn_id: `m_math_u_${i}`,
+      ts: BASE_TS + seq * 30,
+      seq: seq++,
+      segments: [
+        {
+          type: 'text',
+          markdown: `### 第 ${i} 节结论\n\n- 关键条件：当 $n = ${i}$ 时，收敛速率保持稳定。\n- 校验说明：所有中间项均可直接消去，无需额外假设。`,
+        },
+      ],
+    });
+  }
+
+  msgs.push({
+    message_id: 'm_math_u_final',
+    role: 'user',
+    ts: BASE_TS + seq * 30,
+    seq: seq++,
+    text: '请用 Markdown、数学公式与配图总结高斯积分与采样卡片。',
+  });
+  msgs.push({
+    message_id: 'm_math_a_final',
+    role: 'assistant',
+    turn_id: 'm_math_u_final',
+    ts: BASE_TS + seq * 30,
+    seq: seq++,
+    segments: [
+      {
+        type: 'text',
+        markdown: [
+          '## 高斯积分与质能关系',
+          '',
+          '行内公式示例：$E = mc^2$，以及正态归一化常数：',
+          '',
+          '$$\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}$$',
+          '',
+          '| 项目 | 表达式 | 说明 |',
+          '| --- | --- | --- |',
+          '| 质能方程 | `E = mc^2` | 相对论能量 |',
+          '| 积分结果 | `sqrt(pi)/2` | 半轴积分 |',
+          '',
+          '```ts',
+          'export const gaussianHalf = Math.sqrt(Math.PI) / 2;',
+          '```',
+        ].join('\n'),
+      },
+      {
+        type: 'file',
+        ref: 'media/sample-card.svg',
+        url: '/local-media/sample-card.svg',
+        mime: 'image/svg+xml',
+        name: 'sample-card.svg',
+      },
+      {
+        type: 'file',
+        placeholder_id: 'ph-pending-demo',
+        mime: 'image/png',
+        name: 'generating_chart.png',
+        pending: true,
+      },
+      {
+        type: 'question',
+        question_message_id: 'q_math_next',
+        prompt: '接下来想深入哪一部分？',
+        choices: ['极坐标变换证明', '数值积分误差分析', '继续下一章'],
+        multi: false,
+      },
+    ],
+  });
+  return { messages: msgs, headSeq: seq - 1 };
+}
+
+function buildClassroomMessages() {
+  const msgs = [];
+  let seq = 1;
+  for (let i = 1; i <= 9; i++) {
+    msgs.push({
+      message_id: `m_jp_u_${i}`,
+      role: 'user',
+      ts: BASE_TS + 2000 + seq * 30,
+      seq: seq++,
+      text: `第 ${i} 句练习：駅の近くで友達と会いました。`,
+    });
+    msgs.push({
+      message_id: `m_jp_a_${i}`,
+      role: 'assistant',
+      turn_id: `m_jp_u_${i}`,
+      ts: BASE_TS + 2000 + seq * 30,
+      seq: seq++,
+      segments: [
+        {
+          type: 'text',
+          markdown: `**点评 #${i}**：助词 \`で\` 表示动作发生的场所，表达自然清晰。`,
+        },
+      ],
+    });
+  }
+  return { messages: msgs, headSeq: seq - 1 };
+}
+
+function buildTravelMessages() {
+  return {
+    messages: [
+      {
+        message_id: 'm_trv_u_1',
+        role: 'user',
+        ts: BASE_TS + 5000,
+        seq: 1,
+        text: '今晚京都站附近有什么推荐的清爽晚餐？',
+      },
+      {
+        message_id: 'm_trv_a_1',
+        role: 'assistant',
+        turn_id: 'm_trv_u_1',
+        ts: BASE_TS + 5030,
+        seq: 2,
+        segments: [
+          {
+            type: 'text',
+            markdown: '推荐先在京都站南口逛一下，优先避开忌口食材并选择汤底清淡的荞麦面店。',
+          },
+        ],
+      },
+    ],
+    headSeq: 2,
+  };
+}
+
+function createInitialFixtureState() {
+  const math = buildMathMediaMessages();
+  const classroom = buildClassroomMessages();
+  const travel = buildTravelMessages();
+
+  const personas = [
+    {
+      role_id: 'default',
+      display_name: 'Kesoku Assistant',
+      tagline: 'General study & daily companion',
+      builtin: true,
+      avatar_rev: 1,
+    },
+    {
+      role_id: 'tutor',
+      display_name: 'Study Coach',
+      tagline: 'Structured language & math practice',
+      builtin: false,
+      avatar_rev: 1,
+    },
+  ];
+
+  const sessions = {
+    'sess-math-media': {
+      summary: {
+        session_id: 'sess-math-media',
+        title: '高斯积分与公式笔记',
+        role: 'default',
+        chatbot_id: 'app',
+        mode_id: 'chat',
+        updated_at: BASE_TS + 9999,
+        head_seq: math.headSeq,
+      },
+      messages: math.messages,
+      head_seq: math.headSeq,
+      state_files: {
+        'game/rules.json': {
+          counter: 1,
+          rules: [
+            {
+              id: 'R1',
+              version: 1,
+              scope: 'global',
+              status: 'active',
+              text: '推导公式时始终保留中间步骤与量纲说明。',
+              pinned: true,
+            },
+          ],
+        },
+      },
+      mode_prefs: {},
+      llm_override: null,
+    },
+    'sess-jp-classroom': {
+      summary: {
+        session_id: 'sess-jp-classroom',
+        title: '日语精读第 3 课',
+        role: 'tutor',
+        chatbot_id: 'app',
+        mode_id: 'jp_classroom',
+        updated_at: BASE_TS + 8888,
+        head_seq: classroom.headSeq,
+      },
+      messages: classroom.messages,
+      head_seq: classroom.headSeq,
+      state_files: {
+        'game/games.json': {
+          instances: [{ id: 'g-jp-1', game: 'jp_classroom', active: true }],
+        },
+        'game/lesson.json': {
+          book: '标准日本语',
+          lesson: 3,
+          segment_index: 1,
+          total_segments: 5,
+          due_mistakes: 2,
+          mistakes: [
+            { id: 'mk-1', point: 'に vs で 场所助词', lesson: 3, wrong: '部屋に勉強します', right: '部屋で勉強します' },
+            { id: 'mk-2', point: 'て形连接顺序', lesson: 2, wrong: '食べて寝ましたか', right: 'ご飯を食べてから寝ました' },
+          ],
+        },
+        'game/rules.json': {
+          counter: 3,
+          rules: [
+            {
+              id: 'R1',
+              version: 1,
+              scope: 'global',
+              status: 'active',
+              text: '例句优先使用日常口语并附简洁语法提示。',
+              pinned: true,
+            },
+            {
+              id: 'R2',
+              version: 1,
+              scope: 'jp_classroom',
+              status: 'active',
+              text: '每次纠错先给结论再给最小替换示例。',
+              pinned: false,
+            },
+            {
+              id: 'R3',
+              version: 1,
+              scope: 'global',
+              status: 'retired',
+              text: '已归档旧约定：每轮输出十道选择题。',
+              retire_reason: '节奏过长',
+            },
+          ],
+        },
+      },
+      mode_prefs: {},
+      llm_override: null,
+    },
+    'sess-travel': {
+      summary: {
+        session_id: 'sess-travel',
+        title: '京都晚间出行清单',
+        role: 'default',
+        chatbot_id: 'app',
+        mode_id: 'travel_companion',
+        updated_at: BASE_TS + 7777,
+        head_seq: travel.headSeq,
+      },
+      messages: travel.messages,
+      head_seq: travel.headSeq,
+      state_files: {
+        'game/games.json': {
+          instances: [{ id: 'g-trv-1', game: 'travel_companion', active: true }],
+        },
+        'game/travel.json': {
+          city: '京都',
+          dietary: ['不吃生鱼', '少油'],
+          order: [{ item: '荞麦面', note: '热汤' }],
+        },
+      },
+      mode_prefs: {},
+      llm_override: null,
+    },
+  };
+
+  const defaultPolicies = {
+    chat: 'full',
+    galgame: 'confirm_only',
+    travel_companion: 'confirm_only',
+    translator: 'confirm_only',
+    jp_classroom: 'confirm_only',
+    trpg: 'confirm_only',
+    pokemon_assistant: 'confirm_only',
+    story_theater: 'confirm_only',
+  };
+
+  return {
+    personas,
+    sessions,
+    policies: { ...defaultPolicies },
+    defaultPolicies,
+    defaultLlm: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true },
+  };
+}
+
+// ─── Minimal RFC-6455 WebSocket helpers (Node built-ins only) ───
+
+function encodeWsFrame(opcode, payloadBuf) {
+  const len = payloadBuf.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 0x80 | opcode;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([header, payloadBuf]);
+}
+
+function sendWsText(socket, obj) {
+  if (socket.destroyed || !socket.writable) return;
+  const buf = Buffer.from(JSON.stringify(obj), 'utf8');
+  socket.write(encodeWsFrame(0x1, buf));
+}
+
+function sendWsClose(socket, code = 1000, reason = '') {
+  if (socket.destroyed || !socket.writable) return;
+  const reasonBuf = Buffer.from(reason, 'utf8');
+  const payload = Buffer.alloc(2 + reasonBuf.length);
+  payload.writeUInt16BE(code, 0);
+  reasonBuf.copy(payload, 2);
+  socket.write(encodeWsFrame(0x8, payload));
+  socket.end();
+}
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  for (const part of String(cookieHeader || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    out[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
+  }
+  return out;
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+function handleWsConnection(socket, req) {
+  const cookies = parseCookies(req.headers.cookie);
+  const authorized = cookies.kesoku_e2e_session === 'valid';
+  const engineOffline = cookies.kesoku_e2e_offline === '1';
+  const state = createInitialFixtureState();
+
+  const reply = (reqEnv, type, payload, extra = {}) => {
+    sendWsText(socket, envelope(type, payload, { reply_to: reqEnv.id, ...extra }));
+  };
+
+  const handleFrame = (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const type = msg?.type;
+    const p = msg?.payload ?? {};
+
+    if (type === 'auth.hello') {
+      if (!authorized) {
+        sendWsClose(socket, 4401, 'unauthorized');
+        return;
+      }
+      reply(msg, 'auth.ok', {
+        device_id: 'dev-e2e-1',
+        engine_online: !engineOffline,
+        server_ts: Math.floor(Date.now() / 1000),
+        kind: 'pair',
+      });
+      // Immediately publish pending media placeholder state for sess-math-media
+      sendWsText(
+        socket,
+        envelope(
+          'media.pending',
+          { placeholder_id: 'ph-pending-demo', kind: 'image', label: '生成示意图中' },
+          { session_id: 'sess-math-media' },
+        ),
+      );
+      return;
+    }
+
+    if (type === 'ping') {
+      sendWsText(socket, envelope('pong', { server_ts: Math.floor(Date.now() / 1000) }));
+      return;
+    }
+
+    switch (type) {
+      case 'session.list': {
+        let list = Object.values(state.sessions).map((s) => s.summary);
+        if (p.role) list = list.filter((s) => s.role === p.role);
+        reply(msg, 'session.list.result', { sessions: list, next_cursor: null });
+        return;
+      }
+      case 'session.open': {
+        const sess = state.sessions[p.session_id];
+        if (!sess) {
+          reply(msg, 'error', { code: 'NOT_FOUND', message: 'Session not found' });
+          return;
+        }
+        reply(msg, 'session.snapshot', {
+          session: sess.summary,
+          last_messages: sess.messages,
+          head_seq: sess.head_seq,
+          state_files: sess.state_files,
+          mode_prefs: sess.mode_prefs,
+          llm_override: sess.llm_override,
+          origin_channel: 'app',
+          pending_proposals: [],
+          default_llm: state.defaultLlm,
+          mode_default_llms: {},
+          lexical_model: 'gemini-3.5-flash-lite',
+        });
+        return;
+      }
+      case 'session.create': {
+        const sid = makeId('sess');
+        const mode = p.mode ?? 'chat';
+        const now = Math.floor(Date.now() / 1000);
+        const created = {
+          summary: {
+            session_id: sid,
+            title: p.title || '新建对话',
+            role: p.role || 'default',
+            chatbot_id: 'app',
+            mode_id: mode,
+            updated_at: now,
+            head_seq: 0,
+          },
+          messages: [],
+          head_seq: 0,
+          state_files:
+            mode !== 'chat'
+              ? { 'game/games.json': { instances: [{ id: `g-${sid}`, game: mode, active: true }] } }
+              : {},
+          mode_prefs: p.prefs ?? {},
+          llm_override: p.llm_override ?? null,
+        };
+        state.sessions[sid] = created;
+        reply(msg, 'session.snapshot', {
+          session: created.summary,
+          last_messages: [],
+          head_seq: 0,
+          state_files: created.state_files,
+          mode_prefs: created.mode_prefs,
+          llm_override: created.llm_override,
+          origin_channel: 'app',
+          pending_proposals: [],
+          default_llm: state.defaultLlm,
+          mode_default_llms: {},
+        });
+        return;
+      }
+      case 'session.rename': {
+        const sess = state.sessions[p.session_id];
+        if (sess && typeof p.title === 'string') {
+          sess.summary.title = p.title;
+          sess.summary.updated_at = Math.floor(Date.now() / 1000);
+          sendWsText(socket, envelope('session.updated', sess.summary, { session_id: p.session_id }));
+        }
+        reply(msg, 'session.rename.result', { ok: true });
+        return;
+      }
+      case 'session.delete': {
+        delete state.sessions[p.session_id];
+        sendWsText(socket, envelope('session.deleted', { session_id: p.session_id }, { session_id: p.session_id }));
+        reply(msg, 'session.delete.result', { ok: true });
+        return;
+      }
+      case 'session.search': {
+        const q = String(p.q ?? '').toLowerCase();
+        const hits = Object.values(state.sessions)
+          .filter((s) => s.summary.title.toLowerCase().includes(q))
+          .map((s) => ({
+            session_id: s.summary.session_id,
+            title: s.summary.title,
+            snippet: s.summary.title,
+            role: s.summary.role,
+            chatbot_id: 'app',
+            ts: s.summary.updated_at,
+          }));
+        reply(msg, 'session.search.result', { hits });
+        return;
+      }
+      case 'sync.resume': {
+        const reqSessions = Array.isArray(p.sessions) ? p.sessions : [];
+        for (const item of reqSessions) {
+          const sess = state.sessions[item.session_id];
+          const head = sess?.head_seq ?? item.last_seq ?? 0;
+          sendWsText(
+            socket,
+            envelope('sync.done', {
+              session_id: item.session_id,
+              replayed_through_seq: head,
+              head_seq: head,
+              has_more: false,
+            }),
+          );
+        }
+        return;
+      }
+      case 'message.send': {
+        const sess = state.sessions[p.session_id];
+        const msgId = makeId('msg');
+        const replyId = makeId('msg');
+        const now = Math.floor(Date.now() / 1000);
+        if (sess) {
+          const userSeq = ++sess.head_seq;
+          const userRec = {
+            message_id: msgId,
+            client_msg_id: p.client_msg_id,
+            role: 'user',
+            text: String(p.text ?? ''),
+            attachments: p.attachments ?? [],
+            ts: now,
+            seq: userSeq,
+            ...(p.reply_to_question ? { reply_to_question: p.reply_to_question } : {}),
+            ...(p.picked_choices ? { picked_choices: p.picked_choices } : {}),
+          };
+          sess.messages.push(userRec);
+          const botSeq = ++sess.head_seq;
+          const botRec = {
+            message_id: replyId,
+            role: 'assistant',
+            turn_id: msgId,
+            ts: now + 1,
+            seq: botSeq,
+            segments: [{ type: 'text', markdown: `已收到：「${String(p.text ?? '')}」。` }],
+          };
+          sess.messages.push(botRec);
+          sess.summary.head_seq = botSeq;
+          sess.summary.updated_at = now + 1;
+          reply(msg, 'message.ack', { message_id: msgId });
+          sendWsText(socket, envelope('message.user', userRec, { session_id: p.session_id, seq: userSeq }));
+          sendWsText(socket, envelope('message.final', botRec, { session_id: p.session_id, seq: botSeq }));
+        } else {
+          reply(msg, 'message.ack', { message_id: msgId });
+        }
+        return;
+      }
+      case 'rules.update': {
+        const sess = state.sessions[p.session_id];
+        if (!sess) {
+          reply(msg, 'error', { code: 'NOT_FOUND', message: 'Session not found' });
+          return;
+        }
+        const doc = sess.state_files['game/rules.json'] ?? { counter: 0, rules: [] };
+        const rules = Array.isArray(doc.rules) ? [...doc.rules] : [];
+        let counter = Number(doc.counter ?? rules.length);
+        let affected = rules[0] ?? { id: 'R1', version: 1, scope: 'global', status: 'active', text: '' };
+        if (p.action === 'add') {
+          counter += 1;
+          affected = {
+            id: `R${counter}`,
+            version: 1,
+            scope: p.scope || 'global',
+            status: 'active',
+            text: String(p.text ?? ''),
+            pinned: false,
+          };
+          rules.push(affected);
+        } else if (p.action === 'update') {
+          const idx = rules.findIndex((r) => r.id === p.rule_id);
+          if (idx >= 0) {
+            affected = {
+              ...rules[idx],
+              text: String(p.text ?? rules[idx].text),
+              scope: p.scope || rules[idx].scope,
+              version: (rules[idx].version || 1) + 1,
+            };
+            rules[idx] = affected;
+          }
+        } else if (p.action === 'pin') {
+          const idx = rules.findIndex((r) => r.id === p.rule_id);
+          if (idx >= 0) {
+            affected = { ...rules[idx], pinned: Boolean(p.pinned) };
+            rules[idx] = affected;
+          }
+        } else if (p.action === 'retire') {
+          const idx = rules.findIndex((r) => r.id === p.rule_id);
+          if (idx >= 0) {
+            affected = { ...rules[idx], status: 'retired', retire_reason: p.reason };
+            rules[idx] = affected;
+          }
+        } else if (p.action === 'revive') {
+          const idx = rules.findIndex((r) => r.id === p.rule_id);
+          if (idx >= 0) {
+            affected = { ...rules[idx], status: 'active' };
+            rules[idx] = affected;
+          }
+        }
+        sess.state_files['game/rules.json'] = { counter, rules };
+        reply(msg, 'rules.update.result', { ok: true, rule: affected, counter, rules });
+        return;
+      }
+      case 'memory.policy.list':
+        reply(msg, 'memory.policy.list.result', {
+          policies: state.policies,
+          defaults: state.defaultPolicies,
+          updated_at: BASE_TS,
+        });
+        return;
+      case 'memory.policy.set':
+        if (p.mode_id && p.memory_policy) {
+          state.policies[p.mode_id] = p.memory_policy;
+        }
+        reply(msg, 'memory.policy.updated', { policies: state.policies, updated_at: Math.floor(Date.now() / 1000) });
+        return;
+      case 'persona.list':
+        reply(msg, 'persona.list.result', { roles: state.personas });
+        return;
+      case 'user_profile.get':
+        reply(msg, 'user_profile.get.result', { nickname: 'E2E Tester', bio: '', cameo_opt_in: false });
+        return;
+      case 'memory.proposal.list':
+        reply(msg, 'memory.proposal.list.result', { proposals: [] });
+        return;
+      case 'mode.defaults.get':
+        reply(msg, 'mode.defaults.get.result', {
+          defaults: {},
+          default_llm: state.defaultLlm,
+          mode_default_llms: {},
+          lexical_model: 'gemini-3.5-flash-lite',
+        });
+        return;
+      case 'device.list':
+        reply(msg, 'device.list.result', {
+          devices: [
+            {
+              device_id: 'dev-e2e-1',
+              name: 'E2E Browser',
+              platform: 'web',
+              kind: 'pair',
+              current: true,
+              created_at: BASE_TS,
+            },
+          ],
+        });
+        return;
+      case 'media.hydrate':
+        reply(msg, 'media.ready', {
+          ref: p.ref,
+          url: '/local-media/sample-card.svg',
+          mime: 'image/svg+xml',
+          kind: 'image',
+          expires_at: Math.floor(Date.now() / 1000) + 900,
+        });
+        return;
+      case 'memory.list':
+        reply(msg, 'memory.list.result', { files: [] });
+        return;
+      case 'workspace.list':
+        reply(msg, 'workspace.list.result', { entries: [] });
+        return;
+      default:
+        reply(msg, `${type}.result`, { ok: true });
+    }
+  };
+
+  let buf = Buffer.alloc(0);
+  socket.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 2) {
+      const b0 = buf[0];
+      const b1 = buf[1];
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let payloadLen = b1 & 0x7f;
+      let offset = 2;
+      if (payloadLen === 126) {
+        if (buf.length < 4) return;
+        payloadLen = buf.readUInt16BE(2);
+        offset = 4;
+      } else if (payloadLen === 127) {
+        if (buf.length < 10) return;
+        payloadLen = Number(buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskLen = masked ? 4 : 0;
+      if (buf.length < offset + maskLen + payloadLen) return;
+      const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+      const payload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + payloadLen));
+      buf = buf.subarray(offset + maskLen + payloadLen);
+
+      if (maskKey) {
+        for (let i = 0; i < payload.length; i++) payload[i] ^= maskKey[i & 3];
+      }
+
+      if (opcode === 0x8) {
+        sendWsClose(socket, 1000);
+        return;
+      }
+      if (opcode === 0x9) {
+        socket.write(encodeWsFrame(0xA, payload));
+        continue;
+      }
+      if (opcode === 0x1) {
+        handleFrame(payload.toString('utf8'));
+      }
+    }
+  });
+  socket.on('error', () => {
+    /* ignore client disconnect resets */
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', `http://${HOST}:${PORT}`);
+
+  if (url.pathname === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (url.pathname === '/auth/config') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ firebase: null, google_login: false }));
+    return;
+  }
+
+  if (url.pathname === '/pair' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const code = String(body.code ?? '').replace(/\D/g, '');
+    if (code === RATE_LIMIT_CODE) {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 'RATE_LIMITED', message: 'Too many attempts' }));
+      return;
+    }
+    if (code !== VALID_PAIR_CODE) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 'PAIR_FAILED', message: 'Invalid pairing code' }));
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Set-Cookie': `${AUTH_COOKIE}; Path=/; HttpOnly; SameSite=Lax`,
+    });
+    res.end(JSON.stringify({ device_id: 'dev-e2e-1' }));
+    return;
+  }
+
+  if (url.pathname === '/auth/logout' && req.method === 'POST') {
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Set-Cookie': 'kesoku_e2e_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax',
+    });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (url.pathname.startsWith('/local-media/')) {
+    res.writeHead(200, {
+      'Content-Type': 'image/svg+xml; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(SAMPLE_SVG);
+    return;
+  }
+
+  res.writeHead(404, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ code: 'NOT_FOUND' }));
+});
+
+server.on('upgrade', (req, socket) => {
+  const url = new URL(req.url ?? '/', `http://${HOST}:${PORT}`);
+  if (url.pathname !== '/ws') {
+    socket.destroy();
+    return;
+  }
+  const key = req.headers['sec-websocket-key'];
+  if (!key || typeof key !== 'string') {
+    socket.destroy();
+    return;
+  }
+  const accept = crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');
+  socket.write(
+    [
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${accept}`,
+      '',
+      '',
+    ].join('\r\n'),
+  );
+  handleWsConnection(socket, req);
+});
+
+server.listen(PORT, HOST, () => {
+  process.stdout.write(`Mock Kesoku relay listening on http://${HOST}:${PORT}\n`);
+});

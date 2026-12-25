@@ -1,0 +1,139 @@
+import { expect, test } from '@playwright/test';
+import {
+  assertNoHorizontalOverflow,
+  captureVibeScoutScreenshot,
+  openKesokuPage,
+} from './helpers/kesoku';
+
+test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
+  test('@hud-drawer-and-modals renders ModeHud, PolicyBadge, and enforces HouseRulesModal safe backdrop drag-dismiss & IME Escape/Enter guards on desktop dark', async ({
+    browser,
+  }) => {
+    const { context, page, errors } = await openKesokuPage(browser, {
+      viewport: 'desktop',
+      colorScheme: 'dark',
+    });
+
+    try {
+      await page.locator('[data-session-id="sess-jp-classroom"] .k-srow-main').click();
+      await expect(page.getByTestId('mode-hud-wrap')).toBeVisible();
+      await expect(page.locator('.k-hud-mistakes')).toBeVisible();
+
+      // Toggle PolicyBadge popover and change memory policy
+      const policyBtn = page.locator('.k-hud-policy-badge');
+      await policyBtn.click();
+      await expect(page.locator('.k-hud-policy-pop [role="radiogroup"]')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.k-hud-policy-pop')).toHaveCount(0);
+
+      // Open HouseRulesModal from TopBar Role/Mode sheet
+      await page.locator('.k-role-capsule').click();
+      await expect(page.getByTestId('capsule-rules-btn')).toBeVisible();
+      await page.getByTestId('capsule-rules-btn').click();
+
+      const modal = page.getByTestId('house-rules-modal');
+      const backdrop = page.getByTestId('house-rules-backdrop');
+      await expect(modal).toBeVisible();
+      await expect(page.getByTestId('rule-card-R1')).toBeVisible();
+      await expect(page.getByTestId('rule-card-R2')).toBeVisible();
+
+      // Expand retired archive toggle
+      await page.getByTestId('house-rules-retired-toggle').click();
+      await expect(page.getByTestId('house-rules-retired-list')).toBeVisible();
+
+      // Safe backdrop drag-dismiss guard: mousedown inside modal -> mouseup outside on backdrop MUST NOT dismiss!
+      const modalBox = await modal.boundingBox();
+      const backdropBox = await backdrop.boundingBox();
+      expect(modalBox).not.toBeNull();
+      expect(backdropBox).not.toBeNull();
+      if (modalBox && backdropBox) {
+        await page.mouse.move(modalBox.x + modalBox.width / 2, modalBox.y + 40);
+        await page.mouse.down();
+        await page.mouse.move(backdropBox.x + 12, backdropBox.y + 12);
+        await page.mouse.up();
+      }
+      await expect(modal).toBeVisible();
+
+      // IME composition Escape & Ctrl+Enter guard inside HouseRulesModal add textarea
+      const addTextarea = page.getByTestId('rules-add-textarea');
+      await addTextarea.fill('测试中文输入法候选保护');
+      await addTextarea.evaluate((el) => {
+        el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            isComposing: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            ctrlKey: true,
+            isComposing: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      await page.waitForTimeout(100);
+      await expect(modal).toBeVisible();
+      await expect(addTextarea).toHaveValue('测试中文输入法候选保护');
+      await expect(page.getByTestId('rule-card-R4')).toHaveCount(0);
+
+      await assertNoHorizontalOverflow(page, 'hud-modal-desktop-dark');
+      await captureVibeScoutScreenshot(page, 'kesoku-hud-modal-desktop-dark');
+
+      // Clean Escape after composition ends closes modal cleanly
+      await addTextarea.evaluate((el) => {
+        el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      });
+      await page.keyboard.press('Escape');
+      await expect(modal).toHaveCount(0);
+
+      errors.assertZeroErrors('hud-modal-desktop-dark');
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('@hud-drawer-and-modals opens MobileDrawer and ModeHud Sheet panel cleanly on mobile light (390x844)', async ({
+    browser,
+  }) => {
+    const { context, page, errors } = await openKesokuPage(browser, {
+      viewport: 'mobile',
+      colorScheme: 'light',
+    });
+
+    try {
+      // Open MobileDrawer via TopBar hamburger button
+      await page.locator('.k-topbar .k-icon-btn').first().click();
+      const drawer = page.locator('.k-drawer[role="dialog"]');
+      await expect(drawer).toBeVisible();
+      await expect(drawer.locator('[data-session-id="sess-jp-classroom"]')).toBeVisible();
+
+      await assertNoHorizontalOverflow(page, 'drawer-mobile-light');
+      await captureVibeScoutScreenshot(page, 'kesoku-drawer-mobile-light');
+
+      // Select JP Classroom session from drawer -> drawer closes and ModeHud appears
+      await drawer.locator('[data-session-id="sess-jp-classroom"] .k-srow-main').click();
+      await expect(drawer).toHaveCount(0);
+      await expect(page.getByTestId('mode-hud-wrap')).toBeVisible();
+
+      // Open Mistakes mobile Sheet via HUD chip
+      await page.locator('.k-hud-mistakes').click();
+      await expect(page.getByTestId('sheet-handle')).toBeVisible();
+      await expect(page.locator('.km-mistakes')).toBeVisible();
+      await assertNoHorizontalOverflow(page, 'sheet-mobile-light');
+
+      // Close sheet via Escape
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('sheet-handle')).toHaveCount(0);
+
+      errors.assertZeroErrors('hud-drawer-mobile-light');
+    } finally {
+      await context.close();
+    }
+  });
+});
