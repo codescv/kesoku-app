@@ -577,6 +577,8 @@ export const zhCN = {
   'settings.downloadingVersionPercent': '正在下载 v{version} ({pct}%)…',
   'settings.installPermissionNeeded': '请开启「允许安装未知应用」权限以完成安装',
   'settings.downloadedLaunching': '已下载 v{version}，正在调起系统安装…',
+  'settings.downloadedPendingResume': '已下载 v{version}，返回应用后将自动安装，也可点击下方按钮安装',
+  'settings.releaseNoApkOpened': 'v{version} 暂未附带 Android APK 安装包，已打开发布页',
   'settings.launchingInstaller': '正在调起系统安装…',
   'settings.downloadFailedRetry': '下载 v{version} 失败，请点击重试',
   'settings.downloadFailedToast': '下载 v{version} 失败，请重试',

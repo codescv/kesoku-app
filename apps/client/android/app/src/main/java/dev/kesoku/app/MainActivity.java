@@ -47,6 +47,7 @@ public class MainActivity extends BridgeActivity {
     private float safeLeftDp = 0f;
     private float imeDp = 0f;
     private volatile boolean systemMenuSuppressed = false;
+    private volatile boolean activityResumed = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean otaReadyConfirmed = new AtomicBoolean(false);
     @Nullable private Runnable otaReadyCallback;
@@ -65,6 +66,10 @@ public class MainActivity extends BridgeActivity {
         },
         this::onOtaWatchdogTimeout
     );
+
+    public boolean isActivityResumed() {
+        return activityResumed && !isFinishing() && !isDestroyed();
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -121,6 +126,8 @@ public class MainActivity extends BridgeActivity {
         if (otaLaunch.needsConfirmation && !otaReadyConfirmed.get()) {
             otaWatchdog.arm(initialWatchdogTimeoutMs);
         }
+
+        KesokuUpdaterPlugin.cleanupStaleUpdateFiles(this);
 
         Window window = getWindow();
         if (window != null) {
@@ -273,11 +280,18 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        activityResumed = true;
         if (getWindow() != null) {
             ViewCompat.requestApplyInsets(getWindow().getDecorView());
         }
         syncSafeAreaCssVars();
         KesokuUpdaterPlugin.resumePendingApkInstall(this);
+    }
+
+    @Override
+    public void onPause() {
+        activityResumed = false;
+        super.onPause();
     }
 
     @Override

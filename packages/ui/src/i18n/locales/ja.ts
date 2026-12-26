@@ -577,6 +577,8 @@ export const ja = {
   'settings.downloadingVersionPercent': 'v{version} をダウンロード中 ({pct}%)…',
   'settings.installPermissionNeeded': 'インストールを完了するため「不明なアプリのインストール」を許可してください',
   'settings.downloadedLaunching': 'v{version} を取得しました。インストーラーを起動中…',
+  'settings.downloadedPendingResume': 'v{version} を取得しました。アプリに戻ると自動でインストールされます（下のボタンからも開始できます）',
+  'settings.releaseNoApkOpened': 'v{version} に Android APK がまだ添付されていません。リリースページを開きました',
   'settings.launchingInstaller': 'インストーラーを起動中…',
   'settings.downloadFailedRetry': 'v{version} のダウンロードに失敗しました。タップで再試行。',
   'settings.downloadFailedToast': 'v{version} のダウンロードに失敗しました',
