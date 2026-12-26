@@ -309,11 +309,15 @@ describe('GalgameStage · flip dock', () => {
     expect(s.getByRole('button', { name: '回家' }).getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('7. exactly one plain choice: inline row instead of choices face; it stages the pick', () => {
+  it('7. exactly one plain choice: inline row appears only on the last page and stages the pick', () => {
     stage({ items: [turnWithQuestion(['好的'])] });
     expect(document.querySelector('.gg-cta')).toBeNull();
     expect(document.getElementById('gg-face')).toBeNull();
     expect(box().classList.contains('has-q')).toBe(false);
+    // Page 1/2 hides the single inline choice until the user reaches the last page.
+    expect(document.querySelector('.gg-choices.is-inline')).toBeNull();
+    tapBodyHalf('right');
+    expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
     const inline = document.querySelector('.gg-choices.is-inline')!;
     expect(inline).toBeTruthy();
     fireEvent.click(within(inline as HTMLElement).getByRole('button', { name: '好的' }));
@@ -366,7 +370,7 @@ describe('GalgameStage · flip dock', () => {
     expect(face.querySelector('.gg-face-status')?.textContent).toBe('已选 2/2');
   });
 
-  it('9b. single-select without a prompt marks the face head plain (hidden on tall stages)', () => {
+  it('9b. single-select without a prompt marks the face head plain', () => {
     stage();
     expect(document.querySelector('.gg-face-head')!.classList.contains('is-plain')).toBe(true);
     expect(document.querySelector('.gg-choices')!.classList.contains('is-single')).toBe(true);
@@ -572,7 +576,7 @@ describe('GalgameStage · reading mode', () => {
 });
 
 describe('GalgameStage · portrait picker', () => {
-  it('20. portraits live in the face; the back-only face head is marked so wide/tall stages can drop it', () => {
+  it('20. portraits live in the face and keep the back-to-story control in the face head', () => {
     stage({
       items: [
         turnWithQuestion(['a', 'b'], {
@@ -977,8 +981,10 @@ describe('GalgameStage · CSS contract', () => {
     expect(gg).toMatch(/\.gg-top \{[^}]*flex-wrap: nowrap;/);
     expect(gg).toContain('container: gg / size;');
     expect(gg).toContain('@container gg (min-width: 760px)');
-    expect(gg).toContain('@container gg (min-height: 860px) and (max-width: 759px)');
     expect(gg).toContain('@container gg (min-width: 520px)');
+    // Choices never stay permanently visible below/beside story even on wide or tall screens.
+    expect(gg).not.toContain('@container gg (min-height: 860px)');
+    expect(gg).not.toContain('.gg-box.has-q:not(.is-q-only) > .gg-face');
     expect(gg).toContain('height: var(--gg-body-h);');
     expect(gg).toContain('.gg-body-wrap {');
     expect(gg).toContain('.gg-box.is-auto-height > .gg-body-wrap {');
@@ -988,7 +994,8 @@ describe('GalgameStage · CSS contract', () => {
     expect(gg).toMatch(/\.gg-sticker \.k-media\.is-sticker,\s*\.gg-sticker \.k-media\.is-sticker img \{[^}]*max-width:\s*128px;[^}]*max-height:\s*128px;/);
     expect(gg).not.toContain('.gg-pager');
     expect(gg).not.toContain('.gg-cta');
-    expect(gg.match(/\.gg-page-hint\.is-to-choices/g)?.length).toBe(2);
+    expect(gg).toContain('.gg-page-hint.is-next.is-to-choices');
+    expect(gg).not.toContain('.gg-page-hint.is-to-choices');
     // Per-choice blur is gone (rows carry no backdrop-filter of their own).
     expect(gg).not.toMatch(/\.gg-choice \{[^}]*backdrop-filter/);
     // Policy overrides are stage-scoped (0,4,0) and hud.css is not touched by the stage.
@@ -1000,9 +1007,9 @@ describe('GalgameStage · CSS contract', () => {
     // Popover segments never wrap on a 36px icon-only badge.
     expect(gg).toMatch(/\.gg-stage \.k-hud-policy-pop \{[^}]*width: max-content;/);
     expect(gg).toContain('.gg-stage .k-hud-policy-pop .k-seg-item { white-space: nowrap; }');
-    // Back-only face head is dropped on wide and tall stages; tall stages keep portrait & stacked budgets.
-    expect(gg.match(/\.gg-face-head\.is-back-only/g)?.length).toBe(2);
-    expect(gg).toMatch(/@container gg \(min-height: 860px\)[\s\S]*\.gg-box\.has-q:not\(\.is-q-only\)\.is-cpick \{ max-height: min\(72%, 520px\); \}/);
+    // Choices face is shown exclusively when flipped to data-view="choices".
+    expect(gg).toContain(".gg-box[data-view='choices'] > .gg-face { display: flex; }");
+    expect(gg).not.toContain('.gg-face-head.is-back-only');
     // Landscape / square CGs are contained over an ambient backdrop rather than side-cropped on portrait screens.
     expect(gg).toMatch(/\.gg-cg\.is-landscape,\s*\.gg-cg\.is-square \{[\s\S]*object-fit:\s*contain;/);
     expect(gg).toContain('.gg-cg-ambient.is-visible { display: block; }');
@@ -1649,5 +1656,41 @@ describe('GalgameStage · v0.1.57 auto-height, hints & immediate streaming pagin
     expect(layers[layers.length - 1]!.getAttribute('src')).toBe('https://media.test/cg-2');
     expect(layers[layers.length - 1]!.getAttribute('data-stale')).toBeNull();
     expect(layers[layers.length - 1]!.classList.contains('is-stale')).toBe(false);
+  });
+
+  it('29. large wide (1280x1080) and tall (430x960) stages stay on story view until advancing from the last page', () => {
+    for (const [w, h] of [
+      [1280, 1080],
+      [430, 960],
+    ] as const) {
+      cleanupStage();
+      stage({ items: [turnWithQuestion()] });
+      const st = stageEl();
+      Object.defineProperty(st, 'clientWidth', { configurable: true, value: w });
+      Object.defineProperty(st, 'clientHeight', { configurable: true, value: h });
+
+      expect(box().getAttribute('data-view')).toBe('story');
+      expect(screen.getByTestId('gg-page-indicator').textContent).toBe('1/2');
+      expect(screen.getByTestId('gg-page-hint-next').classList.contains('is-to-choices')).toBe(false);
+
+      // Page 1 -> Page 2 advances story without opening choices.
+      tapBodyHalf('right');
+      expect(box().getAttribute('data-view')).toBe('story');
+      expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
+      expect(screen.getByTestId('gg-page-hint-next').classList.contains('is-to-choices')).toBe(true);
+
+      // Last page right tap opens choices even on large/tall stages; back returns to last page.
+      tapBodyHalf('right');
+      expect(box().getAttribute('data-view')).toBe('choices');
+      fireEvent.click(screen.getByRole('button', { name: '返回台词' }));
+      expect(box().getAttribute('data-view')).toBe('story');
+      expect(screen.getByTestId('gg-page-indicator').textContent).toBe('2/2');
+
+      // Last page ArrowRight also opens choices on large/tall stages; Escape returns to story.
+      key('ArrowRight');
+      expect(box().getAttribute('data-view')).toBe('choices');
+      key('Escape');
+      expect(box().getAttribute('data-view')).toBe('story');
+    }
   });
 });

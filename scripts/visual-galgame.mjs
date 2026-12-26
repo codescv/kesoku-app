@@ -263,7 +263,7 @@ function evaluate(run, m) {
     set('V2', v >= minShare - 0.0005 && band >= 150, `band ${band.toFixed(0)}/${st.h} = ${pct(v)}`);
   }
   // V3 — choosing: dock sits cleanly under HUD (bigger choices temporarily cover more CG, zero HUD overlap).
-  if (isPhone && ['choosing', 'choosing-pick', 'choosing-long'].includes(s)) {
+  if (['choosing', 'choosing-pick', 'choosing-long'].includes(s) && (isPhone || ['ipad540', 'ipad820', 'd1440', 'd1920'].includes(run.device))) {
     const v = (m.dockTop - st.top) / st.h;
     const view = m.box?.view;
     set('V3', m.dockTop >= hud.bottom + 8 - TOL && v >= 0.2 - 0.0005 && view === 'choices', `dock top at ${pct(v)} of ${st.h}px, view=${view}`);
@@ -294,25 +294,14 @@ function evaluate(run, m) {
     if (!m.pickBar) p.push('Composer pick bar missing');
     set('N1', !p.length, p.join('; ') || `pickBar h=${m.pickBar?.h}`);
   }
-  // V6 — wide / tall: story body + list displayed, to-choices hint hidden.
+  // V6 — wide / tall: unified single flip dock (story only at rest; choices hidden until flipping from last page).
   if (s === 'rest' && ['d1440', 'd1920', 'ipad540', 'ipad820'].includes(run.device)) {
     const p = [];
     if (!m.body?.visible) p.push('story body hidden');
-    if (!m.list?.visible) p.push('choice list hidden');
-    if (m.pageHints?.toChoices) p.push('to-choices hint visible on inline layout');
-    set('V6', !p.length, p.join('; ') || `view=${m.box?.view}, ${(m.rows ?? []).length} rows`);
-  }
-  // V6t — tall stacked budget: fixed story + 5/5 bigger choices unclipped.
-  if (s === 'rest' && run.device === 'ipad540') {
-    const p = [];
-    const dockShare = dockR ? dockR.h / st.h : 1;
-    const bandShare = band / st.h;
-    if (dockShare > 0.6 + 0.0005) p.push(`dock ${pct(dockShare)} > 60%`);
-    if (bandShare < 0.36 - 0.0005) p.push(`band ${pct(bandShare)} < 36%`);
-    const rows = m.rows ?? [];
-    const full = rows.filter((r) => r.clip && r.clip.h >= r.r.h - 1).length;
-    if (rows.length < 5 || full < 5) p.push(`${full}/5 rows fully visible`);
-    set('V6t', !p.length, p.join('; ') || `dock ${pct(dockShare)}, band ${pct(bandShare)}, 5/5 rows`);
+    if (m.list?.visible) p.push('choice list permanently visible on large screen');
+    if (m.box?.view !== 'story') p.push(`view=${m.box?.view} (want story)`);
+    if (m.pageHints?.toChoices) p.push('to-choices hint shown on page 1');
+    set('V6', !p.length, p.join('; ') || `view=${m.box?.view}, choices hidden at rest`);
   }
   // V8 — reading mode under the HUD.
   if (reading) {
@@ -322,8 +311,8 @@ function evaluate(run, m) {
     if (!dockR) p.push('dock missing');
     set('V8', !p.length, p.join('; ') || `dock ${dockR.top}–${dockR.bottom}, HUD bottom ${hud.bottom}`);
   }
-  // V9 — recap shows the whole primary line.
-  if (isPhone && s === 'choosing') {
+  // V9 — recap shows the whole primary line (on all devices in choices view).
+  if (s === 'choosing' && (isPhone || ['ipad540', 'ipad820', 'd1440', 'd1920'].includes(run.device))) {
     const p = [];
     const { ja, zh } = m.recap ?? {};
     if (!ja) p.push('JP recap missing');
@@ -370,10 +359,8 @@ function evaluate(run, m) {
     if (pk.speechBodyH !== null && Math.abs(pk.page1BodyH - pk.speechBodyH) > 1) p.push(`speech bodyH ${pk.page1BodyH} -> ${pk.speechBodyH}`);
     if (pk.speechDockH !== null && Math.abs(pk.page1DockH - pk.speechDockH) > 1) p.push(`speech dockH ${pk.page1DockH} -> ${pk.speechDockH}`);
     if (!pk.speechFits && run.device !== 'legacy') p.push(`speech clipped (${pk.speechInkTop}–${pk.speechBottom} vs ${pk.bodyClipTop}–${pk.bodyClipBottom})`);
-    if (isPhone) {
-      if (!pk.toChoicesOnLast) p.push('to-choices > hint missing on last page');
-      if (!pk.openedChoicesOnEnd) p.push('forward tap on last page did not open choices');
-    }
+    if (!pk.toChoicesOnLast) p.push('to-choices > hint missing on last page');
+    if (!pk.openedChoicesOnEnd) p.push('forward tap on last page did not open choices');
     set('PAGE', !p.length, p.join('; ') || `${pk.page1Ind}->${pk.page2Ind}->${pk.speechInd}, bodyH=${pk.page1BodyH}px, dockH=${pk.page1DockH}px`);
   }
   if (s === 'rest-auto-height' && isPhone) {
@@ -407,7 +394,7 @@ function evaluate(run, m) {
     const wideBody = st.w >= 520;
     if (ty.narrationPx !== null && ty.narrationPx < (wideBody ? 17.5 : 17) - 0.1) p.push(`narration ${ty.narrationPx}px`);
     if (ty.jpPx !== null && ty.jpPx < (wideBody ? 21.5 : 20) - 0.1) p.push(`jp ${ty.jpPx}px`);
-    if (ty.choicePx !== null && ty.choicePx < (run.device === 'ipad540' ? 16 : wideBody ? 17.5 : 17) - 0.1) p.push(`choice ${ty.choicePx}px`);
+    if (ty.choicePx !== null && ty.choicePx < (wideBody ? 17.5 : 17) - 0.1) p.push(`choice ${ty.choicePx}px`);
     set('FONT', !p.length, p.join('; ') || `nar=${ty.narrationPx ?? '-'} jp=${ty.jpPx ?? '-'} ch=${ty.choicePx ?? '-'}`);
   }
   // V11 — row #2 keeps its clientY across the first pick.
@@ -546,7 +533,7 @@ async function pool(items, n, fn) {
   return out;
 }
 
-const COLS = ['V1', 'V2', 'V3', 'V4', 'V5', 'N1', 'V6', 'V6t', 'V7', 'V8', 'V9', 'V10', 'V11', 'V12', 'PCG', 'CG', 'PAGE', 'FONT', 'ERR'];
+const COLS = ['V1', 'V2', 'V3', 'V4', 'V5', 'N1', 'V6', 'V7', 'V8', 'V9', 'V10', 'V11', 'V12', 'PCG', 'CG', 'PAGE', 'FONT', 'ERR'];
 
 async function main() {
   if (!existsSync(CHROME)) {

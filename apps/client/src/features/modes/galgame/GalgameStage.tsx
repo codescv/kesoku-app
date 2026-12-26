@@ -625,14 +625,6 @@ function Speech({
 type DockView = 'story' | 'choices';
 type TurnInfo = ReturnType<typeof latestTurn>;
 
-function isInlineChoicesLayout(stageEl: HTMLElement | null): boolean {
-  if (!stageEl) return false;
-  const w = stageEl.clientWidth;
-  const h = stageEl.clientHeight;
-  if (w <= 0 || h <= 0) return false;
-  return w >= 760 || h >= 860;
-}
-
 /** True while the user's latest turn is still uploading/dispatching before the engine preview arrives. */
 function hasSendingUserTurn(items: ChatItem[]): boolean {
   for (let i = items.length - 1; i >= 0; i--) {
@@ -1041,7 +1033,7 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
           if (s.safePage > 0) setPage((p) => Math.max(0, Math.min(p, s.pageCount - 1) - 1));
         } else if (s.safePage < s.pageCount - 1) {
           setPage((p) => Math.min(s.pageCount - 1, p + 1));
-        } else if (s.canOpenChoices && !isInlineChoicesLayout(stageRef.current)) {
+        } else if (s.canOpenChoices) {
           s.openChoices();
         }
       }
@@ -1150,7 +1142,7 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
     setUiHidden((h) => !h);
   };
 
-  // ---- Story textbox left/right click paging (last page forward opens choices on phone) ----
+  // ---- Story textbox left/right click paging (last page forward opens choices on all viewports) ----
   const onBodyPointerDown = (e: RPointerEvent) => {
     bodyDragged.current = false;
     bodyPress.current = { x: e.clientX ?? 0, y: e.clientY ?? 0 };
@@ -1183,7 +1175,7 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
       if (safePage > 0) setPage((p) => Math.max(0, Math.min(p, pages.length - 1) - 1));
     } else if (safePage < pages.length - 1) {
       setPage((p) => Math.min(pages.length - 1, p + 1));
-    } else if (canOpenChoices && !isInlineChoicesLayout(stageRef.current)) {
+    } else if (canOpenChoices) {
       openChoices();
     }
   };
@@ -1505,7 +1497,9 @@ export function GalgameStage({ items, preview, stateFiles, ctx, policy, onPolicy
                 <UiIcon name="chevron-down" size={14} />
               </span>
             )}
-            {inlineOne && question && <StageChoices seg={question.seg} qid={question.id} sessionId={ctx.sessionId} inline />}
+            {inlineOne && question && !busy && (fullScene || pages.length === 0 || safePage >= pages.length - 1) && (
+              <StageChoices seg={question.seg} qid={question.id} sessionId={ctx.sessionId} inline />
+            )}
             {hasFace && question && (
               <div
                 ref={faceRef}

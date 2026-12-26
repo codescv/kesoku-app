@@ -617,7 +617,7 @@ async function measurePagingCycle() {
   const speechDockH = r1(box.getBoundingClientRect().height);
   const speechFits = !!spRect && !!bodyClip && spInkTop !== null && spInkTop >= bodyClip.top - 0.5 && spRect.bottom <= bodyClip.bottom + 1;
 
-  // Advance to the last page, verify `.is-to-choices` hint, and verify tapping forward opens choices (phones).
+  // Advance to the last page, verify `.is-to-choices` hint, and verify tapping forward opens choices (all viewports).
   for (let i = 0; i < pages.length && (ind() ?? '') !== `${pages.length}/${pages.length}`; i++) {
     clickBodyHalf(body, 'right');
     await settleFrames(120);

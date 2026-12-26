@@ -1,9 +1,10 @@
 /* Kesoku mode stages & inspector panels. Tokens only; light & dark both work. */
 
 /* ============================ Galgame stage ============================ */
-/* "Single flip dock": one 36px HUD row + one dock in a lane below it. Every breakpoint is a container query on
-   the stage (a 1280px laptop still has a 640px stage). Base styles are the phone layout. The shell already pads
-   the safe areas (.k-col-center top, Composer bottom), so nothing here adds them again. */
+/* "Single flip dock": one 36px HUD row + one dock in a lane below it across all screen sizes (choices never stay
+   permanently docked below or beside the story; they only open from the last page). Every breakpoint is a container
+   query on the stage (a 1280px laptop still has a 640px stage). The shell already pads the safe areas (.k-col-center
+   top, Composer bottom), so nothing here adds them again. */
 .gg-stage {
   position: relative;
   width: 100%;
@@ -418,44 +419,9 @@
   .gg-zh { font-size: calc(var(--fs-body) - 1px); line-height: 1.45; }
   .gg-cpick .k-cpick.is-stage .k-cpick-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-@container gg (min-width: 760px) { /* two-pane */
-  .gg-cg-wrap { --gg-cg-bottom: min(42cqh, 390px); }
-  .gg-bottom { --gg-body-h: clamp(168px, 22cqh, 224px); --gg-rest-cap: 380px; left: max(16px, calc(50% - 560px)); right: max(16px, calc(50% - 560px)); }
-  .gg-box.has-q:not(.is-q-only) {
-    display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr); grid-template-rows: auto minmax(0, 1fr);
-    column-gap: 16px; row-gap: 6px;
-    max-height: min(48%, var(--gg-rest-cap));
-  }
-  .gg-box.has-q:not(.is-q-only).is-cpick { max-height: min(72%, 520px); }
-  .gg-box.has-q:not(.is-q-only).is-expanded { max-height: 100%; }
-  .gg-box.has-q:not(.is-q-only) > .gg-box-head { display: flex; grid-column: 1; grid-row: 1; }
-  .gg-box.has-q:not(.is-q-only) > .gg-body-wrap { display: flex; grid-column: 1; grid-row: 2; }
-  .gg-box.has-q:not(.is-q-only) > .gg-more { display: flex; grid-column: 1; grid-row: 2; align-self: end; margin-top: 0; }
-  .gg-box.has-q:not(.is-q-only) > .gg-face {
-    display: flex; grid-column: 2; grid-row: 1 / span 2; min-height: 0; padding-left: 16px; border-left: 1px solid var(--gg-line);
-  }
-  .gg-box.has-q:not(.is-q-only) .gg-page-hint.is-to-choices,
-  .gg-box.has-q:not(.is-q-only) .gg-face-back, .gg-recap, .gg-face-head.is-back-only { display: none; }
-}
-@container gg (min-height: 860px) and (max-width: 759px) { /* tall: stacked */
-  .gg-cg-wrap { --gg-cg-bottom: min(54cqh, 560px); }
-  .gg-bottom { --gg-body-h: 168px; --gg-rest-cap: 340px; }
-  /* Stacked dock on tall narrow stages: fixed 168px paged story body (or bounded auto-height) + larger choices. */
-  .gg-box.has-q:not(.is-q-only) { max-height: min(60%, 600px); }
-  .gg-box.has-q:not(.is-q-only) .gg-choices { gap: 5px; }
-  .gg-box.has-q:not(.is-q-only) .gg-choice { min-height: 44px; font-size: calc(var(--fs-body) - 1px); padding-top: 7px; padding-bottom: 7px; }
-  .gg-box.has-q:not(.is-q-only).is-cpick { max-height: min(72%, 520px); }
-  .gg-box.has-q:not(.is-q-only).is-expanded { max-height: 100%; }
-  .gg-box.has-q:not(.is-q-only) > .gg-box-head { display: flex; }
-  .gg-box.has-q:not(.is-q-only) > .gg-body-wrap { display: flex; flex: 0 0 168px; height: 168px; }
-  .gg-box.has-q:not(.is-q-only).is-auto-height > .gg-body-wrap { flex: 0 1 auto; height: auto; max-height: 168px; }
-  .gg-box.has-q:not(.is-q-only).is-expanded > .gg-body-wrap { flex: 1 1 auto; height: auto; max-height: none; }
-  .gg-box.has-q:not(.is-q-only) > .gg-face > .gg-face-head { min-height: 0; }
-  .gg-box.has-q:not(.is-q-only) > .gg-more { display: flex; }
-  .gg-box.has-q:not(.is-q-only) > .gg-face { display: flex; flex: 0 1 auto; padding-top: 5px; border-top: 1px solid var(--gg-line); }
-  .gg-box.has-q:not(.is-q-only).is-cpick > .gg-face { flex: 1 1 auto; }
-  .gg-box.has-q:not(.is-q-only) .gg-page-hint.is-to-choices,
-  .gg-box.has-q:not(.is-q-only) .gg-face-back, .gg-recap, .gg-face-head.is-plain, .gg-face-head.is-back-only { display: none; }
+@container gg (min-width: 760px) {
+  .gg-cg-wrap { --gg-cg-bottom: min(36cqh, 290px); }
+  .gg-bottom { --gg-body-h: clamp(180px, 22cqh, 224px); --gg-rest-cap: 300px; left: max(16px, calc(50% - 420px)); right: max(16px, calc(50% - 420px)); }
 }
 @container gg (min-aspect-ratio: 1/1) {
   .gg-cg-wrap { --gg-cg-top: 0px; --gg-cg-bottom: 0px; }
