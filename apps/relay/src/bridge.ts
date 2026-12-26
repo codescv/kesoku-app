@@ -57,6 +57,7 @@ interface QueuedFrame {
   id: string;
   data: string;
   control: boolean;
+  deviceId?: string;
 }
 
 export interface BridgeDeps {
@@ -361,8 +362,12 @@ export class Bridge {
       this.sendError(leg.ws, 'BAD_REQUEST', `type ${env.type} not allowed`, env.id);
       return;
     }
+    if (this.auth.isRevoked(leg.deviceId)) {
+      this.sendError(leg.ws, 'UNAUTHORIZED', 'device revoked', env.id);
+      return;
+    }
     env.device_id = leg.deviceId;
-    if (!this.toEngine(env.id, JSON.stringify(env), false)) {
+    if (!this.toEngine(env.id, JSON.stringify(env), false, leg.deviceId)) {
       this.sendError(leg.ws, 'ENGINE_OFFLINE', 'engine offline and relay queue full', env.id);
     }
   }
@@ -377,8 +382,20 @@ export class Bridge {
       this.sendError(leg.ws, 'INTERNAL', 'media storage not configured', env.id);
       return;
     }
+    if (this.auth.isRevoked(leg.deviceId)) {
+      this.sendError(leg.ws, 'UNAUTHORIZED', 'device revoked', env.id);
+      return;
+    }
+    if (!this._revocationsSynced) {
+      this.sendError(leg.ws, 'ENGINE_OFFLINE', 'engine not yet synced', env.id);
+      return;
+    }
     try {
       const t = await this.media.clientTicket(leg.deviceId, v.data as Record<string, unknown>);
+      if (this.auth.isRevoked(leg.deviceId)) {
+        this.sendError(leg.ws, 'UNAUTHORIZED', 'device revoked', env.id);
+        return;
+      }
       send(leg.ws, JSON.stringify(makeEnvelope('media.ticket.ok', t, { reply_to: env.id })));
     } catch (err) {
       this.mediaFailure(leg.ws, err, env.id);
@@ -395,8 +412,20 @@ export class Bridge {
       this.sendError(leg.ws, 'INTERNAL', 'media storage not configured', env.id);
       return;
     }
+    if (this.auth.isRevoked(leg.deviceId)) {
+      this.sendError(leg.ws, 'UNAUTHORIZED', 'device revoked', env.id);
+      return;
+    }
+    if (!this._revocationsSynced) {
+      this.sendError(leg.ws, 'ENGINE_OFFLINE', 'engine not yet synced', env.id);
+      return;
+    }
     try {
       const s = await this.media.sign((v.data as { object: string }).object);
+      if (this.auth.isRevoked(leg.deviceId)) {
+        this.sendError(leg.ws, 'UNAUTHORIZED', 'device revoked', env.id);
+        return;
+      }
       send(leg.ws, JSON.stringify(makeEnvelope('media.refresh.ok', { object: s.object, url: s.url, expires_at: s.expires_at }, { reply_to: env.id })));
     } catch (err) {
       this.mediaFailure(leg.ws, err, env.id);
@@ -433,7 +462,7 @@ export class Bridge {
           { session_id: s.session_id, after_seq: through, limit: 500 },
           { device_id: leg.deviceId, session_id: s.session_id, id: newId('req') },
         );
-        this.toEngine(replay.id, JSON.stringify(replay), true);
+        this.toEngine(replay.id, JSON.stringify(replay), true, leg.deviceId);
       } else {
         const head = Math.max(through, ring?.headSeq ?? 0);
         send(
@@ -453,7 +482,7 @@ export class Bridge {
   // ───────────────────────────── engine queue ─────────────────────────────
 
   /** Send to the primary engine leg or queue. Returns false when a client frame overflowed the queue. */
-  private toEngine(id: string, data: string, control: boolean): boolean {
+  private toEngine(id: string, data: string, control: boolean, deviceId?: string): boolean {
     if (this.primary && this.primary.ws.readyState === WebSocket.OPEN && this.queue.length === 0) {
       this.primary.ws.send(data);
       return true;
@@ -464,7 +493,7 @@ export class Bridge {
       const idx = this.queue.findIndex((q) => !q.control);
       this.queue.splice(idx >= 0 ? idx : 0, 1);
     }
-    this.queue.push({ id, data, control });
+    this.queue.push(deviceId ? { id, data, control, deviceId } : { id, data, control });
     if (this.primary && this.primary.ws.readyState === WebSocket.OPEN) this.flushQueue(this.primary);
     return true;
   }
@@ -544,12 +573,12 @@ export class Bridge {
     this.primary = leg;
     if (cur) this.drain(cur);
 
-    this.revokeDevices(hello.revoked_device_ids);
-    this._revocationsSynced = true;
     if (hello.last_inbound_id) {
       const idx = this.queue.findIndex((q) => q.id === hello.last_inbound_id);
       if (idx >= 0) this.queue.splice(0, idx + 1);
     }
+    this.revokeDevices(hello.revoked_device_ids);
+    this._revocationsSynced = true;
     send(leg.ws, JSON.stringify(makeEnvelope('engine.welcome', { primary: true, server_ts: nowS(), queued: this.queue.length }, { reply_to: res.envelope.id })));
     this.flushQueue(leg);
     this.scheduleRotate(leg);
@@ -699,6 +728,9 @@ export class Bridge {
     if (!ids.length) return;
     this.auth.revoke(ids);
     const set = new Set(ids);
+    if (this.queue.length) {
+      this.queue = this.queue.filter((q) => !q.deviceId || !set.has(q.deviceId));
+    }
     for (const c of this.clients) {
       if (set.has(c.deviceId)) {
         this.log.info('client leg revoked', { device_id: c.deviceId });

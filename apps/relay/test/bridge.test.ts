@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { WS_CLOSE, makeEnvelope } from '@kesoku/protocol';
 import { ENGINE_TOKEN, Peer, makeConfig, openClient, openEngine, sleep, startRelay, type Harness } from './helpers';
@@ -229,6 +229,114 @@ describe('bridge routing', () => {
     expect((await b.closed).code).toBe(WS_CLOSE.REVOKED);
     e2.close();
     engine.close();
+  });
+
+  it('purges revoked-device queued frames on engine.hello AFTER last_inbound_id trimming and reports accurate queued count', async () => {
+    await start({ inboundQueue: 10 });
+    const validPair = token('pair');
+    const revokedPair = token('pair');
+    const revokedGoogle = h!.relay.auth.issue('google', undefined, undefined, 'owner@example.com');
+
+    const { peer: cValid } = await openClient(h!, { token: validPair.token });
+    const { peer: cRevPair } = await openClient(h!, { token: revokedPair.token });
+    const { peer: cRevGoogle } = await openClient(h!, { token: revokedGoogle.token });
+
+    // Interleave offline queued frames so last_inbound_id itself belongs to a revoked device:
+    // trimming must run BEFORE revocation purge so f0 is still trimmed and not replayed.
+    const f0 = makeEnvelope('session.open', { session_id: 's0' });
+    const f1 = makeEnvelope('session.open', { session_id: 's1' });
+    const f2 = makeEnvelope('session.open', { session_id: 's2' });
+    const f3 = makeEnvelope('session.open', { session_id: 's3' });
+    const f4 = makeEnvelope('session.open', { session_id: 's4' });
+    const f5 = makeEnvelope('session.open', { session_id: 's5' });
+
+    cValid.send(f0);
+    await vi.waitFor(() => expect(h!.relay.bridge.queueLength).toBe(1));
+    cRevPair.send(f1);
+    await vi.waitFor(() => expect(h!.relay.bridge.queueLength).toBe(2));
+    cRevPair.send(f2);
+    await vi.waitFor(() => expect(h!.relay.bridge.queueLength).toBe(3));
+    cValid.send(f3);
+    await vi.waitFor(() => expect(h!.relay.bridge.queueLength).toBe(4));
+    cRevGoogle.send(f4);
+    await vi.waitFor(() => expect(h!.relay.bridge.queueLength).toBe(5));
+    cValid.send(f5);
+    await vi.waitFor(() => expect(h!.relay.bridge.queueLength).toBe(6));
+
+    // Relay-originated control frame (no client deviceId) must survive revocation purge.
+    h!.relay.bridge.sendControlToEngine('device.registered', {
+      device_id: validPair.claims.device_id,
+      kind: 'google',
+      name: 'synthetic-device',
+      email: 'owner@example.com',
+      platform: 'web',
+    });
+    expect(h!.relay.bridge.queueLength).toBe(7);
+
+    const { peer: engine, welcome } = await openEngine(h!, {
+      boot_id: 10,
+      conn_seq: 1,
+      last_inbound_id: f1.id,
+      revoked_device_ids: [revokedPair.claims.device_id, revokedGoogle.claims.device_id],
+    });
+
+    expect((await cRevPair.closed).code).toBe(WS_CLOSE.REVOKED);
+    expect((await cRevGoogle.closed).code).toBe(WS_CLOSE.REVOKED);
+    // Remaining after trimming [f0, f1] and purging [f2, f4]: f3, f5, and device.registered.
+    expect(welcome.payload.queued).toBe(3);
+
+    const got1 = await engine.next('session.open');
+    const got2 = await engine.next('session.open');
+    const ctrl = await engine.next('device.registered');
+    expect([got1.id, got2.id]).toEqual([f3.id, f5.id]);
+    expect(got1.device_id).toBe(validPair.claims.device_id);
+    expect(got2.device_id).toBe(validPair.claims.device_id);
+    expect(ctrl.payload.device_id).toBe(validPair.claims.device_id);
+    expect(await engine.none('session.open', 100)).toBe(true);
+
+    engine.close();
+    cValid.close();
+  });
+
+  it('live device.revoked closes revoked client legs and purges their queued frames', async () => {
+    await start({ engineDrainMs: 1000, inboundQueue: 10 });
+    const { peer: e1 } = await openEngine(h!, { boot_id: 1, conn_seq: 1 });
+    const { peer: e2 } = await openEngine(h!, { boot_id: 1, conn_seq: 2 });
+
+    const validPair = token('pair');
+    const revokedPair = token('pair');
+    const { peer: cValid } = await openClient(h!, { token: validPair.token });
+    const { peer: cRevoked } = await openClient(h!, { token: revokedPair.token });
+
+    // Primary e2 disconnects so inbound frames queue while draining e1 is still open.
+    e2.close();
+    await cValid.next((m) => m.type === 'engine.status' && m.payload.online === false);
+    await cRevoked.next((m) => m.type === 'engine.status' && m.payload.online === false);
+
+    const r1 = makeEnvelope('session.open', { session_id: 'rev1' });
+    const v1 = makeEnvelope('session.open', { session_id: 'val1' });
+    const r2 = makeEnvelope('session.open', { session_id: 'rev2' });
+    cRevoked.send(r1);
+    cValid.send(v1);
+    cRevoked.send(r2);
+    await vi.waitFor(() => expect(h!.relay.bridge.queueLength).toBe(3));
+
+    // Live device.revoked arrives from e1: closes cRevoked (4410) and purges r1 + r2 from the queue.
+    e1.send(makeEnvelope('device.revoked', { device_ids: [revokedPair.claims.device_id] }));
+    expect((await cRevoked.closed).code).toBe(WS_CLOSE.REVOKED);
+    await vi.waitFor(() => expect(h!.relay.bridge.queueLength).toBe(1));
+
+    // Next primary engine connects with empty revoked_device_ids: only v1 is queued and delivered.
+    const { peer: e3, welcome } = await openEngine(h!, { boot_id: 1, conn_seq: 3, revoked_device_ids: [] });
+    expect(welcome.payload.queued).toBe(1);
+    const got = await e3.next('session.open');
+    expect(got.id).toBe(v1.id);
+    expect(got.device_id).toBe(validPair.claims.device_id);
+    expect(await e3.none('session.open', 100)).toBe(true);
+
+    e1.close();
+    e3.close();
+    cValid.close();
   });
 
   it('sends relay.rotate{grace_ms:3000} on both legs after the rotation timer', async () => {

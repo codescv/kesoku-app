@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { makeEnvelope } from '@kesoku/protocol';
-import { GcsMedia, OBJECT_RE, objectName } from '../src/media';
+import { makeEnvelope, WS_CLOSE } from '@kesoku/protocol';
+import { GcsMedia, OBJECT_RE, objectName, type MediaBackend } from '../src/media';
 import { makeConfig, openClient, openEngine, startRelay, type Harness } from './helpers';
 import type { RelayLimits } from '../src/config';
 
@@ -22,6 +22,7 @@ async function start(limits: Partial<RelayLimits> = {}) {
 describe('local media mode', () => {
   it('client media.ticket → signed PUT → media.refresh → signed GET roundtrip', async () => {
     await start();
+    const { peer: engine } = await openEngine(h!);
     const t = h!.relay.auth.issue('pair');
     const { peer: c } = await openClient(h!, { token: t.token });
     const req = makeEnvelope('media.ticket', { session_id: '3f9a1c2b', purpose: 'message', mime: 'image/png', bytes: 5, filename: 'a.png' });
@@ -43,11 +44,13 @@ describe('local media mode', () => {
     expect(got.status).toBe(200);
     expect(got.headers.get('content-type')).toBe('image/png');
     expect(Buffer.from(await got.arrayBuffer()).toString()).toBe('hello');
+    engine.close();
     c.close();
   });
 
   it('rejects bad / tampered signatures, oversize uploads and path traversal', async () => {
     const { dir } = await start({ messageMediaMaxBytes: 8 });
+    const { peer: engine } = await openEngine(h!);
     const t = h!.relay.auth.issue('pair');
     const { peer: c } = await openClient(h!, { token: t.token });
     c.send(makeEnvelope('media.ticket', { session_id: 'abcd1234', purpose: 'message', mime: 'audio/ogg', bytes: 8, filename: 'v.ogg' }));
@@ -84,11 +87,13 @@ describe('local media mode', () => {
       expect([400, 403, 404]).toContain(r.status);
       expect(await r.text()).not.toContain('top secret');
     }
+    engine.close();
     c.close();
   });
 
   it('enforces media.ticket limits (avatar_source mime + 12 MiB, message size, session id)', async () => {
     await start();
+    const { peer: engine } = await openEngine(h!);
     const { peer: c } = await openClient(h!, { token: h!.relay.auth.issue('pair').token });
     const cases: [Record<string, unknown>, string][] = [
       [{ purpose: 'avatar_source', mime: 'image/gif', bytes: 100, filename: 'a.gif' }, 'AVATAR_SOURCE_INVALID'],
@@ -111,6 +116,7 @@ describe('local media mode', () => {
     expect(res.type).toBe('media.ticket.ok');
     expect(res.payload.object).toMatch(/^media\/avatar\/[0-9a-f-]{36}\.heic$/);
     expect(res.payload.max_bytes).toBe(12 * 1024 * 1024);
+    engine.close();
     c.close();
   });
 
@@ -181,7 +187,144 @@ describe('local media mode', () => {
     const e = makeEnvelope('media.ticket', { purpose: 'message', session_id: 'abcd1234', mime: 'image/png', bytes: 1, filename: 'a.png' });
     c.send(e);
     expect((await c.next('error')).payload).toMatchObject({ code: 'INTERNAL', reply_to: e.id });
+    const r = makeEnvelope('media.refresh', { object: 'media/abcd1234/11111111-2222-3333-4444-555555555555.png' });
+    c.send(r);
+    expect((await c.next('error')).payload).toMatchObject({ code: 'INTERNAL', reply_to: r.id });
     c.close();
+  });
+});
+
+describe('M3 cold-start revocation gate for media.ticket / media.refresh', () => {
+  function spyMediaBackend() {
+    let signPutCalls = 0;
+    let signGetCalls = 0;
+    const backend: MediaBackend = {
+      kind: 'gcs',
+      async signPut(object, mime) {
+        signPutCalls += 1;
+        return {
+          url: `https://storage.example.invalid/signed-put/${object}`,
+          expires_at: Math.floor(Date.now() / 1000) + 600,
+          headers: { 'Content-Type': mime },
+        };
+      },
+      async signGet(object) {
+        signGetCalls += 1;
+        return {
+          url: `https://storage.example.invalid/signed-get/${object}`,
+          expires_at: Math.floor(Date.now() / 1000) + 900,
+        };
+      },
+      async put() {
+        /* unused */
+      },
+    };
+    return { backend, counts: () => ({ signPutCalls, signGetCalls }) };
+  }
+
+  const SAMPLE_OBJECT = 'media/3f9a1c2b/11111111-2222-3333-4444-555555555555.png';
+
+  it('cold-start before engine.hello rejects media.ticket and media.refresh with ENGINE_OFFLINE and mints zero signed URLs (pair & google)', async () => {
+    const spy = spyMediaBackend();
+    h = await startRelay(makeConfig(), { media: spy.backend });
+    expect(h.relay.bridge.revocationsSynced).toBe(false);
+
+    const pairTok = h.relay.auth.issue('pair');
+    const googleTok = h.relay.auth.issue('google', undefined, undefined, 'owner@example.com');
+    const { peer: pairClient } = await openClient(h, { token: pairTok.token });
+    const { peer: googleClient } = await openClient(h, { token: googleTok.token });
+
+    for (const client of [pairClient, googleClient]) {
+      const tk = makeEnvelope('media.ticket', {
+        session_id: '3f9a1c2b',
+        purpose: 'message',
+        mime: 'image/png',
+        bytes: 16,
+        filename: 'sample.png',
+      });
+      client.send(tk);
+      const tkErr = await client.next((m) => m.reply_to === tk.id);
+      expect(tkErr.type).toBe('error');
+      expect(tkErr.payload).toMatchObject({ code: 'ENGINE_OFFLINE', message: 'engine not yet synced', reply_to: tk.id });
+
+      const rf = makeEnvelope('media.refresh', { object: SAMPLE_OBJECT });
+      client.send(rf);
+      const rfErr = await client.next((m) => m.reply_to === rf.id);
+      expect(rfErr.type).toBe('error');
+      expect(rfErr.payload).toMatchObject({ code: 'ENGINE_OFFLINE', message: 'engine not yet synced', reply_to: rf.id });
+    }
+
+    expect(spy.counts()).toEqual({ signPutCalls: 0, signGetCalls: 0 });
+    pairClient.close();
+    googleClient.close();
+  });
+
+  it('stays synced across subsequent engine disconnects for valid devices while rejecting revoked devices with UNAUTHORIZED', async () => {
+    const spy = spyMediaBackend();
+    h = await startRelay(makeConfig(), { media: spy.backend });
+
+    const validPair = h.relay.auth.issue('pair');
+    const validGoogle = h.relay.auth.issue('google', undefined, undefined, 'owner@example.com');
+    const revokedAtHello = h.relay.auth.issue('pair');
+
+    const { peer: cPair } = await openClient(h, { token: validPair.token });
+    const { peer: cGoogle } = await openClient(h, { token: validGoogle.token });
+    const { peer: cRevoked } = await openClient(h, { token: revokedAtHello.token });
+
+    const { peer: engine } = await openEngine(h, {
+      boot_id: 1,
+      conn_seq: 1,
+      revoked_device_ids: [revokedAtHello.claims.device_id],
+    });
+    expect(h.relay.bridge.revocationsSynced).toBe(true);
+    expect((await cRevoked.closed).code).toBe(WS_CLOSE.REVOKED);
+    await cPair.next((m) => m.type === 'engine.status' && m.payload.online === true);
+    await cGoogle.next((m) => m.type === 'engine.status' && m.payload.online === true);
+
+    // Valid devices succeed while engine is online.
+    const tk1 = makeEnvelope('media.ticket', { session_id: '3f9a1c2b', purpose: 'message', mime: 'image/png', bytes: 16, filename: 'a.png' });
+    cPair.send(tk1);
+    const ok1 = await cPair.next((m) => m.reply_to === tk1.id);
+    expect(ok1.type).toBe('media.ticket.ok');
+
+    // Engine temporarily disconnects; revocationsSynced remains true.
+    engine.close();
+    await cPair.next((m) => m.type === 'engine.status' && m.payload.online === false);
+    await cGoogle.next((m) => m.type === 'engine.status' && m.payload.online === false);
+    expect(h.relay.bridge.engineOnline).toBe(false);
+    expect(h.relay.bridge.revocationsSynced).toBe(true);
+
+    // Both pair and google non-revoked devices can still mint media tickets and refresh URLs while engine is offline.
+    for (const client of [cPair, cGoogle]) {
+      const tk = makeEnvelope('media.ticket', { session_id: '3f9a1c2b', purpose: 'message', mime: 'image/png', bytes: 16, filename: 'b.png' });
+      client.send(tk);
+      const tkOk = await client.next((m) => m.reply_to === tk.id);
+      expect(tkOk.type).toBe('media.ticket.ok');
+
+      const rf = makeEnvelope('media.refresh', { object: tkOk.payload.object });
+      client.send(rf);
+      const rfOk = await client.next((m) => m.reply_to === rf.id);
+      expect(rfOk.type).toBe('media.refresh.ok');
+    }
+    expect(spy.counts()).toEqual({ signPutCalls: 3, signGetCalls: 2 });
+
+    // If a device is revoked on an open leg (e.g. racing teardown), media.ticket and media.refresh return UNAUTHORIZED and mint zero URLs.
+    h.relay.auth.revoke([validPair.claims.device_id]);
+    const revTk = makeEnvelope('media.ticket', { session_id: '3f9a1c2b', purpose: 'message', mime: 'image/png', bytes: 16, filename: 'c.png' });
+    cPair.send(revTk);
+    const revTkErr = await cPair.next((m) => m.reply_to === revTk.id);
+    expect(revTkErr.type).toBe('error');
+    expect(revTkErr.payload).toMatchObject({ code: 'UNAUTHORIZED', reply_to: revTk.id });
+
+    const revRf = makeEnvelope('media.refresh', { object: SAMPLE_OBJECT });
+    cPair.send(revRf);
+    const revRfErr = await cPair.next((m) => m.reply_to === revRf.id);
+    expect(revRfErr.type).toBe('error');
+    expect(revRfErr.payload).toMatchObject({ code: 'UNAUTHORIZED', reply_to: revRf.id });
+
+    expect(spy.counts()).toEqual({ signPutCalls: 3, signGetCalls: 2 });
+    cPair.close();
+    cGoogle.close();
   });
 });
 
