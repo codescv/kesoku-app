@@ -245,6 +245,28 @@ function Devices() {
 const GITHUB_LATEST_RELEASE_URL = 'https://api.github.com/repos/codescv/kesoku-app/releases/latest';
 const GITHUB_RELEASES_PAGE_URL = 'https://github.com/codescv/kesoku-app/releases/latest';
 
+export const ALLOWED_GITHUB_RELEASE_HOSTS: readonly string[] = [
+  'github.com',
+  'api.github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+];
+
+/** Validates that a GitHub release/asset URL uses HTTPS on port 443 with no credentials on an allowlisted host. */
+export function isAllowedGithubReleaseUrl(rawUrl: string): boolean {
+  if (/[\r\n]/.test(rawUrl)) return false;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    if (u.port && u.port !== '443') return false;
+    return ALLOWED_GITHUB_RELEASE_HOSTS.includes(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function compareSemver(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').trim().split('.').map((n) => parseInt(n, 10) || 0);
   const pb = b.replace(/^v/i, '').trim().split('.').map((n) => parseInt(n, 10) || 0);
@@ -261,6 +283,11 @@ export async function checkAndroidUpdate(currentVersion = APP_VERSION): Promise<
   hasUpdate: boolean;
   latestVersion: string;
   downloadUrl: string;
+  releaseUrl: string;
+  apkUrl?: string;
+  apkName?: string;
+  apkSizeBytes?: number;
+  sha256SumsUrl?: string;
 }> {
   const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
     headers: { Accept: 'application/vnd.github+json' },
@@ -269,17 +296,39 @@ export async function checkAndroidUpdate(currentVersion = APP_VERSION): Promise<
   const data = (await res.json()) as {
     tag_name?: string;
     html_url?: string;
-    assets?: Array<{ name?: string; browser_download_url?: string }>;
+    assets?: Array<{ name?: string; browser_download_url?: string; size?: unknown }>;
   };
   const latestVersion = String(data.tag_name ?? '').replace(/^v/i, '').trim() || currentVersion;
-  const apkAsset = Array.isArray(data.assets)
-    ? data.assets.find((a) => typeof a?.name === 'string' && a.name.endsWith('.apk') && a.browser_download_url)
-    : undefined;
-  const downloadUrl = apkAsset?.browser_download_url || data.html_url || GITHUB_RELEASES_PAGE_URL;
+  const rawHtmlUrl = typeof data.html_url === 'string' ? data.html_url.trim() : '';
+  const releaseUrl = rawHtmlUrl && isAllowedGithubReleaseUrl(rawHtmlUrl) ? rawHtmlUrl : GITHUB_RELEASES_PAGE_URL;
+  const assets = Array.isArray(data.assets) ? data.assets : [];
+  const apkAsset = assets.find(
+    (a) =>
+      typeof a?.name === 'string' &&
+      a.name.toLowerCase().endsWith('.apk') &&
+      typeof a?.browser_download_url === 'string' &&
+      isAllowedGithubReleaseUrl(a.browser_download_url),
+  );
+  const sumsAsset = assets.find(
+    (a) =>
+      typeof a?.name === 'string' &&
+      /^sha256sums(\.txt)?$/i.test(a.name.trim()) &&
+      typeof a?.browser_download_url === 'string' &&
+      isAllowedGithubReleaseUrl(a.browser_download_url),
+  );
+  const apkUrl = apkAsset?.browser_download_url;
+  const apkName = typeof apkAsset?.name === 'string' ? apkAsset.name : undefined;
+  const apkSizeBytes = typeof apkAsset?.size === 'number' && apkAsset.size > 0 ? apkAsset.size : undefined;
+  const sha256SumsUrl = sumsAsset?.browser_download_url;
   return {
     hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
     latestVersion,
-    downloadUrl,
+    downloadUrl: apkUrl || releaseUrl,
+    releaseUrl,
+    ...(apkUrl ? { apkUrl } : {}),
+    ...(apkName ? { apkName } : {}),
+    ...(apkSizeBytes !== undefined ? { apkSizeBytes } : {}),
+    ...(sha256SumsUrl ? { sha256SumsUrl } : {}),
   };
 }
 
@@ -389,6 +438,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     version: string;
     filePath: string;
     needsPermission: boolean;
+    pendingResume?: boolean;
   } | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [otaStatus, setOtaStatus] = useState<OtaStatus | null>(null);
@@ -410,11 +460,16 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     let disposed = false;
     let removeFn: (() => Promise<void>) | undefined;
     void onApkInstallResumed((ev) => {
-      if (disposed || !ev.installerLaunched) return;
+      if (disposed) return;
+      if (!ev.installerLaunched) {
+        setDownloadedApk((prev) => (prev ? { ...prev, needsPermission: false, pendingResume: false } : prev));
+        setUpdateStatus(tr('settings.launchInstallFailed'));
+        return;
+      }
       setDownloadedApk((prev) => {
         const version = prev?.version ?? '';
         setUpdateStatus(version ? tr('settings.downloadedLaunching', { version }) : tr('settings.launchingInstaller'));
-        return prev ? { ...prev, filePath: ev.filePath || prev.filePath, needsPermission: false } : prev;
+        return prev ? { ...prev, filePath: ev.filePath || prev.filePath, needsPermission: false, pendingResume: false } : prev;
       });
     }).then((h) => {
       if (disposed) void h.remove();
@@ -454,6 +509,18 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
       return;
     }
 
+    if (!res.apkUrl) {
+      setDownloadedApk(null);
+      setDownloadPercent(null);
+      if (typeof window !== 'undefined') {
+        window.open(res.releaseUrl, '_blank', 'noopener,noreferrer');
+      }
+      const msg = tr('settings.releaseNoApkOpened', { version: res.latestVersion });
+      setUpdateStatus(msg);
+      actions.toast(msg);
+      return;
+    }
+
     setDownloadingUpdate(true);
     setDownloadPercent(0);
     setDownloadedApk(null);
@@ -472,24 +539,33 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
 
     try {
       const installRes = await downloadAndInstallApk({
-        url: res.downloadUrl,
+        url: res.apkUrl,
         version: res.latestVersion,
+        ...(res.apkSizeBytes !== undefined ? { expectedSize: res.apkSizeBytes } : {}),
+        ...(res.apkName ? { apkName: res.apkName } : {}),
+        ...(res.sha256SumsUrl ? { sha256SumsUrl: res.sha256SumsUrl } : {}),
       });
       const needsPermission = Boolean(installRes.needsPermission);
+      const pendingResume = Boolean(installRes.pendingResume);
+      const installerLaunched = Boolean(installRes.installerLaunched) && !needsPermission && !pendingResume;
       setDownloadPercent(100);
       setDownloadedApk({
         version: res.latestVersion,
         filePath: installRes.filePath,
         needsPermission,
+        pendingResume,
       });
       if (needsPermission) {
         const msg = tr('settings.installPermissionNeeded');
         setUpdateStatus(msg);
         actions.toast(msg);
-      } else {
+      } else if (installerLaunched) {
         const msg = tr('settings.downloadedLaunching', { version: res.latestVersion });
         setUpdateStatus(msg);
         actions.toast(msg);
+      } else {
+        const msg = tr('settings.downloadedPendingResume', { version: res.latestVersion });
+        setUpdateStatus(msg);
       }
     } catch {
       setDownloadPercent(null);
@@ -506,13 +582,17 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     try {
       const res = await installApkFile({ filePath: downloadedApk.filePath });
       const needsPermission = Boolean(res.needsPermission);
-      setDownloadedApk((prev) => (prev ? { ...prev, needsPermission } : prev));
+      const pendingResume = Boolean(res.pendingResume);
+      const installerLaunched = Boolean(res.installerLaunched) && !needsPermission && !pendingResume;
+      setDownloadedApk((prev) => (prev ? { ...prev, needsPermission, pendingResume } : prev));
       if (needsPermission) {
         const msg = tr('settings.installPermissionNeeded');
         setUpdateStatus(msg);
         actions.toast(msg);
-      } else {
+      } else if (installerLaunched) {
         setUpdateStatus(tr('settings.downloadedLaunching', { version: downloadedApk.version }));
+      } else {
+        setUpdateStatus(tr('settings.downloadedPendingResume', { version: downloadedApk.version }));
       }
     } catch {
       const msg = tr('settings.launchInstallFailed');

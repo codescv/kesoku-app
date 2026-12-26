@@ -326,12 +326,16 @@ describe('Android 检查更新 automatic in-app download & install in SettingsSc
     });
 
     const apkUrl = 'https://github.com/codescv/kesoku-app/releases/download/v9.9.9/kesoku-v9.9.9.apk';
+    const sumsUrl = 'https://github.com/codescv/kesoku-app/releases/download/v9.9.9/SHA256SUMS.txt';
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
       ok: true,
       json: async () => ({
         tag_name: 'v9.9.9',
         html_url: 'https://github.com/codescv/kesoku-app/releases/tag/v9.9.9',
-        assets: [{ name: 'kesoku-v9.9.9.apk', browser_download_url: apkUrl }],
+        assets: [
+          { name: 'kesoku-v9.9.9.apk', browser_download_url: apkUrl, size: 10_000_000 },
+          { name: 'SHA256SUMS.txt', browser_download_url: sumsUrl },
+        ],
       }),
     } as Response);
 
@@ -344,7 +348,13 @@ describe('Android 检查更新 automatic in-app download & install in SettingsSc
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(openSpy).not.toHaveBeenCalled();
-    expect(downloadSpy).toHaveBeenCalledWith({ url: apkUrl, version: '9.9.9' });
+    expect(downloadSpy).toHaveBeenCalledWith({
+      url: apkUrl,
+      version: '9.9.9',
+      expectedSize: 10_000_000,
+      apkName: 'kesoku-v9.9.9.apk',
+      sha256SumsUrl: sumsUrl,
+    });
     expect(btn.disabled).toBe(true);
 
     act(() => {
@@ -396,7 +406,12 @@ describe('Android 检查更新 automatic in-app download & install in SettingsSc
       ok: true,
       json: async () => ({
         tag_name: 'v9.9.9',
-        assets: [{ name: 'kesoku.apk', browser_download_url: 'https://example.com/kesoku.apk' }],
+        assets: [
+          {
+            name: 'kesoku.apk',
+            browser_download_url: 'https://github.com/codescv/kesoku-app/releases/download/v9.9.9/kesoku.apk',
+          },
+        ],
       }),
     } as Response);
 
@@ -414,6 +429,77 @@ describe('Android 检查更新 automatic in-app download & install in SettingsSc
     });
     expect(screen.getByTestId('update-status-text').textContent).toBe('已下载 v9.9.9，正在调起系统安装…');
     expect(screen.getByTestId('install-update-btn').textContent).toBe('安装 v9.9.9');
+  });
+
+  it('opens release page instead of calling downloadAndInstallApk when release has no trusted APK asset', async () => {
+    vi.spyOn(platformMod, 'getPlatform').mockReturnValue('android');
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    vi.spyOn(updaterMod, 'onApkInstallResumed').mockResolvedValue({ remove: async () => {} });
+    const downloadSpy = vi.spyOn(updaterMod, 'downloadAndInstallApk');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        tag_name: 'v9.9.9',
+        html_url: 'https://github.com/codescv/kesoku-app/releases/tag/v9.9.9',
+        assets: [{ name: 'notes.txt', browser_download_url: 'https://github.com/codescv/kesoku-app/releases/download/v9.9.9/notes.txt' }],
+      }),
+    } as Response);
+
+    render(<SettingsScreen onClose={() => {}} />);
+    await flush();
+    fireEvent.click(screen.getByTestId('check-update-btn'));
+    await flush();
+
+    expect(downloadSpy).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://github.com/codescv/kesoku-app/releases/tag/v9.9.9',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(screen.getByTestId('update-status-text').textContent).toContain('暂未附带 Android APK');
+  });
+
+  it('handles BAL pendingResume cleanly and updates status on apkInstallResumed', async () => {
+    vi.spyOn(platformMod, 'getPlatform').mockReturnValue('android');
+    let resumedCb: ((ev: updaterMod.ApkInstallResumedEvent) => void) | undefined;
+    vi.spyOn(updaterMod, 'onApkInstallResumed').mockImplementation(async (cb) => {
+      resumedCb = cb;
+      return { remove: async () => {} };
+    });
+    vi.spyOn(updaterMod, 'onApkDownloadProgress').mockResolvedValue({ remove: async () => {} });
+    vi.spyOn(updaterMod, 'downloadAndInstallApk').mockResolvedValue({
+      filePath: '/cache/updates/kesoku-9.9.9.apk',
+      installerLaunched: false,
+      installed: false,
+      needsPermission: false,
+      pendingResume: true,
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        tag_name: 'v9.9.9',
+        assets: [
+          {
+            name: 'kesoku-v9.9.9.apk',
+            browser_download_url: 'https://github.com/codescv/kesoku-app/releases/download/v9.9.9/kesoku-v9.9.9.apk',
+          },
+        ],
+      }),
+    } as Response);
+
+    render(<SettingsScreen onClose={() => {}} />);
+    await flush();
+    fireEvent.click(screen.getByTestId('check-update-btn'));
+    await flush();
+
+    expect(screen.getByTestId('update-status-text').textContent).toContain('返回应用后将自动安装');
+    expect(screen.getByTestId('install-update-btn').textContent).toBe('安装 v9.9.9');
+
+    act(() => {
+      resumedCb?.({ filePath: '/cache/updates/kesoku-9.9.9.apk', installerLaunched: true });
+    });
+    expect(screen.getByTestId('update-status-text').textContent).toBe('已下载 v9.9.9，正在调起系统安装…');
   });
 });
 

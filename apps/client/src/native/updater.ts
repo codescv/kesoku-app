@@ -1,11 +1,21 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
+export interface ApkDownloadAndInstallOptions {
+  url: string;
+  version: string;
+  expectedSize?: number;
+  apkName?: string;
+  sha256SumsUrl?: string;
+}
+
 export interface ApkInstallResult {
   filePath: string;
   sizeBytes?: number;
+  sha256?: string;
   installerLaunched: boolean;
   installed: boolean;
   needsPermission: boolean;
+  pendingResume?: boolean;
 }
 
 export interface ApkDownloadProgressEvent {
@@ -17,10 +27,11 @@ export interface ApkDownloadProgressEvent {
 export interface ApkInstallResumedEvent {
   filePath: string;
   installerLaunched: boolean;
+  installed?: boolean;
 }
 
 export interface KesokuUpdaterPlugin {
-  downloadAndInstallApk(options: { url: string; version: string }): Promise<ApkInstallResult>;
+  downloadAndInstallApk(options: ApkDownloadAndInstallOptions): Promise<ApkInstallResult>;
   installApkFile(options: { filePath: string }): Promise<ApkInstallResult>;
   addListener(
     eventName: 'apkDownloadProgress',
@@ -38,7 +49,7 @@ const NOOP_HANDLE: PluginListenerHandle = {
 
 export const NativeUpdater = registerPlugin<KesokuUpdaterPlugin>('KesokuUpdater');
 
-export async function downloadAndInstallApk(options: { url: string; version: string }): Promise<ApkInstallResult> {
+export async function downloadAndInstallApk(options: ApkDownloadAndInstallOptions): Promise<ApkInstallResult> {
   return NativeUpdater.downloadAndInstallApk(options);
 }
 

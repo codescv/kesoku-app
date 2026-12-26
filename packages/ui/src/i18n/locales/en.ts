@@ -575,6 +575,8 @@ export const en = {
   'settings.downloadingVersionPercent': 'Downloading v{version} ({pct}%)…',
   'settings.installPermissionNeeded': 'Enable "Install unknown apps" permission to finish installing',
   'settings.downloadedLaunching': 'Downloaded v{version}, launching system installer…',
+  'settings.downloadedPendingResume': 'Downloaded v{version}. Return to Kesoku or tap Install to finish updating.',
+  'settings.releaseNoApkOpened': 'v{version} has no Android APK attached yet. Opened release page.',
   'settings.launchingInstaller': 'Launching system installer…',
   'settings.downloadFailedRetry': 'Failed to download v{version}. Tap to retry.',
   'settings.downloadFailedToast': 'Failed to download v{version}. Please retry.',

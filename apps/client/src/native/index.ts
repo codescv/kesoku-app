@@ -30,6 +30,7 @@ export {
   installApkFile,
   onApkDownloadProgress,
   onApkInstallResumed,
+  type ApkDownloadAndInstallOptions,
   type ApkDownloadProgressEvent,
   type ApkInstallResult,
   type ApkInstallResumedEvent,
