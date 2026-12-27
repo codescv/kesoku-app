@@ -241,7 +241,10 @@ export function App() {
       if (e.persisted && document.visibilityState !== 'hidden') onForeground();
     };
     const onOnline = () => {
-      if (document.visibilityState !== 'hidden') kesoku.resume();
+      if (document.visibilityState !== 'hidden') {
+        kesoku.resume();
+        if (isNative()) void syncOtaInBackground();
+      }
     };
 
     document.addEventListener('visibilitychange', onVis);

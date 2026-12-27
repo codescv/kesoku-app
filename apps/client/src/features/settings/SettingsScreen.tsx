@@ -18,7 +18,7 @@ import {
 import { APP_VERSION, kesoku } from '../../lib/client';
 import { findCatalogEntry, resolveEnabledModeList, resolveModelCatalog } from '../../lib/engineConfig';
 import { getPlatform, isNative } from '../../native/platform';
-import { getOtaStatus, type OtaStatus } from '../../native/ota';
+import { getOtaStatus, getOtaSyncDisplay, subscribeOtaStatus, type OtaStatus } from '../../native/ota';
 import {
   downloadAndInstallApk,
   installApkFile,
@@ -447,11 +447,15 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!isNative()) return;
     let alive = true;
+    const unsubscribe = subscribeOtaStatus((st) => {
+      if (alive) setOtaStatus(st);
+    });
     void getOtaStatus().then((st) => {
       if (alive && st) setOtaStatus(st);
     });
     return () => {
       alive = false;
+      unsubscribe();
     };
   }, []);
 
@@ -921,11 +925,30 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
             <span>{tr('settings.version')}</span>
             <b>Kesoku v{otaStatus?.activeVersion || APP_VERSION}</b>
           </div>
-          {otaStatus?.pendingVersion && (
-            <p className="k-set-note" data-testid="ota-pending-note">
-              {tr('settings.otaPendingNextLaunch', { version: otaStatus.pendingVersion })}
-            </p>
-          )}
+          {(() => {
+            const display = getOtaSyncDisplay(otaStatus);
+            if (!display) return null;
+            if (display.kind === 'pending') {
+              return (
+                <p className="k-set-note" data-testid="ota-pending-note">
+                  {tr('settings.otaPendingNextLaunch', { version: display.version })}
+                </p>
+              );
+            }
+            const label =
+              display.kind === 'checking'
+                ? tr('settings.otaChecking')
+                : display.version && display.percent != null
+                  ? tr('settings.otaUpdatingVersionProgress', { version: display.version, percent: display.percent })
+                  : display.version
+                    ? tr('settings.otaUpdatingVersion', { version: display.version })
+                    : tr('settings.otaUpdating');
+            return (
+              <p className="k-set-note" data-testid="ota-updating-note" role="status" aria-live="polite">
+                {label}
+              </p>
+            );
+          })()}
           {isAndroid && (
             <div className="k-update-box" data-testid="android-update-section">
               <button

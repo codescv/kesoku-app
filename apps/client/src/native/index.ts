@@ -45,6 +45,7 @@ export {
 } from './feedback';
 export {
   getOtaStatus,
+  getOtaSyncDisplay,
   NativeOta,
   notifyOtaAppReady,
   OTA_BOOT_SYNC_DELAY_MS,
@@ -52,10 +53,14 @@ export {
   OTA_FOREGROUND_SYNC_COOLDOWN_MS,
   resetOtaClientState,
   resetOtaToBundled,
+  subscribeOtaStatus,
   syncOtaInBackground,
   type KesokuOtaPlugin,
+  type OtaListenerHandle,
   type OtaReadyResult,
   type OtaStatus,
+  type OtaSyncDisplay,
+  type OtaSyncPhase,
   type OtaSyncResult,
   type OtaSyncState,
 } from './ota';
