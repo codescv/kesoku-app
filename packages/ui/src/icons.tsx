@@ -851,6 +851,9 @@ const UI_GLYPHS = {
       </>
     ),
   },
+  expand: {
+    ink: <path d="M14.5 4.5h5v5M19.5 4.5L13.5 10.5M9.5 19.5h-5v-5M4.5 19.5l6-6" />,
+  },
 } satisfies Record<string, Glyph>;
 
 export type UiIconName = keyof typeof UI_GLYPHS;

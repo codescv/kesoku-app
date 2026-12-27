@@ -64,6 +64,7 @@ function AssistantHeader({ roleId, fallbackName, ts }: { roleId: string; fallbac
 }
 
 const EMPTY_ITEMS: ChatItem[] = [];
+const EMPTY_STATE_FILES: Record<string, unknown> = {};
 
 /** Map proposals to the `key` of the chat row they render under (see MessageList). */
 export function anchorProposals(items: ChatItem[], proposals: MemoryProposal[]): { m: Map<string, MemoryProposal[]>; tail: MemoryProposal[] } {
@@ -429,7 +430,18 @@ export function MessageList({
   const proposalsAll = useStore((s) => s.proposals);
   const hasMore = useStore((s) => s.hasMoreHistory[sessionId]);
   const session = useStore((s) => s.sessions[sessionId]);
+  const stateFiles = useStore((s) => s.stateFiles[sessionId] ?? EMPTY_STATE_FILES);
   const personas = useStore((s) => s.personas);
+  const lastAssistantIdx = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i]?.kind === 'assistant') return i;
+    }
+    return -1;
+  }, [items]);
+  const openShopModal = useCallback(
+    () => actions.setUi({ shopModal: { sessionId } }),
+    [sessionId],
+  );
   const desktop = useIsDesktop();
   const scroller = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
@@ -697,6 +709,10 @@ export function MessageList({
             readOnly,
             inlineLex: !desktop,
             preloadVoice: idx >= items.length - 12,
+            stateFiles,
+            modeId,
+            isLatestAssistant: idx === lastAssistantIdx,
+            ...(modeId === 'trpg' && !readOnly ? { onOpenShopModal: openShopModal } : {}),
           };
           const evs = (item.turn_id && turnEvents[item.turn_id]) || EMPTY_EVENTS;
           const rowRoleId = item.sender?.role_id || defaultRoleId;

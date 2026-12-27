@@ -1742,6 +1742,12 @@ export const en = {
   'shop.fallbackToast': 'AI restock busy — used instant local stock',
   'shop.opFailed': 'Shop action failed',
   'shop.checkoutChatMsg': 'Settled {count} item(s) at the shop ({total}G): {items}',
+  'shop.inlineExpand': 'Full screen',
+  'shop.inlineAnswered': 'Shopping turn completed',
+  'shop.inlineFollowupTitle': 'Skip buying or do next',
+  'shop.inlineFollowupWithCart': 'Optional: pair a follow-up with checkout',
+  'shop.inlinePairedTag': 'With checkout',
+  'shop.checkoutFollowupJoin': ' | Next: {action}',
 } as const;
 
 export type MessageKey = keyof typeof en;

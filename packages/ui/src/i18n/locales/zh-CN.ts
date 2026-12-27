@@ -1744,4 +1744,10 @@ export const zhCN = {
   'shop.fallbackToast': 'AI 进货繁忙，已切换极速本地货架',
   'shop.opFailed': '商店操作失败，请稍后重试',
   'shop.checkoutChatMsg': '在商店一起结算了 {count} 件（共 {total}G）：{items}',
+  'shop.inlineExpand': '全屏展开',
+  'shop.inlineAnswered': '已结束本次选购',
+  'shop.inlineFollowupTitle': '先不买 / 逛完顺便去做',
+  'shop.inlineFollowupWithCart': '可选：点选一项随结算一起发送',
+  'shop.inlinePairedTag': '随结算发送',
+  'shop.checkoutFollowupJoin': '｜接着：{action}',
 } as const satisfies Record<MessageKey, string>;

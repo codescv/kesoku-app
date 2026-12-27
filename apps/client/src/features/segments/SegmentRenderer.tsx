@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type MouseEvent as RMouseEvent } from 'react';
-import type { CardSegment, ChoiceItem, DetailsSegment, FileSegment, LexToken, QuestionSegment, Segment } from '@kesoku/protocol';
+import type { CardSegment, ChoiceItem, DetailsSegment, FileSegment, LexToken, ModeId, QuestionSegment, Segment } from '@kesoku/protocol';
 import { Skeleton, UiIcon, VoicePill, useT } from '@kesoku/ui';
 import { BilingualCard } from './BilingualCard';
 import { CharacterPickerCard, hasCharacterPortraits } from './CharacterPickerCard';
 import { Markdown, renderInline } from './Markdown';
 import { GenericCardSafe, getCard } from '../cards';
 import type { CardContext } from '../cards/types';
+import { ShopSheet } from '../modes/trpg/ShopSheet';
+import { extractInlineShopFollowups, isInlineShopQuestion } from '../modes/trpg/inlineShop';
 import { actions, useStore, type ComposerPickItem } from '../../lib/store';
 import { nextPickFocusTick } from '../../lib/pick';
 import { buildMediaAliases, invalidateCachedImage, onMediaCacheClear, onMediaCacheRevoke, sanitizeMediaRev } from '../../lib/mediaCache';
@@ -22,7 +24,17 @@ export interface SegmentEnv {
   inlineLex?: boolean;
   /** Eagerly buffer voice clips of this row (the latest few rows when a session is opened from history). */
   preloadVoice?: boolean;
+  /** Session state files (`game/*.json`) for inline mode UIs such as the TRPG Bazaar. */
+  stateFiles?: Record<string, unknown>;
+  /** Active session mode id (`trpg`, `galgame`, etc.). */
+  modeId?: ModeId | string;
+  /** True when this row is the latest assistant message in the session. */
+  isLatestAssistant?: boolean;
+  /** Optional handler to pop open the full-screen Shop modal from the inline Bazaar header. */
+  onOpenShopModal?: () => void;
 }
+
+const EMPTY_STATE_FILES: Record<string, unknown> = {};
 
 const STICKER_DIR = /(^|\/)stickers\//i;
 const GIF_EXT = /\.gif$/i;
@@ -56,16 +68,26 @@ export function choiceBadgeToneClass(tone: unknown): string {
 }
 
 function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) {
+  const t = useT();
   const picked = env.picked;
   const qid = seg.question_message_id ?? env.ctx.messageId;
   const stagedPick = useStore((s) => s.ui.composerPick);
   const activePick =
     stagedPick && stagedPick.sessionId === env.ctx.sessionId && stagedPick.questionMessageId === qid ? stagedPick : null;
   const disabled = !!picked?.length || env.readOnly;
+  const isExplicitShopLayout = typeof seg.layout === 'string' && seg.layout.trim().toLowerCase() === 'shop';
   // Rich-item-only questions (no plain `choices`) fall back to the item values as pills.
   const choices = seg.choices?.length ? seg.choices : (seg.choice_items ?? []).map((it) => it.value);
   const max = seg.max ?? (seg.multi ? choices.length : 1);
   if (picked?.length) {
+    if (isExplicitShopLayout) {
+      return (
+        <div className="ks-answered-bar" data-testid="shop-inline-answered">
+          <UiIcon name="store" size={14} />
+          <span>{seg.prompt ? renderInline(seg.prompt, 'qp') : t('shop.inlineAnswered')}</span>
+        </div>
+      );
+    }
     // Answered: the picked option is shown once as the user's own bubble right below — don't repeat it as a pill
     // (nor the portrait grid of a character picker).
     return seg.prompt ? (
@@ -73,6 +95,31 @@ function QuestionPills({ seg, env }: { seg: QuestionSegment; env: SegmentEnv }) 
         <div className="k-q-prompt">{renderInline(seg.prompt, 'qp')}</div>
       </div>
     ) : null;
+  }
+  if (
+    isInlineShopQuestion({
+      seg,
+      modeId: env.modeId ?? env.ctx.modeId,
+      stateFiles: env.stateFiles,
+      isLatestAssistant: env.isLatestAssistant,
+      picked,
+    })
+  ) {
+    const followups = extractInlineShopFollowups(seg, env.stateFiles);
+    return (
+      <ShopSheet
+        mode="inline"
+        open
+        sessionId={env.ctx.sessionId}
+        stateFiles={env.stateFiles ?? EMPTY_STATE_FILES}
+        ctx={env.ctx}
+        readOnly={env.readOnly}
+        onExpandModal={env.onOpenShopModal}
+        followupChoices={followups}
+        prompt={seg.prompt}
+        questionMessageId={qid}
+      />
+    );
   }
   if (hasCharacterPortraits(seg)) return <CharacterPickerCard seg={seg} qid={qid} ctx={env.ctx} disabled={disabled} />;
 

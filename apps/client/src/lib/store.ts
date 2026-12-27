@@ -183,11 +183,18 @@ export interface ShopCartDraftEntry {
   oldName?: string;
 }
 
+export interface ShopPairedFollowup {
+  qid: string;
+  idx: number;
+  value: string;
+}
+
 export interface ShopSessionDraft {
   cart: ShopCartDraftEntry[];
   cardBuyerById: Record<string, string>;
   cardReqById: Record<string, string>;
   cartNote: string;
+  pairedFollowup?: ShopPairedFollowup | null;
 }
 
 export const EMPTY_SHOP_DRAFT: ShopSessionDraft = Object.freeze({
@@ -195,6 +202,7 @@ export const EMPTY_SHOP_DRAFT: ShopSessionDraft = Object.freeze({
   cardBuyerById: {},
   cardReqById: {},
   cartNote: '',
+  pairedFollowup: null,
 });
 
 export interface KesokuState {

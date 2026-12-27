@@ -1,15 +1,18 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { setUiLanguage } from '@kesoku/ui';
-import { ModePanel, ShopSheet } from '../../src/features/modes';
+import { ModePanel, ShopSheet, extractInlineShopFollowups, isInlineShopQuestion } from '../../src/features/modes';
+import { SegmentList, type SegmentEnv } from '../../src/features/segments/SegmentRenderer';
+import type { QuestionSegment } from '@kesoku/protocol';
 import type { CardContext, ShopActionRequest, ShopActionResult } from '../../src/features/cards/types';
-import { actions } from '../../src/lib/store';
+import { actions, useStore } from '../../src/lib/store';
 
 beforeAll(() => setUiLanguage('zh-CN'));
 afterAll(() => setUiLanguage('system'));
 afterEach(() => {
   cleanup();
   actions.clearShopDraft('sess-trpg-1');
+  actions.setUi({ composerPick: null, shopModal: null });
   vi.restoreAllMocks();
 });
 
@@ -308,5 +311,236 @@ describe('TRPG ShopSheet (per-actor restock, custom_req 2-way sync, cart conflic
     expect(screen.getByTestId('shop-cart-dock').textContent).toContain('购物车 (1)');
     expect((screen.getByTestId('shop-req-sh_w1') as HTMLInputElement).value).toBe('战后记得刻星星');
     expect((screen.getByTestId('shop-cart-quick-checkout') as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('Inline TRPG Shop UI inside chat', () => {
+  function makeEnv(overrides: Partial<SegmentEnv> = {}): SegmentEnv {
+    return {
+      ctx: makeCtx(),
+      explain: vi.fn(async () => null),
+      stateFiles: SAMPLE_STATE,
+      modeId: 'trpg',
+      isLatestAssistant: true,
+      onOpenShopModal: vi.fn(),
+      ...overrides,
+    };
+  }
+
+  it('replaces choice pills with inline Shop UI for explicit layout: shop and preserves non-buy follow-ups', async () => {
+    const shopAction = vi.fn(async (req: ShopActionRequest): Promise<ShopActionResult> => {
+      if (req.action === 'checkout') {
+        return {
+          ok: true,
+          session_id: 'sess-trpg-1',
+          action: 'checkout',
+          total_cost: 90,
+          gold_after: 210,
+          bought: [{ name: '扩音折扇', actor: '队友乙', custom_req: '' }],
+        };
+      }
+      return { ok: true, session_id: 'sess-trpg-1', action: req.action };
+    });
+    const sendText = vi.fn();
+    const onOpenShopModal = vi.fn();
+    const seg: QuestionSegment = {
+      type: 'question',
+      prompt: '挑完装备要去哪？',
+      layout: 'shop',
+      choices: ['先不买了，继续查加密柜', '找老板打听线索'],
+      choice_items: [
+        { value: '先不买了，继续查加密柜', name: '先不买了，继续查加密柜', subtitle: '直接推进主线' },
+        { value: '找老板打听线索', name: '找老板打听线索', subtitle: '套点黑市情报', badge: '情报', badge_tone: 'primary' },
+      ],
+      multi: false,
+      max: 1,
+      question_message_id: 'q-shop-1',
+    };
+
+    render(
+      <SegmentList
+        segments={[seg]}
+        env={makeEnv({ ctx: makeCtx({ shopAction, sendText }), onOpenShopModal })}
+      />,
+    );
+
+    // Renders inline shop (not portaled backdrop) and omits standard .k-q pills
+    expect(screen.getByTestId('trpg-shop-inline')).toBeTruthy();
+    expect(screen.queryByTestId('trpg-shop-backdrop')).toBeNull();
+    expect(screen.getByTestId('shop-card-sh_w1')).toBeTruthy();
+    expect(screen.getByTestId('shop-inline-followups')).toBeTruthy();
+
+    // Expand button opens the full modal
+    fireEvent.click(screen.getByTestId('shop-inline-expand'));
+    expect(onOpenShopModal).toHaveBeenCalledTimes(1);
+
+    // When cart is empty, clicking a follow-up stages it into composerPick
+    fireEvent.click(screen.getByTestId('shop-followup-0'));
+    expect(useStore.getState().ui.composerPick?.items[0]?.value).toBe('先不买了，继续查加密柜');
+
+    // Adding an item to cart promotes the staged follow-up into paired checkout & clears composerPick
+    fireEvent.click(screen.getByTestId('shop-cart-toggle-sh_w1'));
+    await waitFor(() => {
+      expect(useStore.getState().ui.composerPick).toBeNull();
+    });
+    expect(screen.getByTestId('shop-followup-0').textContent).toContain('随结算发送');
+
+    // Checking out sends both purchased items and the paired follow-up action
+    fireEvent.click(screen.getByTestId('shop-cart-quick-checkout'));
+    await waitFor(() => {
+      expect(sendText).toHaveBeenCalledWith(expect.stringContaining('扩音折扇'));
+    });
+    expect(sendText).toHaveBeenCalledWith(expect.stringContaining('先不买了，继续查加密柜'));
+  });
+
+  it('auto-promotes paraphrased buy-item choices matching current shelf and strips buy + reroll pills', () => {
+    const stallState: Record<string, unknown> = {
+      ...SAMPLE_STATE,
+      'game/shop.json': {
+        version: 1,
+        discount_pct: 0,
+        stall: { title: '深夜后巷 · 二手地摊', style: '有脾气的活道具' },
+        shelf: [
+          { id: 's1', kind: 'equip', slot: 'accessory', name: '自动骂老板毒舌发条胸针', price: 80, mystery: false, revealed: true, sold: false },
+          { id: 's2', kind: 'equip', slot: 'armor', name: '社死荧光加班鸭绒防风披风', price: 110, mystery: false, revealed: true, sold: false },
+          { id: 's3', kind: 'equip', slot: 'accessory', name: '翻白眼摸鱼肥猫肩头挂件', price: 90, mystery: false, revealed: true, sold: false },
+          { id: 's4', kind: 'equip', slot: 'armor', name: '社死弹幕兔耳头盔', price: 100, mystery: true, revealed: false, mystery_clues: ['七彩发光还放BGM'], sold: false },
+        ],
+      },
+    };
+    const seg: QuestionSegment = {
+      type: 'question',
+      prompt: '这桌二手活宝摊货，先挑哪件开张试水？',
+      choices: [
+        '买下毒舌发条胸针给队长甲别上',
+        '把翻白眼肥猫挂件扔给队友乙',
+        '给队友乙强行套上荧光粉披风',
+        '替队友乙掀开彩虹蹦迪盲盒',
+        '先不买了，回去查加密柜',
+        '🎲 再帮我想 4 个不同的选项',
+      ],
+      multi: false,
+      max: 1,
+      question_message_id: 'q-auto-1',
+    };
+
+    expect(isInlineShopQuestion({ seg, modeId: 'trpg', stateFiles: stallState, isLatestAssistant: true })).toBe(true);
+    // Older non-latest turns without explicit layout: shop do not auto-promote
+    expect(isInlineShopQuestion({ seg, modeId: 'trpg', stateFiles: stallState, isLatestAssistant: false })).toBe(false);
+    // Non-shop exploration choices do not false-positive
+    const exploreSeg: QuestionSegment = {
+      type: 'question',
+      prompt: '下一步怎么行动？',
+      choices: ['检查加密报销柜', '去找工会代表谈判', '问问老板关于失踪勇者的传闻', '🎲 再帮我想 3 个不同的选项'],
+      multi: false,
+      max: 1,
+    };
+    expect(isInlineShopQuestion({ seg: exploreSeg, modeId: 'trpg', stateFiles: stallState, isLatestAssistant: true })).toBe(false);
+
+    // Follow-ups keep only the leave-shop choice (strip all 4 buy items + reroll)
+    const followups = extractInlineShopFollowups(seg, stallState);
+    expect(followups.map((f) => f.value)).toEqual(['先不买了，回去查加密柜']);
+
+    // Rendering via SegmentList replaces old choice pills with inline shop UI
+    render(<SegmentList segments={[seg]} env={makeEnv({ stateFiles: stallState })} />);
+    expect(screen.getByTestId('trpg-shop-inline')).toBeTruthy();
+    expect(screen.queryByText('买下毒舌发条胸针给队长甲别上')).toBeNull();
+    expect(screen.queryByText(/再帮我想/)).toBeNull();
+    expect(screen.getByText('先不买了，回去查加密柜')).toBeTruthy();
+  });
+
+  it('collapses answered layout: shop turns into a compact summary bar instead of a live shop', () => {
+    const seg: QuestionSegment = {
+      type: 'question',
+      prompt: '挑完装备就出发吧',
+      layout: 'shop',
+      choices: [],
+      multi: false,
+      max: 1,
+      question_message_id: 'q-done-1',
+    };
+    render(<SegmentList segments={[seg]} env={makeEnv({ picked: ['在商店一起结算了 1 件'] })} />);
+    expect(screen.queryByTestId('trpg-shop-inline')).toBeNull();
+    expect(screen.getByTestId('shop-inline-answered').textContent).toContain('挑完装备就出发吧');
+  });
+
+  it('avoids false positives on English shelf names, narrative follow-ups, and already-sold items, and syncs paired follow-up to modal checkout', async () => {
+    const enAndSoldState: Record<string, unknown> = {
+      ...SAMPLE_STATE,
+      'game/shop.json': {
+        version: 1,
+        discount_pct: 0,
+        stall: { title: 'Outpost Bazaar' },
+        shelf: [
+          { id: 'en1', kind: 'consumable', slot: 'consumable', name: 'Healing Potion', price: 40, mystery: false, revealed: true, sold: false },
+          { id: 'en2', kind: 'equip', slot: 'weapon', name: 'Iron Broadsword', price: 90, mystery: false, revealed: true, sold: false },
+          { id: 'sold1', kind: 'equip', slot: 'armor', name: '加密防弹夹克', price: 100, mystery: false, revealed: true, sold: true },
+        ],
+      },
+    };
+    const enExploreSeg: QuestionSegment = {
+      type: 'question',
+      prompt: 'What do you do next?',
+      choices: ['Talk to the innkeeper about the missing hero', 'Inspect the tavern ledger in the corner'],
+      multi: false,
+      max: 1,
+    };
+    // English exploration choices must NEVER collide on 2-char Latin bigrams ("he"/"al"/"in"/"on").
+    expect(isInlineShopQuestion({ seg: enExploreSeg, modeId: 'trpg', stateFiles: enAndSoldState, isLatestAssistant: true })).toBe(false);
+
+    // Explicit layout: shop preserves narrative follow-ups and choices mentioning already-sold items.
+    const explicitShopSeg: QuestionSegment = {
+      type: 'question',
+      prompt: '逛完想做什么？',
+      layout: 'shop',
+      choices: [
+        '把加密U盘塞给老板换情报',
+        '帮队友换上绷带',
+        '穿上刚买的加密防弹夹克去巡逻',
+        '🎲 再帮我想 3 个不同的选项',
+      ],
+      multi: false,
+      max: 1,
+      question_message_id: 'q-explicit-keep',
+    };
+    expect(extractInlineShopFollowups(explicitShopSeg, enAndSoldState).map((f) => f.value)).toEqual([
+      '把加密U盘塞给老板换情报',
+      '帮队友换上绷带',
+      '穿上刚买的加密防弹夹克去巡逻',
+    ]);
+
+    // Pairing a follow-up in inline mode and checking out via modal preserves the paired follow-up!
+    const shopAction = vi.fn(async (req: ShopActionRequest): Promise<ShopActionResult> => ({
+      ok: true,
+      session_id: 'sess-trpg-1',
+      action: req.action,
+      ...(req.action === 'checkout'
+        ? { total_cost: 90, gold_after: 210, bought: [{ name: '扩音折扇', actor: '队友乙', custom_req: '' }] }
+        : {}),
+    }));
+    const sendText = vi.fn();
+    const ctx = makeCtx({ shopAction, sendText });
+    const inlineSeg: QuestionSegment = {
+      type: 'question',
+      prompt: '买完顺便去哪？',
+      layout: 'shop',
+      choices: ['找掌柜打听线索'],
+      multi: false,
+      max: 1,
+      question_message_id: 'q-sync-1',
+    };
+    render(<SegmentList segments={[inlineSeg]} env={makeEnv({ ctx })} />);
+    expect(screen.getByTestId('shop-inline-followups').textContent).toContain('买完顺便去哪？');
+    fireEvent.click(screen.getByTestId('shop-cart-toggle-sh_w1'));
+    fireEvent.click(screen.getByTestId('shop-followup-0'));
+    expect(useStore.getState().shopDrafts['sess-trpg-1']?.pairedFollowup?.value).toBe('找掌柜打听线索');
+
+    cleanup();
+    // Now open modal ShopSheet and check out -> still sends the paired follow-up!
+    render(<ShopSheet open mode="modal" sessionId="sess-trpg-1" stateFiles={SAMPLE_STATE} ctx={ctx} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId('shop-cart-quick-checkout'));
+    await waitFor(() => {
+      expect(sendText).toHaveBeenCalledWith(expect.stringContaining('找掌柜打听线索'));
+    });
   });
 });

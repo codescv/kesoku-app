@@ -14,7 +14,9 @@ import { UiIcon, isImeEvent, useT, type MessageKey } from '@kesoku/ui';
 import { trpgPhase } from '@kesoku/hud';
 import type { CardContext } from '../../cards/types';
 import { arr, isObj, num, obj, pick, str, type Dict } from '../../cards/util';
-import { EMPTY_SHOP_DRAFT, actions, useStore, type ShopCartDraftEntry as CartEntry } from '../../../lib/store';
+import { EMPTY_SHOP_DRAFT, actions, useStore, type ShopCartDraftEntry as CartEntry, type ShopPairedFollowup } from '../../../lib/store';
+import { nextPickFocusTick } from '../../../lib/pick';
+import type { InlineShopFollowupOption } from './inlineShop';
 import './shop.css';
 
 export interface ShopSheetProps {
@@ -23,7 +25,17 @@ export interface ShopSheetProps {
   stateFiles: Record<string, unknown>;
   ctx: CardContext;
   readOnly?: boolean;
-  onClose: () => void;
+  /** `'modal'` renders the portaled sheet/dialog; `'inline'` embeds directly inside a chat turn. */
+  mode?: 'modal' | 'inline';
+  onClose?: () => void;
+  /** Optional expand button callback shown in `'inline'` mode to pop open the full modal view. */
+  onExpandModal?: () => void;
+  /** Non-buy follow-up / leave-shop choices from the turn's ```ui block (shown in `'inline'` mode). */
+  followupChoices?: readonly InlineShopFollowupOption[];
+  /** Prompt line from the turn's ```ui block (shown above follow-up choices when present). */
+  prompt?: string;
+  /** Question message id for staging follow-up picks into Composer when the cart is empty. */
+  questionMessageId?: string;
 }
 
 type EquipSlot = 'weapon' | 'armor' | 'accessory';
@@ -115,6 +127,16 @@ const VIBE_KEYS: Record<ShopVibe, MessageKey> = {
   epic: 'shop.vibe.epic',
 };
 const FIELD_ROLE_ORDER: Record<string, number> = { player: 0, active: 1, support: 2, reserve: 3 };
+const FOLLOWUP_BADGE_TONE_CLASS: Record<string, string> = {
+  accent: 'kc-badge-accent',
+  warn: 'kc-badge-warn',
+  danger: 'kc-badge-danger-soft',
+  primary: 'kc-badge-primary',
+  muted: 'kc-badge-neutral',
+};
+function followupBadgeClass(tone: string): string {
+  return FOLLOWUP_BADGE_TONE_CLASS[tone.trim().toLowerCase()] ?? FOLLOWUP_BADGE_TONE_CLASS.accent!;
+}
 
 function equipStatCap(level: number): number {
   return 2 + Math.floor(Math.max(1, level) / 3);
@@ -260,8 +282,14 @@ export function ShopSheet({
   stateFiles,
   ctx,
   readOnly = false,
+  mode = 'modal',
   onClose,
+  onExpandModal,
+  followupChoices,
+  prompt,
+  questionMessageId,
 }: ShopSheetProps) {
+  const isInline = mode === 'inline';
   const t = useT();
   const titleId = useId();
   const party = useMemo(() => obj(stateFiles['game/party.json']), [stateFiles]);
@@ -310,10 +338,35 @@ export function ShopSheet({
   const [slotFilter, setSlotFilter] = useState<ShelfFilter>('all');
   const [hideSold, setHideSold] = useState(false);
 
-  // Per-session cart & card drafts live in Zustand so closing ShopSheet during combat preserves the cart
+  // Per-session cart & card drafts live in Zustand so closing ShopSheet (or expanding inline -> modal) preserves cart & paired follow-up
   const draft = useStore((s) => (sessionId ? s.shopDrafts[sessionId] : undefined)) ?? EMPTY_SHOP_DRAFT;
-  const { cart, cardBuyerById, cardReqById, cartNote } = draft;
+  const { cart, cardBuyerById, cardReqById, cartNote, pairedFollowup } = draft;
   const [cartOpen, setCartOpen] = useState(false);
+  const stagedPick = useStore((s) => s.ui.composerPick);
+  const effectiveQid = questionMessageId ?? ctx.messageId;
+  const activeFollowupPick =
+    isInline && stagedPick && stagedPick.sessionId === sessionId && stagedPick.questionMessageId === effectiveQid
+      ? stagedPick
+      : null;
+  const activePairedFollowup =
+    pairedFollowup && (!isInline || pairedFollowup.qid === effectiveQid) ? pairedFollowup : null;
+
+  const setPairedFollowup = useCallback(
+    (next: ShopPairedFollowup | null) => {
+      if (!sessionId) return;
+      actions.updateShopDraft(sessionId, (prev) => {
+        if (
+          prev.pairedFollowup?.qid === next?.qid &&
+          prev.pairedFollowup?.idx === next?.idx &&
+          prev.pairedFollowup?.value === next?.value
+        ) {
+          return prev;
+        }
+        return { ...prev, pairedFollowup: next };
+      });
+    },
+    [sessionId],
+  );
 
   const setCart = useCallback(
     (updater: CartEntry[] | ((prev: CartEntry[]) => CartEntry[])) => {
@@ -453,14 +506,36 @@ export function ShopSheet({
     });
   }, [shelf, setCart, t]);
 
-  // Hydrate shop.json each time the modal opens (refreshing live discount / caps / shelf)
+  // Keep shared pairedFollowup consistent when cart empties, question changes, or user adds an item while a follow-up is staged.
+  useEffect(() => {
+    if (!sessionId) return;
+    if (cart.length === 0) {
+      if (pairedFollowup) setPairedFollowup(null);
+      return;
+    }
+    if (isInline && pairedFollowup && pairedFollowup.qid !== effectiveQid) {
+      setPairedFollowup(null);
+    }
+    if (isInline && activeFollowupPick && activeFollowupPick.items.length === 1) {
+      const stagedVal = activeFollowupPick.items[0]!.value;
+      const match = (followupChoices ?? []).find((f) => f.value === stagedVal);
+      if (match) {
+        setPairedFollowup({ qid: effectiveQid, idx: match.idx, value: match.value });
+      }
+      actions.setUi({ composerPick: null });
+    }
+  }, [sessionId, cart.length, isInline, effectiveQid, pairedFollowup, setPairedFollowup, activeFollowupPick, followupChoices]);
+
+  // Hydrate shop.json when opening modal (or when inline renders with an empty shelf)
   const shopActionRef = useRef(ctx.shopAction);
   shopActionRef.current = ctx.shopAction;
+  const shelfCount = shelf.length;
   useEffect(() => {
     if (!open || !sessionId) {
       syncedShowForSessionRef.current = null;
       return;
     }
+    if (isInline && shelfCount > 0) return;
     if (!shopActionRef.current) return;
     if (syncedShowForSessionRef.current === sessionId) return;
     syncedShowForSessionRef.current = sessionId;
@@ -470,11 +545,11 @@ export function ShopSheet({
         syncedShowForSessionRef.current = null;
       }
     });
-  }, [open, sessionId]);
+  }, [open, sessionId, isInline, shelfCount]);
 
-  // Escape layering: close Cart Drawer first, then close ShopSheet
+  // Escape layering (modal only): close Cart Drawer first, then close ShopSheet
   useEffect(() => {
-    if (!open) return;
+    if (!open || isInline) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || isImeEvent(e)) return;
       e.preventDefault();
@@ -483,11 +558,11 @@ export function ShopSheet({
         setCartOpen(false);
         return;
       }
-      onClose();
+      onClose?.();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, cartOpen, onClose]);
+  }, [open, isInline, cartOpen, onClose]);
 
   // Helpers
   const focusedBuyer = focusActor ? buyerByKey.get(focusActor) ?? null : null;
@@ -776,6 +851,7 @@ export function ShopSheet({
         }
       }
       if (opts.sendToChat) {
+        const pairedValue = activePairedFollowup?.value?.trim() || '';
         const parts = (boughtList.length ? boughtList : entries).map((b) => {
           const itemName = isObj(b) ? pick(b, 'name') : '';
           const actorKey = isObj(b) ? pick(b, 'actor') : '';
@@ -785,14 +861,35 @@ export function ShopSheet({
         });
         let msg = t('shop.checkoutChatMsg', { count, total, items: parts.join('、') });
         if (cleanNote) msg += `｜${cleanNote}`;
-        if (opts.closeOnDone) onClose();
+        if (pairedValue) msg += t('shop.checkoutFollowupJoin', { action: pairedValue });
+        if (pairedFollowup) setPairedFollowup(null);
+        const curPick = useStore.getState().ui.composerPick;
+        if (curPick && curPick.sessionId === sessionId) {
+          actions.setUi({ composerPick: null });
+        }
+        if (opts.closeOnDone) onClose?.();
         ctx.sendText(msg);
       } else if (opts.closeOnDone) {
-        onClose();
+        onClose?.();
       }
       return true;
     },
-    [readOnly, inCombat, runShopRpc, buildWireItems, ctx, t, buyerByKey, onClose, setCart, setCartNote],
+    [
+      readOnly,
+      inCombat,
+      runShopRpc,
+      buildWireItems,
+      ctx,
+      t,
+      buyerByKey,
+      onClose,
+      setCart,
+      setCartNote,
+      activePairedFollowup,
+      pairedFollowup,
+      setPairedFollowup,
+      sessionId,
+    ],
   );
 
   const handleQuickBuyShelf = useCallback(
@@ -981,7 +1078,41 @@ export function ShopSheet({
   const handleBackdropClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     const shouldClose = e.target === e.currentTarget && backdropDownRef.current;
     backdropDownRef.current = false;
-    if (shouldClose) onClose();
+    if (shouldClose) onClose?.();
+  };
+
+  const handleFollowupClick = (opt: InlineShopFollowupOption, e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (readOnly || !sessionId) return;
+    if (cart.length > 0) {
+      const same = activePairedFollowup?.idx === opt.idx && activePairedFollowup.value === opt.value;
+      setPairedFollowup(same ? null : { qid: effectiveQid, idx: opt.idx, value: opt.value });
+      if (activeFollowupPick) actions.setUi({ composerPick: null });
+      return;
+    }
+    const alreadyOn = activeFollowupPick?.items.some((it) => it.value === opt.value);
+    if (alreadyOn) {
+      actions.setUi({ composerPick: null });
+      return;
+    }
+    const focusTick = nextPickFocusTick(e) ?? activeFollowupPick?.focusTick;
+    actions.setUi({
+      composerPick: {
+        sessionId,
+        questionMessageId: effectiveQid,
+        items: [
+          {
+            value: opt.value,
+            label: opt.label,
+            ...(opt.subtitle ? { subtitle: opt.subtitle } : {}),
+            key: String(opt.idx),
+          },
+        ],
+        multi: false,
+        max: 1,
+        ...(prompt ? { prompt } : {}),
+        ...(focusTick !== undefined ? { focusTick } : {}),
+      },
+    });
   };
 
   const handleWishKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -1000,22 +1131,10 @@ export function ShopSheet({
       : t('shop.restockAll');
 
   const canCheckoutCart = !readOnly && !inCombat && cart.length > 0 && !cartOverBudget && !hasCartConflict && !busyKey;
+  const cleanFollowups = isInline ? (followupChoices ?? []) : [];
 
-  const modalNode = (
-    <div
-      className="ks-backdrop"
-      data-testid="trpg-shop-backdrop"
-      onPointerDown={handleBackdropDown}
-      onMouseDown={handleBackdropDown}
-      onClick={handleBackdropClick}
-    >
-      <div
-        className="ks-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-testid="trpg-shop-sheet"
-      >
+  const shellContent = (
+    <>
         {/* ── 1. Compact Header ── */}
         <header className="ks-head">
           <div className="ks-head-left">
@@ -1036,14 +1155,29 @@ export function ShopSheet({
                 {t('shop.discountBadge', { pct: discountPct })}
               </span>
             )}
-            <button
-              type="button"
-              className="ks-close-btn"
-              aria-label={t('common.close')}
-              onClick={onClose}
-            >
-              <UiIcon name="close" size={18} />
-            </button>
+            {isInline ? (
+              onExpandModal && (
+                <button
+                  type="button"
+                  className="ks-close-btn"
+                  title={t('shop.inlineExpand')}
+                  aria-label={t('shop.inlineExpand')}
+                  onClick={onExpandModal}
+                  data-testid="shop-inline-expand"
+                >
+                  <UiIcon name="expand" size={16} />
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                className="ks-close-btn"
+                aria-label={t('common.close')}
+                onClick={onClose}
+              >
+                <UiIcon name="close" size={18} />
+              </button>
+            )}
           </div>
         </header>
 
@@ -1947,6 +2081,47 @@ export function ShopSheet({
           )}
         </div>
 
+        {/* ── 4b. Inline Follow-Up / Leave-Shop Strip ── */}
+        {isInline && cleanFollowups.length > 0 && (
+          <div className="ks-followup-sec" data-testid="shop-inline-followups">
+            <div className="ks-followup-head">
+              <span>{cart.length > 0 ? t('shop.inlineFollowupWithCart') : prompt?.trim() || t('shop.inlineFollowupTitle')}</span>
+            </div>
+            <div className="ks-followup-list">
+              {cleanFollowups.map((opt) => {
+                const isPaired = cart.length > 0 && activePairedFollowup?.idx === opt.idx;
+                const isStaged = cart.length === 0 && Boolean(activeFollowupPick?.items.some((it) => it.value === opt.value));
+                const on = isPaired || isStaged;
+                return (
+                  <button
+                    key={opt.idx}
+                    type="button"
+                    className={'ks-followup-btn' + (on ? ' is-on' : '') + (opt.subtitle ? ' has-sub' : '')}
+                    disabled={readOnly}
+                    aria-pressed={on}
+                    onClick={(e) => handleFollowupClick(opt, e)}
+                    data-testid={`shop-followup-${opt.idx}`}
+                  >
+                    {on && (
+                      <span className="ks-followup-check" aria-hidden="true">
+                        <UiIcon name="check" size={13} />
+                      </span>
+                    )}
+                    <span className="ks-followup-copy">
+                      <span className="ks-followup-title">
+                        <span>{opt.label}</span>
+                        {opt.badge && <span className={`kc-badge ${followupBadgeClass(opt.badgeTone)}`}>{opt.badge}</span>}
+                        {isPaired && <span className="kc-badge kc-badge-primary">{t('shop.inlinePairedTag')}</span>}
+                      </span>
+                      {opt.subtitle && <span className="ks-followup-sub">{opt.subtitle}</span>}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* ── 5. Sticky Bottom Cart Dock + Expandable Drawer ── */}
         {cart.length > 0 && (
           <div className={'ks-cart-dock' + (cartOpen ? ' is-open' : '')} data-testid="shop-cart-dock">
@@ -2123,6 +2298,37 @@ export function ShopSheet({
             </div>
           </div>
         )}
+    </>
+  );
+
+  if (isInline) {
+    return (
+      <section
+        className="ks-sheet ks-inline"
+        aria-labelledby={titleId}
+        data-testid="trpg-shop-inline"
+      >
+        {shellContent}
+      </section>
+    );
+  }
+
+  const modalNode = (
+    <div
+      className="ks-backdrop"
+      data-testid="trpg-shop-backdrop"
+      onPointerDown={handleBackdropDown}
+      onMouseDown={handleBackdropDown}
+      onClick={handleBackdropClick}
+    >
+      <div
+        className="ks-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        data-testid="trpg-shop-sheet"
+      >
+        {shellContent}
       </div>
     </div>
   );

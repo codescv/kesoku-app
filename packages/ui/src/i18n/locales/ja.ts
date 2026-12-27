@@ -1744,4 +1744,10 @@ export const ja = {
   'shop.fallbackToast': 'AI 応答待ちのためローカル仕入れを使用しました',
   'shop.opFailed': 'ショップ操作に失敗しました',
   'shop.checkoutChatMsg': 'ショップで {count} 点をまとめて精算しました（計 {total}G）：{items}',
+  'shop.inlineExpand': '全画面で開く',
+  'shop.inlineAnswered': '今回のお買い物は終了しました',
+  'shop.inlineFollowupTitle': '買わずに進む・別の行動',
+  'shop.inlineFollowupWithCart': '任意：精算後に続けて行う行動を選択',
+  'shop.inlinePairedTag': '精算と同送',
+  'shop.checkoutFollowupJoin': '｜続けて：{action}',
 } as const satisfies Record<MessageKey, string>;
