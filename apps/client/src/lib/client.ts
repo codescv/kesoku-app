@@ -43,7 +43,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.96';
+export const APP_VERSION = '0.1.97';
 
 type Payload = Record<string, unknown>;
 
@@ -51,6 +51,8 @@ type Payload = Record<string, unknown>;
 const tracked = new Set<string>();
 const resyncing = new Set<string>();
 const gapBuffer = new Map<string, Envelope[]>();
+const inFlightProposals = new Map<string, Promise<void>>();
+const inFlightShopMutations = new Map<string, Promise<EngineToClientPayload<'shop.action.result'>>>();
 let socket: KesokuSocket | null = null;
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -315,6 +317,8 @@ export const kesoku = {
   },
   stop(): void {
     resetMediaFlightState();
+    inFlightProposals.clear();
+    inFlightShopMutations.clear();
     socket?.stop();
     socket = null;
   },
@@ -769,24 +773,37 @@ export const kesoku = {
     sessionId: string,
     req: ShopActionRequest,
   ): Promise<EngineToClientPayload<'shop.action.result'>> {
-    const res = await kesoku.rpc<EngineToClientPayload<'shop.action.result'>>(
-      'shop.action',
-      { session_id: sessionId, ...req } as unknown as Payload,
-      { session_id: sessionId, timeoutMs: 55_000 },
-    );
-    if (res?.shop && typeof res.shop === 'object') {
-      actions.setShopState(sessionId, res.shop);
+    const isMutation = req.action !== 'show';
+    if (isMutation && inFlightShopMutations.has(sessionId)) {
+      throw new RpcError('SHOP_ACTION_IN_FLIGHT', 'Shop action already in flight');
     }
-    const nextGold =
-      typeof res?.gold_after === 'number' && Number.isFinite(res.gold_after)
-        ? res.gold_after
-        : typeof res?.gold === 'number' && Number.isFinite(res.gold)
-          ? res.gold
-          : null;
-    if (nextGold !== null) {
-      actions.setPartyGold(sessionId, nextGold);
+    const run = (async () => {
+      const res = await kesoku.rpc<EngineToClientPayload<'shop.action.result'>>(
+        'shop.action',
+        { session_id: sessionId, ...req } as unknown as Payload,
+        { session_id: sessionId, timeoutMs: 55_000 },
+      );
+      if (res?.shop && typeof res.shop === 'object') {
+        actions.setShopState(sessionId, res.shop);
+      }
+      const nextGold =
+        typeof res?.gold_after === 'number' && Number.isFinite(res.gold_after)
+          ? res.gold_after
+          : typeof res?.gold === 'number' && Number.isFinite(res.gold)
+            ? res.gold
+            : null;
+      if (nextGold !== null) {
+        actions.setPartyGold(sessionId, nextGold);
+      }
+      return res;
+    })();
+    if (!isMutation) return run;
+    inFlightShopMutations.set(sessionId, run);
+    try {
+      return await run;
+    } finally {
+      if (inFlightShopMutations.get(sessionId) === run) inFlightShopMutations.delete(sessionId);
     }
-    return res;
   },
 
   async rulesUpdate(
@@ -887,12 +904,22 @@ export const kesoku = {
 
   // ── memory ──
   async resolveProposal(proposalId: string, action: 'confirm' | 'dismiss', editedOps?: ProposalOp[]): Promise<void> {
-    const res = await kesoku.rpc<{ status?: string }>('memory.proposal.resolve', { proposal_id: proposalId, action, ...(editedOps ? { edited_ops: editedOps } : {}) });
-    const status = (res.status as 'applied' | 'dismissed' | undefined) ?? (action === 'confirm' ? 'applied' : 'dismissed');
-    useStore.setState((st) => {
-      const p = st.proposals[proposalId];
-      return p ? { proposals: { ...st.proposals, [proposalId]: { ...p, status } } } : {};
-    });
+    const existing = inFlightProposals.get(proposalId);
+    if (existing) return existing;
+    const req = (async () => {
+      const res = await kesoku.rpc<{ status?: string }>('memory.proposal.resolve', { proposal_id: proposalId, action, ...(editedOps ? { edited_ops: editedOps } : {}) });
+      const status = (res.status as 'applied' | 'dismissed' | undefined) ?? (action === 'confirm' ? 'applied' : 'dismissed');
+      useStore.setState((st) => {
+        const p = st.proposals[proposalId];
+        return p ? { proposals: { ...st.proposals, [proposalId]: { ...p, status } } } : {};
+      });
+    })();
+    inFlightProposals.set(proposalId, req);
+    try {
+      await req;
+    } finally {
+      if (inFlightProposals.get(proposalId) === req) inFlightProposals.delete(proposalId);
+    }
   },
 
   // ── media ──
@@ -1606,6 +1633,8 @@ export const __test = {
   tracked,
   gapBuffer,
   resyncing,
+  inFlightProposals,
+  inFlightShopMutations,
   setSocket: (s: KesokuSocket | null) => (socket = s),
   streamBatcher,
   resetMediaFlightState,

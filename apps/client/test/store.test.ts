@@ -31,6 +31,8 @@ beforeEach(() => {
   __test.tracked.clear();
   __test.gapBuffer.clear();
   __test.resyncing.clear();
+  __test.inFlightProposals.clear();
+  __test.inFlightShopMutations.clear();
 });
 
 describe('store reducers', () => {
@@ -233,6 +235,65 @@ describe('client API', () => {
     await kesoku.resolveProposal('p1', 'dismiss');
     expect(rpc).toHaveBeenLastCalledWith('memory.proposal.resolve', { proposal_id: 'p1', action: 'dismiss' }, {});
     expect(useStore.getState().proposals.p1.status).toBe('applied');
+  });
+
+  it('resolveProposal deduplicates concurrent in-flight calls (including conflicting actions) and cleans up on error', async () => {
+    let finish!: (v: unknown) => void;
+    let fail!: (e: unknown) => void;
+    let call = 0;
+    const rpc = vi.fn().mockImplementation(() => {
+      call += 1;
+      if (call === 1) {
+        return new Promise((_, rej) => {
+          fail = rej;
+        });
+      }
+      return new Promise((res) => {
+        finish = res;
+      });
+    });
+    __test.setSocket({ rpc } as unknown as KesokuSocket);
+    useStore.setState({ proposals: { p_dup: { proposal_id: 'p_dup', session_id: S, ops: [], status: 'pending', expires_at: 1 } } });
+
+    // Concurrent confirm + dismiss share 1 RPC; rejection cleans up lock so retry works
+    const pFail1 = kesoku.resolveProposal('p_dup', 'confirm');
+    const pFail2 = kesoku.resolveProposal('p_dup', 'dismiss');
+    expect(rpc).toHaveBeenCalledTimes(1);
+    fail(new Error('net'));
+    await expect(pFail1).rejects.toThrow('net');
+    await expect(pFail2).rejects.toThrow('net');
+    expect(__test.inFlightProposals.size).toBe(0);
+
+    // Retry succeeds cleanly
+    const pOk1 = kesoku.resolveProposal('p_dup', 'confirm');
+    const pOk2 = kesoku.resolveProposal('p_dup', 'confirm');
+    expect(rpc).toHaveBeenCalledTimes(2);
+    finish(makeEnvelope('memory.proposal.resolve.result', { status: 'applied' }));
+    await Promise.all([pOk1, pOk2]);
+    expect(useStore.getState().proposals.p_dup.status).toBe('applied');
+  });
+
+  it('shopAction rejects overlapping mutating requests per session while allowing read-only show hydration', async () => {
+    let finishMut!: (v: unknown) => void;
+    const rpc = vi.fn().mockImplementation((_type: string, payload: Record<string, unknown>) => {
+      if (payload.action === 'show') {
+        return Promise.resolve(makeEnvelope('shop.action.result', { ok: true, session_id: S, action: 'show' }));
+      }
+      return new Promise((res) => {
+        finishMut = res;
+      });
+    });
+    __test.setSocket({ rpc } as unknown as KesokuSocket);
+
+    const p1 = kesoku.shopAction(S, { action: 'restock', mode: 'ai' });
+    await expect(kesoku.shopAction(S, { action: 'checkout', items: [] })).rejects.toMatchObject({ code: 'SHOP_ACTION_IN_FLIGHT' });
+    // Read-only show hydration is never blocked by an in-flight mutation
+    await expect(kesoku.shopAction(S, { action: 'show' })).resolves.toMatchObject({ ok: true, action: 'show' });
+    expect(rpc).toHaveBeenCalledTimes(2);
+
+    finishMut(makeEnvelope('shop.action.result', { ok: true, session_id: S, action: 'restock' }));
+    await p1;
+    expect(__test.inFlightShopMutations.size).toBe(0);
   });
 
   it('getModeDefaults, setModeDefaults, listCharacters, and updateRoster sync store state', async () => {

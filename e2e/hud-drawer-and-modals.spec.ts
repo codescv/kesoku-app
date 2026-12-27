@@ -223,4 +223,85 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       await context.close();
     }
   });
+
+  test('@hud-drawer-and-modals guards TRPG ShopSheet buy/restock and ProposalCard confirm against same-frame double-submit on desktop dark & mobile light', async ({
+    browser,
+    request,
+  }) => {
+    const relayBase = (process.env.KESOKU_RELAY_DEV || 'http://127.0.0.1:4178').replace(/\/$/, '');
+    for (const run of [
+      { viewport: 'desktop' as const, colorScheme: 'dark' as const, label: 'shop-proposal-desktop-dark' },
+      { viewport: 'mobile' as const, colorScheme: 'light' as const, label: 'shop-proposal-mobile-light' },
+    ]) {
+      await request.post(`${relayBase}/e2e/stats/reset`);
+      const { context, page, errors } = await openKesokuPage(browser, {
+        viewport: run.viewport,
+        colorScheme: run.colorScheme,
+      });
+
+      try {
+        if (run.viewport === 'mobile') {
+          await page.locator('.k-topbar .k-icon-btn').first().click();
+          const drawer = page.locator('.k-drawer[role="dialog"]');
+          await expect(drawer).toBeVisible();
+          await drawer.locator('[data-session-id="sess-trpg-shop"] .k-srow-main').click();
+          await expect(drawer).toHaveCount(0);
+        } else {
+          await page.locator('[data-session-id="sess-trpg-shop"] .k-srow-main').click();
+        }
+
+        // 1. Memory ProposalCard rapid same-frame double-click on "记录到记忆库" sends strictly 1 RPC with zero error toast
+        const proposalCard = page.locator('.k-stage .k-proposal').first();
+        await expect(proposalCard).toBeVisible();
+        await proposalCard.locator('button.k-btn-primary').evaluate((btn: HTMLButtonElement) => {
+          btn.click();
+          btn.click();
+        });
+        await expect(page.locator('.k-stage .k-proposal.is-applied').first()).toBeVisible();
+        await page.waitForTimeout(100);
+        await expect(page.locator('.k-toast.is-err')).toHaveCount(0);
+        const afterProposal = await (await request.get(`${relayBase}/e2e/stats`)).json();
+        expect(afterProposal.proposalResolve).toBe(1);
+
+        // 2. Open TRPG ShopSheet modal and verify rapid same-frame double-click on Restock sends strictly 1 RPC
+        await page.getByTestId('trpg-shop-btn').click();
+        const shopSheet = page.getByTestId('trpg-shop-sheet');
+        await expect(shopSheet).toBeVisible();
+        await expect(page.getByTestId('shop-gold-pill')).toContainText('300');
+        await assertNoHorizontalOverflow(page, `${run.label}-open`);
+
+        await page.getByTestId('shop-restock-btn').evaluate((btn: HTMLButtonElement) => {
+          btn.click();
+          btn.click();
+        });
+        await expect(shopSheet).toContainText('货架已刷新（第 2 批）');
+        await expect(page.getByTestId('shop-restock-btn')).toBeEnabled();
+        await expect(shopSheet.locator('.ks-banner.is-err')).toHaveCount(0);
+        const afterRestock = await (await request.get(`${relayBase}/e2e/stats`)).json();
+        expect(afterRestock.shopRestock).toBe(1);
+
+        // 3. Rapid same-frame double-click on Quick Buy sends strictly 1 checkout RPC and deducts gold once
+        await page.getByTestId('shop-buy-sh_w1').evaluate((btn: HTMLButtonElement) => {
+          btn.click();
+          btn.click();
+        });
+        await expect(shopSheet).toHaveCount(0);
+        await page.waitForTimeout(100);
+        await expect(page.locator('.k-toast.is-err')).toHaveCount(0);
+        const afterCheckout = await (await request.get(`${relayBase}/e2e/stats`)).json();
+        expect(afterCheckout.shopCheckout).toBe(1);
+
+        // Reopen shop to verify item was bought once and gold is 210G (not 120G)
+        await page.getByTestId('trpg-shop-btn').click();
+        await expect(shopSheet).toBeVisible();
+        await expect(page.getByTestId('shop-gold-pill')).toContainText('210');
+        await assertNoHorizontalOverflow(page, `${run.label}-after-buy`);
+        await captureVibeScoutScreenshot(page, `kesoku-${run.label}`);
+
+        errors.assertZeroErrors(run.label);
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

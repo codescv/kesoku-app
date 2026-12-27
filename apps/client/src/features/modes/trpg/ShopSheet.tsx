@@ -427,11 +427,29 @@ export function ShopSheet({
 
   const sessionIdRef = useRef<string | null>(sessionId);
   sessionIdRef.current = sessionId;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const activeRpcRef = useRef<{ sid: string; token: number } | null>(null);
+  const rpcSeqRef = useRef(0);
   const backdropDownRef = useRef(false);
   const syncedShowForSessionRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    return () => {
+      activeRpcRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      activeRpcRef.current = null;
+      setBusyKey(null);
+    }
+  }, [open]);
+
   // Reset local tab/modal controls on session switch (persisted per-session cart stays keyed by sessionId in store)
   useEffect(() => {
+    activeRpcRef.current = null;
     setTab('shelf');
     setFocusActor('');
     setLoadoutOpen(false);
@@ -693,31 +711,38 @@ export function ShopSheet({
     [customLevel, customPts, discountPct],
   );
 
-  // RPC runner helper
+  // RPC runner helper (synchronous ref lock prevents same-frame double-submit before React disables buttons)
   const runShopRpc = useCallback(
     async (key: string, req: Parameters<NonNullable<CardContext['shopAction']>>[0]) => {
-      if (!ctx.shopAction || !sessionId || busyKey) return null;
+      if (!openRef.current || !ctx.shopAction || !sessionId) return null;
+      if (activeRpcRef.current && activeRpcRef.current.sid === sessionId) return null;
       const reqSid = sessionId;
+      const token = ++rpcSeqRef.current;
+      activeRpcRef.current = { sid: reqSid, token };
       setBusyKey(key);
       setErrorText(null);
       try {
         const res = await ctx.shopAction(req);
-        if (sessionIdRef.current !== reqSid) return null;
+        if (!openRef.current || sessionIdRef.current !== reqSid || activeRpcRef.current?.token !== token) return null;
         if (res.fallback_reason && req.mode !== 'local') {
           ctx.toast(t('shop.fallbackToast'));
         }
         return res;
       } catch (err) {
-        if (sessionIdRef.current === reqSid) {
+        if (openRef.current && sessionIdRef.current === reqSid && activeRpcRef.current?.token === token) {
+          if ((err as { code?: unknown } | null)?.code === 'SHOP_ACTION_IN_FLIGHT') return null;
           const msg = err instanceof Error && err.message.trim() ? err.message.trim() : t('shop.opFailed');
           setErrorText(msg);
         }
         return null;
       } finally {
-        if (sessionIdRef.current === reqSid) setBusyKey(null);
+        if (activeRpcRef.current?.token === token) {
+          activeRpcRef.current = null;
+          if (sessionIdRef.current === reqSid) setBusyKey(null);
+        }
       }
     },
-    [ctx, sessionId, busyKey, t],
+    [ctx, sessionId, t],
   );
 
   // Actions

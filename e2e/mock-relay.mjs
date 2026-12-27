@@ -29,6 +29,18 @@ const SAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="
 
 const BASE_TS = 1_760_000_000;
 
+const rpcStats = {
+  shopCheckout: 0,
+  shopRestock: 0,
+  proposalResolve: 0,
+};
+
+function resetRpcStats() {
+  rpcStats.shopCheckout = 0;
+  rpcStats.shopRestock = 0;
+  rpcStats.proposalResolve = 0;
+}
+
 function makeId(prefix = 'evt') {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 }
@@ -187,10 +199,39 @@ function buildTravelMessages() {
   };
 }
 
+function buildTrpgShopMessages() {
+  return {
+    messages: [
+      {
+        message_id: 'm_trpg_u_1',
+        role: 'user',
+        ts: BASE_TS + 6000,
+        seq: 1,
+        text: '先去集市补给站看看新装备，顺便记一下我喜欢轻便装备。',
+      },
+      {
+        message_id: 'm_trpg_a_1',
+        role: 'assistant',
+        turn_id: 'm_trpg_u_1',
+        ts: BASE_TS + 6030,
+        seq: 2,
+        segments: [
+          {
+            type: 'text',
+            markdown: '星港补给站已开张，可以随时点上方商店按钮挑选装备或进货。',
+          },
+        ],
+      },
+    ],
+    headSeq: 2,
+  };
+}
+
 function createInitialFixtureState() {
   const math = buildMathMediaMessages();
   const classroom = buildClassroomMessages();
   const travel = buildTravelMessages();
+  const trpgShop = buildTrpgShopMessages();
 
   const personas = [
     {
@@ -325,6 +366,93 @@ function createInitialFixtureState() {
       mode_prefs: {},
       llm_override: null,
     },
+    'sess-trpg-shop': {
+      summary: {
+        session_id: 'sess-trpg-shop',
+        title: '星港黑市补给站',
+        role: 'default',
+        chatbot_id: 'app',
+        mode_id: 'trpg',
+        updated_at: BASE_TS + 6666,
+        head_seq: trpgShop.headSeq,
+      },
+      messages: trpgShop.messages,
+      head_seq: trpgShop.headSeq,
+      state_files: {
+        'game/games.json': {
+          instances: [{ id: 'g-trpg-1', game: 'trpg', active: true, slots: { phase: 'camp', world: '星港集市' } }],
+        },
+        'game/ledger.json': { global: { gold: 300 } },
+        'game/party.json': {
+          members: {
+            队长甲: { name: '队长甲', role: 'player', level: 2, hp: 24, max_hp: 24, equip: {} },
+            队友乙: { name: '队友乙', role: 'active', level: 2, hp: 20, max_hp: 20, equip: {} },
+          },
+        },
+        'game/shop.json': {
+          version: 1,
+          discount_pct: 0,
+          stall: {
+            title: '星港杂货摊',
+            style: '轻便实战',
+            shopkeeper: { name: '机械猫掌柜', greeting: '货架刚补齐，随便挑！' },
+          },
+          shelf: [
+            {
+              id: 'sh_w1',
+              kind: 'equip',
+              slot: 'weapon',
+              category: 'tactical',
+              name: '折光短刃',
+              hit: 1,
+              ac: 0,
+              dmg: '+2',
+              fx: '轻巧顺手',
+              pitch: '开荒首选',
+              recommended_actor: '队长甲',
+              price: 90,
+              base_price: 90,
+              mystery: false,
+              revealed: true,
+              sold: false,
+            },
+            {
+              id: 'sh_a1',
+              kind: 'equip',
+              slot: 'armor',
+              category: 'quirk',
+              name: '夜行防风披风',
+              hit: 0,
+              ac: 2,
+              dmg: '',
+              fx: '防雨防尘',
+              pitch: '星港热卖',
+              recommended_actor: '队友乙',
+              price: 110,
+              base_price: 110,
+              mystery: false,
+              revealed: true,
+              sold: false,
+            },
+          ],
+        },
+      },
+      mode_prefs: {},
+      llm_override: null,
+    },
+  };
+
+  const proposals = {
+    'prop-trpg-1': {
+      proposal_id: 'prop-trpg-1',
+      session_id: 'sess-trpg-shop',
+      message_id: 'm_trpg_u_1',
+      turn_id: 'm_trpg_u_1',
+      source_mode: 'trpg',
+      ops: [{ file: 'user/profile.md', section: '偏好', text: '跑团偏好轻便灵巧型装备', tags: ['trpg'] }],
+      status: 'pending',
+      expires_at: BASE_TS + 86400,
+    },
   };
 
   const defaultPolicies = {
@@ -341,6 +469,7 @@ function createInitialFixtureState() {
   return {
     personas,
     sessions,
+    proposals,
     workspaceFiles: {},
     policies: { ...defaultPolicies },
     defaultPolicies,
@@ -472,6 +601,7 @@ function handleWsConnection(socket, req) {
           reply(msg, 'error', { code: 'NOT_FOUND', message: 'Session not found' });
           return;
         }
+        const sessionProposals = Object.values(state.proposals).filter((pr) => pr.session_id === p.session_id && pr.status === 'pending');
         reply(msg, 'session.snapshot', {
           session: sess.summary,
           last_messages: sess.messages,
@@ -480,7 +610,7 @@ function handleWsConnection(socket, req) {
           mode_prefs: sess.mode_prefs,
           llm_override: sess.llm_override,
           origin_channel: 'app',
-          pending_proposals: [],
+          pending_proposals: sessionProposals,
           default_llm: state.defaultLlm,
           mode_default_llms: {},
           lexical_model: 'gemini-3.5-flash-lite',
@@ -686,9 +816,100 @@ function handleWsConnection(socket, req) {
       case 'user_profile.get':
         reply(msg, 'user_profile.get.result', { nickname: 'E2E Tester', bio: '', cameo_opt_in: false });
         return;
-      case 'memory.proposal.list':
-        reply(msg, 'memory.proposal.list.result', { proposals: [] });
+      case 'memory.proposal.list': {
+        const list = Object.values(state.proposals).filter((pr) => pr.status === 'pending');
+        reply(msg, 'memory.proposal.list.result', { proposals: list });
         return;
+      }
+      case 'memory.proposal.resolve': {
+        rpcStats.proposalResolve += 1;
+        const propId = String(p.proposal_id ?? '');
+        const action = p.action === 'dismiss' ? 'dismiss' : 'confirm';
+        setTimeout(() => {
+          const prop = state.proposals[propId];
+          if (!prop || prop.status !== 'pending') {
+            reply(msg, 'error', { code: 'PROPOSAL_NOT_PENDING', message: 'Proposal already resolved' });
+            return;
+          }
+          const nextStatus = action === 'confirm' ? 'applied' : 'dismissed';
+          prop.status = nextStatus;
+          prop.applied_files = [...new Set(prop.ops.map((o) => o.file))];
+          reply(msg, 'memory.proposal.resolve.result', { status: nextStatus });
+        }, 60);
+        return;
+      }
+      case 'shop.action': {
+        const sess = state.sessions[p.session_id];
+        if (!sess) {
+          reply(msg, 'error', { code: 'NOT_FOUND', message: 'Session not found' });
+          return;
+        }
+        const shopDoc = sess.state_files['game/shop.json'];
+        const ledgerDoc = sess.state_files['game/ledger.json'];
+        if (p.action === 'show') {
+          reply(msg, 'shop.action.result', {
+            ok: true,
+            session_id: p.session_id,
+            action: 'show',
+            shop: shopDoc,
+            gold: ledgerDoc?.global?.gold ?? 0,
+          });
+          return;
+        }
+        if (p.action === 'restock') {
+          rpcStats.shopRestock += 1;
+          setTimeout(() => {
+            if (shopDoc) {
+              shopDoc.version = (shopDoc.version ?? 1) + 1;
+              if (shopDoc.stall?.shopkeeper) {
+                shopDoc.stall.shopkeeper.greeting = `货架已刷新（第 ${shopDoc.version} 批），随便挑！`;
+              }
+            }
+            reply(msg, 'shop.action.result', {
+              ok: true,
+              session_id: p.session_id,
+              action: 'restock',
+              shop: shopDoc,
+              gold: ledgerDoc?.global?.gold ?? 0,
+            });
+          }, 60);
+          return;
+        }
+        if (p.action === 'checkout') {
+          rpcStats.shopCheckout += 1;
+          const items = Array.isArray(p.items) ? p.items : [];
+          setTimeout(() => {
+            const shelf = Array.isArray(shopDoc?.shelf) ? shopDoc.shelf : [];
+            let totalCost = 0;
+            const bought = [];
+            for (const item of items) {
+              const found = shelf.find((s) => s.id === item.shelf_item_id);
+              if (!found || found.sold) {
+                reply(msg, 'error', { code: 'ITEM_ALREADY_SOLD', message: 'Item already sold' });
+                return;
+              }
+              found.sold = true;
+              totalCost += Number(found.price ?? 0);
+              bought.push({ name: found.name, actor: item.actor ?? '', custom_req: item.custom_req ?? '' });
+            }
+            const curGold = Number(ledgerDoc?.global?.gold ?? 0);
+            const goldAfter = Math.max(0, curGold - totalCost);
+            if (ledgerDoc?.global) ledgerDoc.global.gold = goldAfter;
+            reply(msg, 'shop.action.result', {
+              ok: true,
+              session_id: p.session_id,
+              action: 'checkout',
+              total_cost: totalCost,
+              gold_after: goldAfter,
+              bought,
+              shop: shopDoc,
+            });
+          }, 60);
+          return;
+        }
+        reply(msg, 'shop.action.result', { ok: true, session_id: p.session_id, action: p.action, shop: shopDoc });
+        return;
+      }
       case 'mode.defaults.get':
         reply(msg, 'mode.defaults.get.result', {
           defaults: {},
@@ -814,6 +1035,19 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://${HOST}:${PORT}`);
 
   if (url.pathname === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (url.pathname === '/e2e/stats' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(rpcStats));
+    return;
+  }
+
+  if (url.pathname === '/e2e/stats/reset' && req.method === 'POST') {
+    resetRpcStats();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
     return;

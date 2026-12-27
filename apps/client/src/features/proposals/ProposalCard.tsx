@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MemoryProposal, ProposalOp } from '@kesoku/protocol';
 import { kesoku } from '../../lib/client';
 import { actions } from '../../lib/store';
@@ -14,19 +14,52 @@ export function ProposalCard({ proposal, compact }: { proposal: MemoryProposal; 
   const [checked, setChecked] = useState<boolean[]>(() => proposal.ops.map(() => true));
   const [editing, setEditing] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const prevProposalIdRef = useRef(proposal.proposal_id);
+  const resolvingRef = useRef(false);
+  const resolveSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const status = proposal.status ?? 'pending';
   const edited = ops.some((o, i) => o.text !== proposal.ops[i]?.text || o.file !== proposal.ops[i]?.file) || checked.some((c) => !c);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevProposalIdRef.current === proposal.proposal_id) return;
+    prevProposalIdRef.current = proposal.proposal_id;
+    resolveSeqRef.current += 1;
+    resolvingRef.current = false;
+    setBusy(false);
+    setOps(proposal.ops);
+    setChecked(proposal.ops.map(() => true));
+    setEditing(null);
+  }, [proposal.proposal_id, proposal.ops]);
+
   async function resolve(action: 'confirm' | 'dismiss') {
+    if (resolvingRef.current || status !== 'pending') return;
+    const chosen = ops.filter((_, i) => checked[i]);
+    if (action === 'confirm' && chosen.length === 0) return;
+    const seq = ++resolveSeqRef.current;
+    resolvingRef.current = true;
     setBusy(true);
+    let terminal = false;
     try {
-      const chosen = ops.filter((_, i) => checked[i]);
       await kesoku.resolveProposal(proposal.proposal_id, action, action === 'confirm' && edited ? chosen : undefined);
+      terminal = true;
     } catch (e) {
+      if (resolveSeqRef.current !== seq) return;
       const code = (e as { code?: string }).code;
+      if (code === 'PROPOSAL_NOT_PENDING') terminal = true;
       actions.toast(code === 'PROPOSAL_NOT_PENDING' ? tr('proposal.alreadyResolved') : tr('proposal.actionFailed'), 'error');
     } finally {
-      setBusy(false);
+      if (resolveSeqRef.current === seq && !terminal) {
+        resolvingRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   }
 

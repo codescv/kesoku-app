@@ -108,6 +108,64 @@ describe('ProposalCard (confirm_only)', () => {
     expect(rpc).toHaveBeenLastCalledWith('memory.proposal.resolve', { proposal_id: 'p1', action: 'dismiss' }, {});
   });
 
+  it('prevents same-frame double-submit on confirm/dismiss and unlocks on transient failure for retry', async () => {
+    let resolveRpc!: (v: unknown) => void;
+    let rejectRpc!: (e: unknown) => void;
+    let callCount = 0;
+    const rpc = vi.fn().mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((res, rej) => {
+          resolveRpc = res;
+          rejectRpc = rej;
+        });
+      }
+      return new Promise((res) => {
+        resolveRpc = res;
+      });
+    });
+    __test.setSocket({ rpc } as unknown as KesokuSocket);
+    useStore.setState({ proposals: { p1: proposal }, toasts: [] });
+
+    render(<ProposalCard proposal={proposal} />);
+    const confirmBtn = screen.getByRole('button', { name: '记录到记忆库' }) as HTMLButtonElement;
+    const dismissBtn = screen.getByRole('button', { name: '忽略' }) as HTMLButtonElement;
+
+    // True same-frame rapid clicks inside one act() batch (DOM disabled is STILL false on clicks 2 & 3!)
+    act(() => {
+      confirmBtn.click();
+      expect(confirmBtn.disabled).toBe(false);
+      expect(dismissBtn.disabled).toBe(false);
+      confirmBtn.click();
+      dismissBtn.click();
+    });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(confirmBtn.disabled).toBe(true);
+
+    // Transient failure unlocks so user can retry
+    await act(async () => {
+      rejectRpc(new Error('timeout'));
+    });
+    expect(confirmBtn.disabled).toBe(false);
+    expect(useStore.getState().toasts).toHaveLength(1);
+
+    // Retry with true same-frame double-click -> strictly 1 additional RPC
+    act(() => {
+      confirmBtn.click();
+      expect(confirmBtn.disabled).toBe(false);
+      confirmBtn.click();
+    });
+    expect(rpc).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveRpc({ payload: { status: 'applied' } });
+    });
+    // Stays locked after success even before parent re-renders status='applied'
+    expect(confirmBtn.disabled).toBe(true);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(useStore.getState().proposals.p1.status).toBe('applied');
+  });
+
   it('resolved proposals show final state', () => {
     render(<ProposalCard proposal={{ ...proposal, status: 'applied', applied_files: ['user/profile.md'] }} />);
     expect(screen.getByText(/已记录 · user\/profile.md/)).toBeTruthy();

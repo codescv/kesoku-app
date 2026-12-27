@@ -27,6 +27,7 @@ watches:
 - HUD & TopBar: `data-testid="mode-hud-wrap"`, `data-testid="capsule-rules-btn"`, `data-testid="capsule-rules-count"`, `data-testid="topbar-role-<id>"`, `.k-hud-mistakes`, `.k-hud-policy-badge`.
 - Sheet & Drawer: `data-testid="sheet-handle"`, `data-testid="memory-role-select"`, `data-testid="file-browser"`, `data-testid="notes-panel"`, `data-testid="notes-pin-toggle"`, `.k-drawer[role="dialog"]`, `.km-mistakes`, `.km-lesson`.
 - HouseRulesModal: `data-testid="house-rules-backdrop"`, `data-testid="house-rules-modal"`, `data-testid="house-rules-close"`, `data-testid="house-rules-active-list"`, `data-testid="house-rules-retired-toggle"`, `data-testid="house-rules-retired-list"`, `data-testid="rule-card-<id>"`, `data-testid="rules-add-textarea"`, `data-testid="rules-add-submit"`.
+- TRPG Shop & Proposals: `data-testid="trpg-shop-btn"`, `data-testid="trpg-shop-sheet"`, `data-testid="trpg-shop-inline"`, `data-testid="shop-gold-pill"`, `data-testid="shop-restock-btn"`, `data-testid="shop-buy-<id>"`, `.k-proposal`.
 
 ## Shortcuts & Gestures
 - `Escape`: unwinds `HouseRulesModal` in layers (inline edit → inline retire → close modal) and closes `PolicyBadge` / `Sheet` / `MobileDrawer`.
@@ -37,6 +38,7 @@ watches:
 - **Safe backdrop drag-dismiss**: `mousedown`/`pointerdown` inside `house-rules-modal` followed by `mouseup` on `house-rules-backdrop` never dismisses the modal (`backdropDownRef` tracks origin).
 - **IME composition guard**: `Escape` and `Enter`/`Ctrl+Enter` while `isComposing: true` (or `keyCode === 229` / `key === 'Process'`) never dismiss `HouseRulesModal`, `FileBrowser` new-entry bar, `Sheet` / `RosterEditSheet`, or `ProposalCard` inline edits.
 - **Flat vector icons & plain workspace copy**: `NotesPanel` (`notes-pin-toggle`, `.k-note-pin-badge`), `LessonPanel`, `MistakesPanel`, and `LessonCard` use flat SVG `<UiIcon />` glyphs with zero chrome emoji and never expose `$AWD` envvar paths.
+- **Synchronous double-submit lock**: `ShopSheet` (`runShopRpc`) and `ProposalCard` (`resolve`) guard against same-frame rapid double-clicks via synchronous refs (plus per-session `shopAction` & per-proposal `resolveProposal` single-flight guards in `client.ts`) so checkout, restock, and memory confirmation emit strictly one RPC without duplicate charges or error toasts.
 - Opening and dismissing `MobileDrawer` and mobile `Sheet` panels at `390×844` produce zero horizontal overflow and zero console/page errors.
 
 ## Source Anchors
@@ -50,6 +52,8 @@ watches:
 - `apps/client/src/features/files/FileBrowser.tsx`
 - `apps/client/src/features/notes/NotesPanel.tsx`
 - `apps/client/src/features/proposals/ProposalCard.tsx`
+- `apps/client/src/features/modes/trpg/ShopSheet.tsx`
+- `apps/client/src/lib/client.ts`
 - `apps/client/src/features/cards/kinds/LessonCard.tsx`
 - `apps/client/src/features/memory/MemoryPanel.tsx`
 - `e2e/hud-drawer-and-modals.spec.ts`

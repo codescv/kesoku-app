@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { setUiLanguage } from '@kesoku/ui';
 import { ModePanel, ShopSheet, extractInlineShopFollowups, isInlineShopQuestion } from '../../src/features/modes';
 import { SegmentList, type SegmentEnv } from '../../src/features/segments/SegmentRenderer';
@@ -311,6 +311,158 @@ describe('TRPG ShopSheet (per-actor restock, custom_req 2-way sync, cart conflic
     expect(screen.getByTestId('shop-cart-dock').textContent).toContain('购物车 (1)');
     expect((screen.getByTestId('shop-req-sh_w1') as HTMLInputElement).value).toBe('战后记得刻星星');
     expect((screen.getByTestId('shop-cart-quick-checkout') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('prevents same-frame double-submit on quick buy, restock, cart checkout, and cross-button races', async () => {
+    let resolveCheckout!: (v: ShopActionResult) => void;
+    let resolveRestock!: (v: ShopActionResult) => void;
+    let checkoutCalls = 0;
+    let restockCalls = 0;
+    const shopAction = vi.fn((req: ShopActionRequest): Promise<ShopActionResult> => {
+      if (req.action === 'checkout') {
+        checkoutCalls += 1;
+        return new Promise<ShopActionResult>((res) => {
+          resolveCheckout = res;
+        });
+      }
+      if (req.action === 'restock') {
+        restockCalls += 1;
+        return new Promise<ShopActionResult>((res) => {
+          resolveRestock = res;
+        });
+      }
+      return Promise.resolve({ ok: true, session_id: 'sess-trpg-1', action: req.action });
+    });
+    const sendText = vi.fn();
+    const onClose = vi.fn();
+    const ctx = makeCtx({ shopAction, sendText });
+    render(<ShopSheet open sessionId="sess-trpg-1" stateFiles={SAMPLE_STATE} ctx={ctx} onClose={onClose} />);
+
+    // 1. True same-frame clicks inside a single act() batch (DOM disabled is STILL false on the 2nd & 3rd click!)
+    const restockBtn = screen.getByTestId('shop-restock-btn') as HTMLButtonElement;
+    const buyBtn = screen.getByTestId('shop-buy-sh_w1') as HTMLButtonElement;
+    act(() => {
+      restockBtn.click();
+      expect(restockBtn.disabled).toBe(false);
+      expect(buyBtn.disabled).toBe(false);
+      restockBtn.click();
+      buyBtn.click();
+    });
+    expect(restockCalls).toBe(1);
+    expect(checkoutCalls).toBe(0);
+    expect(restockBtn.disabled).toBe(true);
+
+    // Resolve first restock -> lock releases cleanly
+    await act(async () => {
+      resolveRestock({
+        ok: true,
+        session_id: 'sess-trpg-1',
+        action: 'restock',
+        shop: SAMPLE_STATE['game/shop.json'] as Record<string, unknown>,
+      });
+    });
+    expect(restockBtn.disabled).toBe(false);
+
+    // 2. True same-frame double-click on Quick Buy (before DOM disabled flushes) -> strictly 1 checkout RPC
+    act(() => {
+      buyBtn.click();
+      expect(buyBtn.disabled).toBe(false);
+      buyBtn.click();
+    });
+    expect(checkoutCalls).toBe(1);
+    expect(buyBtn.disabled).toBe(true);
+
+    await act(async () => {
+      resolveCheckout({
+        ok: true,
+        session_id: 'sess-trpg-1',
+        action: 'checkout',
+        total_cost: 90,
+        gold_after: 210,
+        bought: [{ name: '扩音折扇', actor: '队友乙', custom_req: '' }],
+      });
+    });
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 3. True same-frame double-click on Cart quick checkout -> strictly 1 checkout RPC
+    fireEvent.click(screen.getByTestId('shop-cart-toggle-sh_a1'));
+    const cartQuickBtn = screen.getByTestId('shop-cart-quick-checkout') as HTMLButtonElement;
+    act(() => {
+      cartQuickBtn.click();
+      expect(cartQuickBtn.disabled).toBe(false);
+      cartQuickBtn.click();
+    });
+    expect(checkoutCalls).toBe(2);
+    expect(cartQuickBtn.disabled).toBe(true);
+
+    await act(async () => {
+      resolveCheckout({
+        ok: true,
+        session_id: 'sess-trpg-1',
+        action: 'checkout',
+        total_cost: 110,
+        gold_after: 100,
+        bought: [{ name: '反光防风斗篷', actor: '队长甲', custom_req: '' }],
+      });
+    });
+    expect(sendText).toHaveBeenCalledTimes(2);
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases synchronous lock on RPC failure and isolates in-flight requests across session switch', async () => {
+    let resolveSession1!: (v: ShopActionResult) => void;
+    let resolveSession2!: (v: ShopActionResult) => void;
+    let attempt = 0;
+    const shopAction = vi.fn((req: ShopActionRequest): Promise<ShopActionResult> => {
+      if (req.action === 'restock') {
+        attempt += 1;
+        if (attempt === 1) return Promise.reject(new Error('network blip'));
+        if (attempt === 2) {
+          return new Promise<ShopActionResult>((res) => {
+            resolveSession1 = res;
+          });
+        }
+        if (attempt === 3) {
+          return new Promise<ShopActionResult>((res) => {
+            resolveSession2 = res;
+          });
+        }
+      }
+      return Promise.resolve({ ok: true, session_id: 'sess-trpg-2', action: req.action });
+    });
+    const ctx = makeCtx({ shopAction });
+    const { rerender } = render(<ShopSheet open sessionId="sess-trpg-1" stateFiles={SAMPLE_STATE} ctx={ctx} onClose={vi.fn()} />);
+
+    // First restock fails -> lock releases and error banner appears
+    fireEvent.click(screen.getByTestId('shop-restock-btn'));
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('network blip');
+    });
+    expect((screen.getByTestId('shop-restock-btn') as HTMLButtonElement).disabled).toBe(false);
+
+    // Second restock stays in flight while switching to sess-trpg-2 -> new session is NOT locked
+    fireEvent.click(screen.getByTestId('shop-restock-btn'));
+    rerender(<ShopSheet open sessionId="sess-trpg-2" stateFiles={SAMPLE_STATE} ctx={ctx} onClose={vi.fn()} />);
+    expect((screen.getByTestId('shop-restock-btn') as HTMLButtonElement).disabled).toBe(false);
+
+    // Start sess-trpg-2 restock (keep it pending!)
+    fireEvent.click(screen.getByTestId('shop-restock-btn'));
+    expect(attempt).toBe(3);
+    expect((screen.getByTestId('shop-restock-btn') as HTMLButtonElement).disabled).toBe(true);
+
+    // Late resolution from sess-trpg-1 MUST NOT clear sess-trpg-2's active lock or toast!
+    await act(async () => {
+      resolveSession1({ ok: true, session_id: 'sess-trpg-1', action: 'restock', fallback_reason: 'stale' });
+    });
+    expect((screen.getByTestId('shop-restock-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect(ctx.toast).not.toHaveBeenCalled();
+
+    // Now finish sess-trpg-2 restock -> unlocks cleanly
+    await act(async () => {
+      resolveSession2({ ok: true, session_id: 'sess-trpg-2', action: 'restock' });
+    });
+    expect((screen.getByTestId('shop-restock-btn') as HTMLButtonElement).disabled).toBe(false);
   });
 });
 
