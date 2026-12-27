@@ -1,9 +1,12 @@
 package dev.kesoku.app;
 
+import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -11,6 +14,10 @@ import android.view.ActionMode;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.annotation.Nullable;
@@ -21,11 +28,17 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.ServerPath;
 import com.getcapacitor.WebViewListener;
 import dev.kesoku.app.ota.VibeOtaManager;
 import dev.kesoku.app.ota.VibeOtaWatchdog;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -48,6 +61,8 @@ public class MainActivity extends BridgeActivity {
     private float imeDp = 0f;
     private volatile boolean systemMenuSuppressed = false;
     private volatile boolean activityResumed = false;
+    @Nullable private volatile File activeOtaDir = null;
+    @Nullable private volatile KesokuFileAccessGuard.StorageRoots baseStorageRoots = null;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean otaReadyConfirmed = new AtomicBoolean(false);
     @Nullable private Runnable otaReadyCallback;
@@ -86,6 +101,9 @@ public class MainActivity extends BridgeActivity {
             )
         );
         // Local plugins must be registered before super.onCreate() builds the bridge.
+        // Lock Capacitor's built-in WebView plugin before JSExport so JS cannot retarget or
+        // persist server paths outside Kesoku's signed OTA flow.
+        registerPlugin(LockedWebViewPlugin.class);
         registerPlugin(KesokuSecureStorePlugin.class);
         registerPlugin(KesokuSelectionPlugin.class);
         registerPlugin(KesokuTtsPlugin.class);
@@ -97,6 +115,7 @@ public class MainActivity extends BridgeActivity {
         // recreate) before Capacitor mounts web root.
         VibeOtaManager.LaunchDecision otaLaunch =
             KesokuOtaRuntime.prepareLaunchOnce(getApplicationContext());
+        this.activeOtaDir = otaLaunch.otaDirectory;
         if (otaLaunch.otaDirectory != null) {
             bridgeBuilder.setServerPath(
                 new ServerPath(ServerPath.PathType.BASE_PATH, otaLaunch.otaDirectory.getAbsolutePath())
@@ -122,6 +141,9 @@ public class MainActivity extends BridgeActivity {
         }
 
         super.onCreate(savedInstanceState);
+
+        this.baseStorageRoots = captureBaseStorageRoots(getApplicationContext());
+        installGuardedServiceWorkerClient();
 
         if (otaLaunch.needsConfirmation && !otaReadyConfirmed.get()) {
             otaWatchdog.arm(initialWatchdogTimeoutMs);
@@ -215,6 +237,19 @@ public class MainActivity extends BridgeActivity {
             });
             WebView webView = getBridge().getWebView();
             if (webView != null) {
+                getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(
+                        WebView view,
+                        WebResourceRequest request
+                    ) {
+                        WebResourceResponse blocked = interceptDisallowedLocalRequest(request);
+                        if (blocked != null) {
+                            return blocked;
+                        }
+                        return super.shouldInterceptRequest(view, request);
+                    }
+                });
                 applyWebViewTypography(webView);
                 if (webView instanceof KesokuWebView) {
                     ((KesokuWebView) webView).setSystemMenuSuppressed(systemMenuSuppressed);
@@ -259,8 +294,10 @@ public class MainActivity extends BridgeActivity {
                 wv.clearCache(true);
             }
             if (rb.targetDirectory != null) {
+                this.activeOtaDir = rb.targetDirectory;
                 getBridge().setServerBasePath(rb.targetDirectory.getAbsolutePath());
             } else {
+                this.activeOtaDir = null;
                 getBridge().setServerAssetPath(Bridge.DEFAULT_WEB_ASSET_DIR);
             }
             if (rb.needsConfirmation) {
@@ -375,5 +412,85 @@ public class MainActivity extends BridgeActivity {
             safeTopDp, safeRightDp, safeBottomDp, safeLeftDp, imeDp
         );
         webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    @SuppressWarnings("deprecation")
+    private static KesokuFileAccessGuard.StorageRoots captureBaseStorageRoots(Context appCtx) {
+        return new KesokuFileAccessGuard.StorageRoots(
+            appCtx.getDataDir(),
+            appCtx.getFilesDir(),
+            appCtx.getCacheDir(),
+            appCtx.getExternalFilesDir(null),
+            appCtx.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+            appCtx.getExternalCacheDir(),
+            Environment.getExternalStorageDirectory(),
+            null
+        );
+    }
+
+    private KesokuFileAccessGuard.StorageRoots currentStorageRoots() {
+        KesokuFileAccessGuard.StorageRoots base = this.baseStorageRoots;
+        if (base == null) {
+            base = captureBaseStorageRoots(getApplicationContext());
+            this.baseStorageRoots = base;
+        }
+        return base.withActiveOtaDir(this.activeOtaDir);
+    }
+
+    /**
+     * Defense-in-depth ServiceWorkerController guard: blocks disallowed local requests with 403
+     * and never forwards ServiceWorker traffic to Capacitor's unguarded WebViewLocalServer.
+     */
+    private void installGuardedServiceWorkerClient() {
+        try {
+            ServiceWorkerController.getInstance().setServiceWorkerClient(
+                new ServiceWorkerClient() {
+                    @Nullable
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                        WebResourceResponse blocked = interceptDisallowedLocalRequest(request);
+                        if (blocked != null) {
+                            return blocked;
+                        }
+                        return null;
+                    }
+                }
+            );
+        } catch (Throwable ignored) {
+            // WebView provider without ServiceWorkerController support.
+        }
+    }
+
+    @Nullable
+    private WebResourceResponse interceptDisallowedLocalRequest(WebResourceRequest request) {
+        if (request == null || request.getUrl() == null) return null;
+        Uri url = request.getUrl();
+        String bridgeHost = getBridge() != null ? getBridge().getHost() : "localhost";
+        if (!KesokuFileAccessGuard.isAllowedWebViewRequest(
+            url.getScheme(),
+            url.getHost(),
+            url.getEncodedAuthority(),
+            url.getEncodedPath(),
+            url.getPath(),
+            bridgeHost,
+            getPackageName(),
+            currentStorageRoots()
+        )) {
+            return buildForbiddenResponse();
+        }
+        return null;
+    }
+
+    private static WebResourceResponse buildForbiddenResponse() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        return new WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            403,
+            "Forbidden",
+            headers,
+            new ByteArrayInputStream("Forbidden".getBytes(StandardCharsets.UTF_8))
+        );
     }
 }
