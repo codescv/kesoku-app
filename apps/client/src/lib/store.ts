@@ -160,6 +160,43 @@ export interface ComposerPick {
   focusTick?: number;
 }
 
+export interface ShopCartDraftEntry {
+  uid: string;
+  kind: 'shelf' | 'consumable' | 'evolve' | 'custom';
+  shelfItemId?: string;
+  actor: string;
+  slot: 'weapon' | 'armor' | 'accessory' | 'consumable';
+  name: string;
+  price: number;
+  custom_req: string;
+  mystery?: boolean;
+  hit?: number;
+  ac?: number;
+  dmg?: string;
+  fx?: string;
+  visual?: string;
+  on_miss?: { text: string; status?: string; hp?: number } | null;
+  on_crit?: { text: string; status?: string; hp?: number } | null;
+  on_hit?: { text: string; status?: string; hp?: number } | null;
+  on_dodge?: { text: string; status?: string; hp?: number } | null;
+  combo_gain?: string;
+  oldName?: string;
+}
+
+export interface ShopSessionDraft {
+  cart: ShopCartDraftEntry[];
+  cardBuyerById: Record<string, string>;
+  cardReqById: Record<string, string>;
+  cartNote: string;
+}
+
+export const EMPTY_SHOP_DRAFT: ShopSessionDraft = Object.freeze({
+  cart: [],
+  cardBuyerById: {},
+  cardReqById: {},
+  cartNote: '',
+});
+
 export interface KesokuState {
   conn: { status: SocketStatus; engineOnline: boolean; latencyMs: number | null; deviceId: string | null; retryInMs?: number; engineSince?: number };
   auth: 'unknown' | 'needed' | 'ok';
@@ -175,6 +212,7 @@ export interface KesokuState {
   lastSeq: Record<string, number>;
   headSeq: Record<string, number>;
   stateFiles: Record<string, Record<string, unknown>>;
+  shopDrafts: Record<string, ShopSessionDraft>;
   modePrefs: Record<string, Record<string, unknown>>;
   modeDefaults: Record<string, Record<string, unknown>>;
   engineDefaultModel: LlmOverride | null;
@@ -220,6 +258,8 @@ export interface KesokuState {
     composerPick: ComposerPick | null;
     /** Session whose Rules (`game/rules.json`) modal is open, or null. */
     houseRulesModal: { sessionId: string; focusRuleId?: string } | null;
+    /** Session whose TRPG Shop modal is open, or null. */
+    shopModal: { sessionId: string } | null;
   };
   toasts: Toast[];
 }
@@ -253,6 +293,7 @@ export function initialState(): KesokuState {
     lastSeq: {},
     headSeq: {},
     stateFiles: {},
+    shopDrafts: {},
     modePrefs: {},
     modeDefaults: {},
     engineDefaultModel: null,
@@ -275,7 +316,7 @@ export function initialState(): KesokuState {
     avatarJobs: {},
     searchHits: [],
     settings: { ...DEFAULT_SETTINGS },
-    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerAction: null, composerQuote: null, composerPick: null, houseRulesModal: null },
+    ui: { drawerOpen: false, launchpad: true, inspector: null, screen: 'chat', toolReturnScreen: 'chat', stageView: 'stage', roleFilter: null, draftRole: null, draftModel: null, pendingMode: null, composerInsert: null, composerAction: null, composerQuote: null, composerPick: null, houseRulesModal: null, shopModal: null },
     toasts: [],
   };
 }
@@ -457,12 +498,15 @@ export const actions = {
     set((s) => {
       const sessions = { ...s.sessions };
       delete sessions[id];
+      const shopDrafts = { ...s.shopDrafts };
+      delete shopDrafts[id];
       const clearPick = s.ui.composerPick?.sessionId === id;
       const clearAction = s.ui.composerAction?.sessionId === id;
       const clearInsert = s.ui.composerInsert?.sessionId === id;
       const clearRules = s.ui.houseRulesModal?.sessionId === id;
+      const clearShop = s.ui.shopModal?.sessionId === id;
       const uiPatch =
-        clearPick || clearAction || clearInsert || clearRules
+        clearPick || clearAction || clearInsert || clearRules || clearShop
           ? {
               ui: {
                 ...s.ui,
@@ -470,11 +514,13 @@ export const actions = {
                 ...(clearAction ? { composerAction: null } : {}),
                 ...(clearInsert ? { composerInsert: null } : {}),
                 ...(clearRules ? { houseRulesModal: null } : {}),
+                ...(clearShop ? { shopModal: null } : {}),
               },
             }
           : {};
       return {
         sessions,
+        shopDrafts,
         currentSessionId: s.currentSessionId === id ? null : s.currentSessionId,
         ...uiPatch,
       };
@@ -996,6 +1042,31 @@ export const actions = {
         files['game/party.json'] = { ...(party ?? {}), gold };
       }
       return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
+    });
+  },
+  /** Patch `stateFiles[sid]['game/shop.json']` immediately after `shop.action.result` lands. */
+  setShopState(sessionId: string, shopData: Record<string, unknown>) {
+    set((s) => {
+      const files = { ...(s.stateFiles[sessionId] ?? {}) };
+      files['game/shop.json'] = { ...shopData };
+      return { stateFiles: { ...s.stateFiles, [sessionId]: files } };
+    });
+  },
+  /** Update per-session TRPG Shop cart & requirement drafts (survives closing ShopSheet during combat). */
+  updateShopDraft(sessionId: string, updater: (prev: ShopSessionDraft) => ShopSessionDraft) {
+    set((s) => {
+      const prev = s.shopDrafts[sessionId] ?? EMPTY_SHOP_DRAFT;
+      const next = updater(prev);
+      if (next === prev) return s;
+      return { shopDrafts: { ...s.shopDrafts, [sessionId]: next } };
+    });
+  },
+  clearShopDraft(sessionId: string) {
+    set((s) => {
+      if (!(sessionId in s.shopDrafts)) return s;
+      const shopDrafts = { ...s.shopDrafts };
+      delete shopDrafts[sessionId];
+      return { shopDrafts };
     });
   },
   /** Patch `stateFiles[sid]['game/rules.json']` immediately after `rules.update.result` lands. */

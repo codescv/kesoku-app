@@ -36,14 +36,14 @@ import { createFrameBatcher } from '../features/stream/previewBuffer';
 import { KesokuSocket, RpcError, type SocketStatus } from './ws';
 import { actions, getState, useStore } from './store';
 import type { ChatItem } from './types';
-import type { MediaRef, PartyUpdatePatch, ResolveMediaOptions, RosterUpdatePatch } from '../features/cards/types';
+import type { MediaRef, PartyUpdatePatch, ResolveMediaOptions, RosterUpdatePatch, ShopActionRequest } from '../features/cards/types';
 import { translatorStartPrefs } from './translatorPrefs';
 import { clampChoiceForWire, formatChoiceText, formatPickedMessage, type PickChoiceInput } from './pick';
 import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.93';
+export const APP_VERSION = '0.1.94';
 
 type Payload = Record<string, unknown>;
 
@@ -761,6 +761,30 @@ export const kesoku = {
     const currency = (res as { currency?: unknown } | undefined)?.currency;
     if (typeof res?.gold_total === 'number' && Number.isFinite(res.gold_total) && (currency === undefined || currency === 'gold')) {
       actions.setPartyGold(sessionId, res.gold_total);
+    }
+    return res;
+  },
+
+  async shopAction(
+    sessionId: string,
+    req: ShopActionRequest,
+  ): Promise<EngineToClientPayload<'shop.action.result'>> {
+    const res = await kesoku.rpc<EngineToClientPayload<'shop.action.result'>>(
+      'shop.action',
+      { session_id: sessionId, ...req } as unknown as Payload,
+      { session_id: sessionId, timeoutMs: 55_000 },
+    );
+    if (res?.shop && typeof res.shop === 'object') {
+      actions.setShopState(sessionId, res.shop);
+    }
+    const nextGold =
+      typeof res?.gold_after === 'number' && Number.isFinite(res.gold_after)
+        ? res.gold_after
+        : typeof res?.gold === 'number' && Number.isFinite(res.gold)
+          ? res.gold
+          : null;
+    if (nextGold !== null) {
+      actions.setPartyGold(sessionId, nextGold);
     }
     return res;
   },

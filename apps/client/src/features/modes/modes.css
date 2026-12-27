@@ -627,6 +627,7 @@
 .km-fighter.is-enemy { border-color: var(--danger-border); background: var(--danger-soft); }
 .km-fighter-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 16px; }
 .km-form-badge { font-weight: 800; }
+.km-form-turns { font-variant-numeric: tabular-nums; font-weight: 800; }
 .km-form-strip { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; padding: 4px 8px; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--accent-border); font-size: 12.5px; line-height: 1.45; min-width: 0; }
 .km-form-range { flex-shrink: 0; font-size: 11px; }
 .km-form-text { min-width: 0; color: var(--ink); font-weight: 700; overflow-wrap: anywhere; }
@@ -647,6 +648,14 @@
 .km-equip-bonus { color: var(--ink-2); font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .km-equip-tags { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .km-equip-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.km-equip-req {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .km-bond { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .km-bond b { min-width: 0; overflow-wrap: anywhere; }
 .km-bond-goal { min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -700,7 +709,17 @@
 
 .km-party-head-actions { display: inline-flex; align-items: center; gap: 6px; }
 .km-party-slots { font-variant-numeric: tabular-nums; font-weight: 800; }
-.km-party-manage-btn { display: inline-flex; align-items: center; gap: 4px; }
+.km-party-manage-btn,
+.km-party-shop-btn { display: inline-flex; align-items: center; gap: 4px; }
+.km-party-shop-btn {
+  border-color: color-mix(in srgb, var(--m-trpg, var(--accent)) 45%, var(--line));
+  background: color-mix(in srgb, var(--m-trpg, var(--accent)) 10%, var(--card));
+  color: var(--ink);
+}
+.km-party-shop-btn:hover {
+  border-color: var(--m-trpg, var(--accent));
+  background: color-mix(in srgb, var(--m-trpg, var(--accent)) 18%, var(--card));
+}
 .km-fighter-actions {
   display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap;
   padding-top: 2px;

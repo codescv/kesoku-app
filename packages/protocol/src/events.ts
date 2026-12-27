@@ -148,6 +148,35 @@ export const ClientToEngine = {
     .refine((v) => v.action === 'swap' || v.replace_member === undefined, {
       message: 'replace_member is only valid for swap',
     }),
+  'shop.action': z
+    .object({
+      session_id: sid,
+      action: z.enum(['show', 'restock', 'twist', 'reveal', 'idea', 'evolve_preview', 'checkout']),
+      actor: z.string().max(120).optional(),
+      vibe: z.enum(['random', 'plot', 'roast', 'mascot', 'epic']).optional(),
+      wish: z.string().max(160).optional(),
+      mode: z.enum(['ai', 'local']).optional(),
+      include_mystery: z.boolean().optional(),
+      item_id: z.string().max(64).optional(),
+      direction: z.enum(['wilder', 'plot', 'epic', 'persona']).optional(),
+      slot: z.enum(['weapon', 'armor', 'accessory']).optional(),
+      seed: z.string().max(80).optional(),
+      avoid: z.string().max(400).optional(),
+      items: z.array(z.record(z.unknown())).min(1).max(16).optional(),
+      note: z.string().max(400).optional(),
+    })
+    .superRefine((val, ctx) => {
+      if ((val.action === 'twist' || val.action === 'reveal') && !val.item_id?.trim()) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['item_id'], message: 'item_id is required' });
+      }
+      if (val.action === 'evolve_preview') {
+        if (!val.actor?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['actor'], message: 'actor is required' });
+        if (!val.slot) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['slot'], message: 'slot is required' });
+      }
+      if (val.action === 'checkout' && (!val.items || val.items.length === 0)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['items'], message: 'items are required for checkout' });
+      }
+    }),
   'rules.update': z
     .object({
       session_id: sid,
@@ -504,6 +533,24 @@ export const EngineToClient = {
       sold_items: z.array(PartySoldItemSchema).optional(),
       gold_gained: z.number().int().nonnegative().optional(),
       gold_total: z.number().int().nullable().optional(),
+    })
+    .passthrough(),
+  'shop.action.result': z
+    .object({
+      ok: z.literal(true),
+      session_id: z.string(),
+      action: z.enum(['show', 'restock', 'twist', 'reveal', 'idea', 'evolve_preview', 'checkout']),
+      shop: z.record(z.unknown()).optional(),
+      item: z.record(z.unknown()).optional(),
+      idea: z.record(z.unknown()).optional(),
+      preview: z.record(z.unknown()).optional(),
+      bought: z.array(z.record(z.unknown())).optional(),
+      total_cost: z.number().int().nonnegative().optional(),
+      gold: z.number().int().nonnegative().optional(),
+      gold_after: z.number().int().nonnegative().optional(),
+      summary: z.string().optional(),
+      source: z.string().optional(),
+      fallback_reason: z.string().optional(),
     })
     .passthrough(),
   'rules.update.result': z

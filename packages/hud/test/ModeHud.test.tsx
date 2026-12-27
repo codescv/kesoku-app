@@ -211,6 +211,29 @@ describe('ModeHud', () => {
     expect(container.querySelectorAll('.k-hud-row')).toHaveLength(1);
   });
 
+  it('trpg: renders shop button with unsold shelf count badge when onOpenShop is provided', () => {
+    const onOpenShop = vi.fn();
+    setup(
+      'trpg',
+      {
+        ...TRPG_FILES,
+        'game/shop.json': {
+          shelf: [
+            { id: 's1', name: 'A', sold: false },
+            { id: 's2', name: 'B', sold: true },
+            { id: 's3', name: 'C', sold: false },
+          ],
+        },
+      },
+      { onOpenShop },
+    );
+    const shopBtn = screen.getByTestId('trpg-shop-btn');
+    expect(shopBtn.textContent).toContain('商店');
+    expect(shopBtn.textContent).toContain('2');
+    fireEvent.click(shopBtn);
+    expect(onOpenShop).toHaveBeenCalledTimes(1);
+  });
+
   it('pokemon_assistant: version switch and pinned chip', () => {
     const { onPrefsChange, onOpenPanel } = setup('pokemon_assistant', {
       'game/pokemon.json': { game_version: 'za', pinned_context: '快龙' },

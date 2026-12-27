@@ -94,6 +94,14 @@ button.k-hud-chip:hover { filter: brightness(0.97); }
 .k-hud-world .k-icon, .k-hud-world svg { flex-shrink: 0; }
 .k-hud-party-btn { flex: 0 0 auto; gap: 4px; }
 .k-hud-party-btn .k-hud-party-label { white-space: nowrap; }
+.k-hud-shop-btn { flex: 0 0 auto; gap: 4px; }
+.k-hud-shop-btn .k-hud-shop-label { white-space: nowrap; }
+.k-hud-shop-cnt {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 16px; padding: 0 5px; border-radius: 999px;
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn); font: 800 11px/1.3 var(--font-sans);
+}
 .k-hud-party-enemy {
   display: inline-flex; align-items: center; gap: 2px; margin-left: 2px; padding: 1px 5px; border-radius: 999px;
   background: var(--danger-soft); border: 1px solid var(--danger-border); color: var(--danger); font: 800 11.5px/1.2 var(--font-sans);

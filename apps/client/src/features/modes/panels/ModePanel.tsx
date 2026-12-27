@@ -898,6 +898,9 @@ function RosterPanel({
           const base = obj(m.base_appearance);
           const transformedObj = obj(m.transformed_appearance);
           const isTransformed = str(m.form_state).toLowerCase() === 'transformed';
+          const tfPermanent = transformedObj.permanent === true;
+          const tfRemRaw = num(transformedObj.remaining_turns);
+          const tfRemaining = isTransformed && !tfPermanent && tfRemRaw !== null && tfRemRaw > 0 ? Math.floor(tfRemRaw) : null;
           const isFusion = m.fusion === true;
           const ref = pick(m, 'ref') || pick(base, 'ref') || pick(m, 'visual_ref');
           const avatarRev = ref ? charRevByRef.get(ref.trim().toLowerCase()) : undefined;
@@ -916,6 +919,11 @@ function RosterPanel({
                     {actor && <span className="km-roster-actor">· {actor}</span>}
                     {isFusion && <span className="kc-badge kc-badge-accent">{t('panel.rosterFusionBadge')}</span>}
                     {isTransformed && <span className="kc-badge kc-badge-accent">{t('panel.rosterTransformedBadge')}</span>}
+                    {tfRemaining !== null && (
+                      <span className={'kc-badge km-form-turns ' + (tfRemaining <= 1 ? 'kc-badge-warn' : 'kc-badge-tag')}>
+                        {tfRemaining <= 1 ? t('panel.formTurnsLast') : t('panel.formTurnsLeft', { n: tfRemaining })}
+                      </span>
+                    )}
                     {role && <span className="kc-badge kc-badge-warn">{role}</span>}
                   </div>
                   {!readOnly && (
@@ -1146,6 +1154,8 @@ export interface EquipRow {
   exclusive: boolean;
   /** Trigger affixes: on-miss / on-crit text and combo-gauge gain. */
   tags: EquipTag[];
+  /** Player's per-item custom requirement from the shop / forge (omitted when empty). */
+  customReq?: string;
 }
 
 const COMBO_GAIN_KEYS: Record<string, MessageKey> = { hit: 'trpg.comboGain.hit', crit: 'trpg.comboGain.crit' };
@@ -1190,7 +1200,8 @@ export function equipRows(equip: unknown): EquipRow[] {
         dmg ? `${tGlobal('trpg.attr.dmg')}${dmg}` : '',
         fx,
       ].filter(Boolean);
-      rows.push({ slot: label, name, bonuses, exclusive: it.exclusive === true, tags: equipTags(it) });
+      const customReq = pick(it, 'custom_req');
+      rows.push({ slot: label, name, bonuses, exclusive: it.exclusive === true, tags: equipTags(it), ...(customReq ? { customReq } : {}) });
     } else {
       const name = str(it);
       if (name) rows.push({ slot: label, name, bonuses: [], exclusive: false, tags: [] });
@@ -1253,6 +1264,12 @@ export interface FormInfo {
   appearance: string;
   /** Clipped appearance snippet for compact display when `passive` is absent. */
   appearanceSnippet: string;
+  /** Remaining duration turns before auto-reverting to base form (omitted when permanent or untracked). */
+  remainingTurns?: number;
+  /** Initial duration turns configured for this transformation (omitted when untracked). */
+  durationTurns?: number;
+  /** True when explicitly marked `--permanent` (omitted otherwise). */
+  permanent?: boolean;
   /** Registered form keys saved in `form_skills` (shown when untransformed). */
   availableForms: string[];
 }
@@ -1271,6 +1288,11 @@ export function formInfo(rec: unknown): FormInfo | null {
     const rawRange = pick(kit, 'range');
     const rangeKey = FORM_RANGE_KEYS[rawRange.toLowerCase()];
     const range = rangeKey ? tGlobal(rangeKey) : rawRange;
+    const permanent = isObj(tf) && tf.permanent === true;
+    const rawRem = isObj(tf) ? num(tf.remaining_turns) : null;
+    const rawDur = isObj(tf) ? num(tf.duration_turns) : null;
+    const remainingTurns = !permanent && rawRem !== null && rawRem > 0 ? Math.floor(rawRem) : undefined;
+    const durationTurns = !permanent && rawDur !== null && rawDur > 0 ? Math.floor(rawDur) : undefined;
     return {
       transformed: true,
       badge: kitKey || tfKey || tGlobal('panel.transformed'),
@@ -1279,6 +1301,9 @@ export function formInfo(rec: unknown): FormInfo | null {
       passive,
       appearance,
       appearanceSnippet: appearance ? clipText(appearance) : '',
+      ...(remainingTurns !== undefined ? { remainingTurns } : {}),
+      ...(durationTurns !== undefined ? { durationTurns } : {}),
+      ...(permanent ? { permanent: true } : {}),
       availableForms: [],
     };
   }
@@ -1522,6 +1547,11 @@ function Fighter({
             🔮 {form.badge}
           </span>
         )}
+        {form?.transformed && !form.permanent && form.remainingTurns !== undefined && (
+          <span className={'kc-badge km-form-turns ' + (form.remainingTurns <= 1 ? 'kc-badge-warn' : 'kc-badge-tag')}>
+            {form.remainingTurns <= 1 ? t('panel.formTurnsLast') : t('panel.formTurnsLeft', { n: form.remainingTurns })}
+          </span>
+        )}
         {status.map((s) => (
           <span key={s} className="kc-badge kc-badge-warn">
             {s}
@@ -1642,6 +1672,11 @@ function Fighter({
                       </span>
                     );
                   })}
+                </span>
+              )}
+              {e.customReq && (
+                <span className="km-equip-req" title={e.customReq}>
+                  {t('panel.equipCustomReq', { req: e.customReq })}
                 </span>
               )}
             </li>
@@ -2418,19 +2453,34 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
     return null;
   };
 
-  const headerBadge = canManage ? (
+  const canOpenShop = !readOnly && Boolean(ctx.openShop) && allMembers.length > 0;
+  const headerBadge = canManage || canOpenShop ? (
     <div className="km-party-head-actions">
-      <span className="kc-badge kc-badge-tag km-party-slots" aria-label={t('panel.partySlotsAria', { count: combatCount, max: MAX_COMBATANTS })}>
-        {combatCount}/{MAX_COMBATANTS}
-      </span>
-      <button
-        type="button"
-        className="km-roster-edit-btn km-party-manage-btn"
-        disabled={busy}
-        onClick={() => openManageSheet()}
-      >
-        <UiIcon name="swap" size={13} /> {t('panel.partySwapBtn')}
-      </button>
+      {canOpenShop && (
+        <button
+          type="button"
+          className="km-roster-edit-btn km-party-shop-btn"
+          title={t('hud.shopBtnTitle')}
+          onClick={() => ctx.openShop?.()}
+        >
+          <UiIcon name="store" size={13} /> {t('hud.shopBtn')}
+        </button>
+      )}
+      {canManage && (
+        <>
+          <span className="kc-badge kc-badge-tag km-party-slots" aria-label={t('panel.partySlotsAria', { count: combatCount, max: MAX_COMBATANTS })}>
+            {combatCount}/{MAX_COMBATANTS}
+          </span>
+          <button
+            type="button"
+            className="km-roster-edit-btn km-party-manage-btn"
+            disabled={busy}
+            onClick={() => openManageSheet()}
+          >
+            <UiIcon name="swap" size={13} /> {t('panel.partySwapBtn')}
+          </button>
+        </>
+      )}
     </div>
   ) : undefined;
 

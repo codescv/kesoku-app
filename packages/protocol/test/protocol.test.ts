@@ -767,4 +767,48 @@ describe('session rules frames (rules.update)', () => {
     });
     expect(resNullSimilar?.ok).toBe(true);
   });
+
+  it('validates shop.action and shop.action.result payloads', () => {
+    expect(validatePayload(ClientToEngine, 'shop.action', { session_id: 's1', action: 'show' })?.ok).toBe(true);
+    expect(
+      validatePayload(ClientToEngine, 'shop.action', {
+        session_id: 's1',
+        action: 'restock',
+        actor: '队长甲',
+        vibe: 'roast',
+        wish: '黑金斗篷',
+        mode: 'ai',
+        include_mystery: true,
+      })?.ok,
+    ).toBe(true);
+    // twist / reveal require item_id
+    expect(validatePayload(ClientToEngine, 'shop.action', { session_id: 's1', action: 'twist' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'shop.action', { session_id: 's1', action: 'twist', item_id: 'sh_1' })?.ok).toBe(true);
+    expect(validatePayload(ClientToEngine, 'shop.action', { session_id: 's1', action: 'reveal' })?.ok).toBe(false);
+    // evolve_preview requires actor + slot
+    expect(validatePayload(ClientToEngine, 'shop.action', { session_id: 's1', action: 'evolve_preview', actor: '队长甲' })?.ok).toBe(false);
+    expect(
+      validatePayload(ClientToEngine, 'shop.action', { session_id: 's1', action: 'evolve_preview', actor: '队长甲', slot: 'weapon' })?.ok,
+    ).toBe(true);
+    // checkout requires non-empty items
+    expect(validatePayload(ClientToEngine, 'shop.action', { session_id: 's1', action: 'checkout' })?.ok).toBe(false);
+    expect(
+      validatePayload(ClientToEngine, 'shop.action', {
+        session_id: 's1',
+        action: 'checkout',
+        items: [{ kind: 'shelf', shelf_item_id: 'sh_1', actor: '队长甲', custom_req: '加星星贴纸' }],
+        note: '顺便打听传闻',
+      })?.ok,
+    ).toBe(true);
+    expect(
+      validatePayload(EngineToClient, 'shop.action.result', {
+        ok: true,
+        session_id: 's1',
+        action: 'checkout',
+        total_cost: 120,
+        gold_after: 380,
+        bought: [{ name: '测试长刃', actor: '队长甲' }],
+      })?.ok,
+    ).toBe(true);
+  });
 });

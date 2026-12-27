@@ -27,6 +27,8 @@ export function makeCardContext(sessionId: string, messageId: string, modeId: st
     updateRoster: (patch) => kesoku.updateRoster(sessionId, patch),
     deleteRoster: (key) => kesoku.deleteRoster(sessionId, key),
     updateParty: (patch) => kesoku.updateParty(sessionId, patch),
+    shopAction: (req) => kesoku.shopAction(sessionId, req),
+    openShop: () => actions.setUi({ shopModal: { sessionId } }),
     speak: (text, lang) => {
       // Only ever invoked from a user tap (▶ 朗读).
       if (useStore.getState().settings.ttsEngine === 'server') {

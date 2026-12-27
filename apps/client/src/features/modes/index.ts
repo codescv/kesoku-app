@@ -7,3 +7,5 @@ export { GalgameStage, classifyCgOrientation, latestCg, latestLine, latestTurn, 
 export type { CgOrientation, GalgameStageProps } from './galgame/GalgameStage';
 export { ModePanel, mistakeItems } from './panels/ModePanel';
 export type { ModePanelKind, ModePanelProps } from './panels/ModePanel';
+export { ShopSheet } from './trpg/ShopSheet';
+export type { ShopSheetProps } from './trpg/ShopSheet';

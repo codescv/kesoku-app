@@ -1,5 +1,8 @@
-import type { LexToken, ModeId, RegisteredCharacter } from '@kesoku/protocol';
+import type { ClientToEnginePayload, EngineToClientPayload, LexToken, ModeId, RegisteredCharacter } from '@kesoku/protocol';
 import type { ReactNode } from 'react';
+
+export type ShopActionRequest = Omit<ClientToEnginePayload<'shop.action'>, 'session_id'>;
+export type ShopActionResult = EngineToClientPayload<'shop.action.result'>;
 
 export interface RosterUpdatePatch {
   key: string;
@@ -83,6 +86,10 @@ export interface CardContext {
   deleteRoster?: (key: string) => Promise<unknown>;
   /** Deploy, bench, swap, or dismiss teammates in the current session's party (`party.update`); resolves to the result payload. */
   updateParty?: (patch: PartyUpdatePatch) => Promise<unknown>;
+  /** Execute a TRPG Shop action (`shop.action`) against the current session. */
+  shopAction?: (req: ShopActionRequest) => Promise<ShopActionResult>;
+  /** Open the TRPG Shop modal for the current session. */
+  openShop?: () => void;
   /** Native / browser TTS — only call from a user tap. */
   speak: (text: string, lang: string) => void;
   copy: (text: string) => void;

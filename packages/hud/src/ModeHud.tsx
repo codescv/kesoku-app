@@ -27,6 +27,8 @@ export interface ModeHudProps {
   onPolicyChange(p: MemoryPolicy): void;
   onPrefsChange(prefs: Record<string, unknown>): void;
   onOpenPanel(panel: HudPanel): void;
+  /** Open the TRPG mobile-first Shop sheet / modal. */
+  onOpenShop?: () => void;
   /**
    * True when the desktop right sidebar (context inspector) is visible and already shows the full
    * mode panel (e.g. TRPG party HP / equipment) — the HUD then omits redundant entry points.
@@ -687,15 +689,21 @@ export function trpgPhase(stateFiles: Record<string, unknown> | undefined): stri
   return (label(slot(inst, 'phase')) ?? '').trim().toLowerCase();
 }
 
-function TrpgHud({ stateFiles, badge, onOpenPanel, instance, inspectorVisible }: HudCtx) {
+function TrpgHud({ stateFiles, badge, onOpenPanel, onOpenShop, instance, inspectorVisible }: HudCtx) {
   const tr = useT();
   const world = label(slot(instance, 'world'));
   const scenario = label(slot(instance, 'scenario')) ?? label(slot(instance, 'chapter'));
   const phase = (label(slot(instance, 'phase')) ?? '').trim().toLowerCase();
   const inCamp = phase === 'camp';
   const party = file(stateFiles, 'game/party.json');
+  const shop = file(stateFiles, 'game/shop.json');
+  const shelfAvail = arr(shop?.shelf).filter((x) => {
+    const o = obj(x);
+    return o && o.sold !== true;
+  }).length;
   const { members, enemies } = squad(party);
   const showEnemies = !inCamp && enemies.length > 0;
+  const showShop = Boolean(onOpenShop) && (members.length > 0 || (phase !== '' && phase !== 'setup'));
   const gauge = comboGauge(party);
   const readyCount = partyCombos(party).filter((c) => c.state === 'ready').length;
   // Always one compact row: no live HP strip. Full HP / stats / equipment live in the party panel —
@@ -706,6 +714,13 @@ function TrpgHud({ stateFiles, badge, onOpenPanel, instance, inspectorVisible }:
         <Chip tone="mode" className="k-hud-world" title={[world, scenario].filter(Boolean).join(' · ')}>
           <ModeIcon mode="trpg" size={16} styleVariant="line" color="currentColor" />
           <span className="k-hud-ellipsis">{[world, scenario].filter(Boolean).join(' · ')}</span>
+        </Chip>
+      )}
+      {showShop && (
+        <Chip tone="warn" className="k-hud-shop-btn" onClick={onOpenShop} title={tr('hud.shopBtnTitle')} testId="trpg-shop-btn">
+          <UiIcon name="store" size={14} />
+          <span className="k-hud-shop-label">{tr('hud.shopBtn')}</span>
+          {shelfAvail > 0 && <span className="k-hud-shop-cnt k-hud-num">{shelfAvail}</span>}
         </Chip>
       )}
       {!inspectorVisible && (

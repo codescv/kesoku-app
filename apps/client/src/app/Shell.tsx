@@ -28,7 +28,7 @@ import { NotesPanel } from '../features/notes/NotesPanel';
 import { HouseRulesModal, HouseRulesSection } from '../features/rules';
 import { SettingsScreen } from '../features/settings/SettingsScreen';
 import { LexCard } from '../features/segments/BilingualCard';
-import { GalgameStage, ModePanel, PeekSheet } from '../features/modes';
+import { GalgameStage, ModePanel, PeekSheet, ShopSheet } from '../features/modes';
 import { PersonaStudio } from '../features/persona';
 import { fallbackRoleId, roleFallbackName, roleShortName } from '../features/persona/model';
 import { FileBrowser } from '../features/files/FileBrowser';
@@ -756,14 +756,18 @@ export function Shell() {
     actions.setUi({ inspector: null });
   }, [modeId, sid]);
 
-  // Close Rules modal when the active session switches to a different session.
+  // Close Rules & Shop modals when the active session switches to a different session.
   const prevSidRef = useRef(sid);
   useEffect(() => {
     if (prevSidRef.current === sid) return;
     prevSidRef.current = sid;
     const curModal = useStore.getState().ui.houseRulesModal;
-    if (curModal && curModal.sessionId !== sid) {
-      actions.setUi({ houseRulesModal: null });
+    const curShop = useStore.getState().ui.shopModal;
+    if ((curModal && curModal.sessionId !== sid) || (curShop && curShop.sessionId !== sid)) {
+      actions.setUi({
+        ...(curModal && curModal.sessionId !== sid ? { houseRulesModal: null } : {}),
+        ...(curShop && curShop.sessionId !== sid ? { shopModal: null } : {}),
+      });
     }
   }, [sid]);
 
@@ -873,6 +877,7 @@ export function Shell() {
                   void kesoku.setModePrefs(sid, prefs);
                 }}
                 onOpenPanel={openPanel}
+                onOpenShop={modeId === 'trpg' && !sessionReadOnly ? () => actions.setUi({ shopModal: { sessionId: sid } }) : undefined}
                 inspectorVisible={desktop}
               />
             </div>
@@ -928,7 +933,25 @@ export function Shell() {
   const modalFallbackMode = normalizeModeId(modalSession?.mode_id) ?? 'chat';
   const modalModeId: ModeId = modalForeign ? 'chat' : modalActive.modeId !== 'chat' || modalHasGames ? modalActive.modeId : modalFallbackMode;
 
-  const hasActiveOverlay = Boolean(panelSheet || ui.houseRulesModal || hasOverlay);
+  const shopSessionId = ui.shopModal?.sessionId ?? null;
+  const shopSession = useStore((s) => (shopSessionId ? s.sessions[shopSessionId] : undefined));
+  const shopOrigin = useStore((s) =>
+    shopSessionId
+      ? (s.origin[shopSessionId] ?? s.sessions[shopSessionId]?.origin_channel ?? s.sessions[shopSessionId]?.chatbot_id)
+      : undefined,
+  );
+  const shopTakenOver = useStore((s) =>
+    shopSessionId ? (s.takenOver[shopSessionId] ?? Boolean(s.sessions[shopSessionId]?.app_bound)) : false,
+  );
+  const shopStateFiles = useStore((s) => (shopSessionId ? s.stateFiles[shopSessionId] : undefined)) ?? EMPTY;
+  const shopForeign = !!shopOrigin && shopOrigin !== 'app' && (shopSession?.chatbot_id ?? 'app') !== 'app';
+  const shopReadOnly = shopForeign && !shopTakenOver;
+  const shopCtx = useMemo(
+    () => (shopSessionId ? makeCardContext(shopSessionId, '', 'trpg') : null),
+    [shopSessionId],
+  );
+
+  const hasActiveOverlay = Boolean(panelSheet || ui.houseRulesModal || ui.shopModal || hasOverlay);
 
   return (
     <div ref={shellRef} className={'k-shell' + (desktop ? ' is-desktop' : tablet ? ' is-tablet' : ' is-mobile') + (meta.dark && modeId !== 'chat' ? ' is-mode-dark' : '')} data-mode={modeId}>
@@ -989,6 +1012,16 @@ export function Shell() {
         readOnly={modalReadOnly}
         onClose={() => actions.setUi({ houseRulesModal: null })}
       />
+      {shopCtx && (
+        <ShopSheet
+          open={Boolean(shopSessionId)}
+          sessionId={shopSessionId}
+          stateFiles={shopStateFiles}
+          ctx={shopCtx}
+          readOnly={shopReadOnly}
+          onClose={() => actions.setUi({ shopModal: null })}
+        />
+      )}
       <Overlays sessionId={sid} modeId={modeId} />
       <Toasts />
     </div>
