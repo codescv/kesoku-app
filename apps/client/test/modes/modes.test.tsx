@@ -483,22 +483,29 @@ describe('ModePanel', () => {
       bonuses: ['命中+1', '伤害1d10+2', '特效'],
       exclusive: true,
       tags: [
-        { kind: 'miss', text: '打空词条' },
-        { kind: 'crit', text: '暴击词条' },
+        { kind: 'miss', text: '打空词条', effect: '自身 受制(1轮)', flavorOnly: false },
+        { kind: 'crit', text: '暴击词条', effect: '敌 失衡', flavorOnly: false },
         { kind: 'combo', text: '暴击+1格' },
       ],
     });
-    expect(rows[1]).toMatchObject({ exclusive: false, tags: [{ kind: 'miss', text: '旧版打空' }, { kind: 'crit', text: '旧版暴击' }, { kind: 'combo', text: '命中+1格' }] });
+    expect(rows[1]).toMatchObject({
+      exclusive: false,
+      tags: [
+        { kind: 'miss', text: '旧版打空', effect: '仅演出', flavorOnly: true },
+        { kind: 'crit', text: '旧版暴击', effect: '仅演出', flavorOnly: true },
+        { kind: 'combo', text: '命中+1格' },
+      ],
+    });
     expect(rows[2]).toMatchObject({ exclusive: false, tags: [] });
     // Legacy plain-string slot.
     expect(equipRows({ weapon: '木刀' })).toEqual([{ slot: '武器', name: '木刀', bonuses: [], exclusive: false, tags: [] }]);
     // Reactive hit/dodge triggers and cover/redirect damage-sharing tags.
     const shareRows = equipRows({
-      armor: { name: '甩锅风衣', ac: 2, on_hit: { text: '反震' }, on_dodge: { text: '借势' }, cover: '队友甲', redirect: '队友乙' },
+      armor: { name: '甩锅风衣', ac: 2, on_hit: { text: '反震', status: 'staggered', hp: 3 }, on_dodge: { text: '借势', status: 'buffed' }, cover: '队友甲', redirect: '队友乙' },
     });
     expect(shareRows[0]?.tags).toEqual([
-      { kind: 'hit', text: '反震' },
-      { kind: 'dodge', text: '借势' },
+      { kind: 'hit', text: '反震', effect: '攻击者 失衡 · 自身 HP+3', flavorOnly: false },
+      { kind: 'dodge', text: '借势', effect: '自身 战意(1轮)', flavorOnly: false },
       { kind: 'cover', text: '队友甲' },
       { kind: 'redirect', text: '队友乙' },
     ]);
@@ -555,11 +562,11 @@ describe('ModePanel', () => {
     const equip = within(screen.getAllByRole('list', { name: '装备' })[0]!);
     expect(equip.getByText('★武器甲')).toBeTruthy();
     expect(equip.getByText('专属').className).toBe('kc-badge kc-badge-primary');
-    const miss = equip.getByText('打空 打空词条');
-    expect(miss.className).toBe('kc-badge kc-badge-warn km-equip-tag');
-    expect(miss.getAttribute('title')).toBe('打空：打空词条');
-    expect(equip.getByText('暴击 暴击词条').className).toContain('kc-badge-primary');
-    expect(equip.getByText('连携 暴击+1格').className).toContain('kc-badge-mode');
+    const miss = equip.getByTitle('打空 · 仅演出：打空词条');
+    expect(miss.className).toBe('kc-badge kc-badge-warn km-equip-tag is-flavor');
+    expect(miss.textContent).toBe('打空 · 仅演出 打空词条');
+    expect(equip.getByTitle('暴击 · 仅演出：暴击词条').className).toContain('kc-badge-primary');
+    expect(equip.getByTitle('连携：暴击+1格').className).toContain('kc-badge-mode');
     // 觉醒 row: only the member with a growth object.
     const growth = screen.getAllByLabelText('觉醒');
     expect(growth).toHaveLength(1);

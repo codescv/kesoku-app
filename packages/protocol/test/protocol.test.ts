@@ -580,6 +580,33 @@ describe('roster editor & mode defaults frames', () => {
     expect(validatePayload(EngineToClient, 'party.update.result', { ...base, gold_gained: -5 })?.ok).toBe(false);
     expect(validatePayload(EngineToClient, 'party.update.result', { ...base, sold_items: [{ name: '木杖', price: 1.5 }] })?.ok).toBe(false);
   });
+
+  it('validates party.update equip_edit requests', () => {
+    expect(
+      validatePayload(ClientToEngine, 'party.update', {
+        session_id: 's1',
+        action: 'equip_edit',
+        member: '队友甲',
+        slot: 'armor',
+        equip: { name: '新风衣', ac: 2, fx: '自由说明', on_hit: { status: 'staggered', hp: 0, text: '反震' } },
+      })?.ok,
+    ).toBe(true);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'equip_edit', member: '队友甲', slot: 'armor' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'equip_edit', member: '队友甲', equip: {} })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'equip_edit', member: '队友甲', slot: 'boots', equip: {} })?.ok).toBe(false);
+    expect(
+      validatePayload(ClientToEngine, 'party.update', {
+        session_id: 's1',
+        action: 'equip_edit',
+        member: '队友甲',
+        slot: 'armor',
+        equip: {},
+        to_role: 'reserve',
+      })?.ok,
+    ).toBe(false);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'deploy', member: '队友甲', slot: 'armor' })?.ok).toBe(false);
+    expect(validatePayload(ClientToEngine, 'party.update', { session_id: 's1', action: 'deploy', member: '队友甲', equip: {} })?.ok).toBe(false);
+  });
 });
 
 describe('lexical.explain prefetch & sense-group frames', () => {

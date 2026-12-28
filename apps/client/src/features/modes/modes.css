@@ -646,8 +646,35 @@
 .km-equip-slot { flex-shrink: 0; font-size: 11.5px; font-weight: 800; padding: 1px 6px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); color: var(--ink-2); }
 .km-equip-name { min-width: 0; overflow-wrap: anywhere; }
 .km-equip-bonus { color: var(--ink-2); font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.km-equip-tags { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
-.km-equip-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.km-equip-tags { display: flex; flex-basis: 100%; gap: 4px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.km-equip-tag {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.38;
+  text-align: left;
+  font-size: 11.5px;
+}
+.km-equip-tag-head { font-weight: 800; }
+.km-equip-tag-text { font-weight: 600; }
+.km-equip-tag.is-flavor { border-style: dashed; opacity: 0.86; }
+.km-equip-edit-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.km-equip-edit-btn:hover { border-color: var(--line-strong); color: var(--ink); background: var(--pill); }
 .km-equip-req {
   flex-basis: 100%;
   font-size: 12px;
@@ -766,7 +793,141 @@
 .km-dismiss-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
 .km-dismiss-actions .km-btn { min-height: 40px; }
 
+/* Equipment editor sheet (free direct editing from the TRPG Party panel). */
+.km-eq-form { display: flex; flex-direction: column; gap: 11px; }
+.km-eq-lead {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--subcard);
+  border: 1px solid var(--line);
+}
+.km-eq-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.km-eq-lbl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink-2);
+}
+.km-eq-count { font: 700 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.km-eq-count.is-warn { color: var(--danger); }
+.km-eq-hint { font-size: 11.5px; line-height: 1.4; color: var(--ink-2); }
+.km-eq-input,
+.km-eq-select {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font: 600 14px/1.4 var(--font-sans);
+}
+.km-eq-textarea { resize: vertical; min-height: 58px; }
+.km-eq-input:focus,
+.km-eq-select:focus { outline: none; border-color: var(--primary); }
+.km-eq-select-sm { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.km-eq-stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.km-eq-dmg { grid-column: 1 / -1; }
+@media (min-width: 420px) {
+  .km-eq-stats-grid { grid-template-columns: auto auto minmax(0, 1fr); }
+  .km-eq-dmg { grid-column: auto; }
+}
+.km-eq-stepper { display: flex; flex-direction: column; gap: 4px; }
+.km-eq-step-ctl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 36px;
+  padding: 2px 4px;
+  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  background: var(--card);
+}
+.km-eq-step-ctl-sm { min-height: 32px; }
+.km-eq-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--subcard);
+  color: var(--ink);
+  font: 800 15px/1 var(--font-mono);
+  cursor: pointer;
+}
+.km-eq-step-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.km-eq-step-val {
+  min-width: 30px;
+  text-align: center;
+  font: 800 13px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.km-eq-share-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.km-eq-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.km-eq-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: var(--card);
+  color: var(--ink-2);
+  font: 700 12.5px/1.2 var(--font-sans);
+  cursor: pointer;
+}
+.km-eq-chip.is-on { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+.km-eq-trig-list { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.km-eq-trig-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: var(--subcard);
+  border: 1.5px solid var(--line);
+}
+.km-eq-trig-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.km-eq-trig-rm {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.km-eq-trig-mech { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.km-eq-trig-sub { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; font-weight: 700; color: var(--ink-2); }
+.km-eq-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
+.km-eq-actions .km-btn { min-height: 40px; }
+
+@media (max-width: 767px) and (pointer: coarse) {
+  .km-eq-input,
+  .km-eq-select {
+    font-size: 16px;
+  }
+}
 @media (pointer: coarse) {
+  .km-equip-edit-btn { width: 32px; height: 32px; }
+  .km-eq-step-btn { width: 34px; height: 34px; }
+  .km-eq-trig-rm { width: 30px; height: 30px; }
+  .km-eq-chip { min-height: 34px; }
   .km-roster-edit-btn,
   .km-party-manage-btn,
   .km-fighter-actions .km-btn-sm,

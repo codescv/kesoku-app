@@ -13,11 +13,13 @@ export interface RosterUpdatePatch {
 }
 
 export interface PartyUpdatePatch {
-  /** `dismiss` removes an off-field (reserve / support) teammate and sells their equipped gear on the spot. */
-  action: 'deploy' | 'bench' | 'swap' | 'dismiss';
+  /** `dismiss` removes an off-field (reserve / support) teammate and sells their equipped gear on the spot; `equip_edit` edits one equipped slot directly. */
+  action: 'deploy' | 'bench' | 'swap' | 'dismiss' | 'equip_edit';
   member: string;
   replace_member?: string;
   to_role?: 'reserve' | 'support';
+  slot?: 'weapon' | 'armor' | 'accessory';
+  equip?: Record<string, unknown>;
 }
 
 /** Reference to a media item inside a segment / card (resolved lazily, never prefetched for audio). */

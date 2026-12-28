@@ -137,16 +137,27 @@ export const ClientToEngine = {
   'party.update': z
     .object({
       session_id: sid,
-      action: z.enum(['deploy', 'bench', 'swap', 'dismiss']),
+      action: z.enum(['deploy', 'bench', 'swap', 'dismiss', 'equip_edit']),
       member: z.string().min(1).max(120),
       replace_member: z.string().min(1).max(120).optional(),
       to_role: z.enum(['reserve', 'support']).optional(),
+      slot: z.enum(['weapon', 'armor', 'accessory']).optional(),
+      equip: z.record(z.unknown()).optional(),
     })
     .refine((v) => v.action !== 'swap' || Boolean(v.replace_member && v.replace_member !== v.member), {
       message: 'swap requires distinct replace_member',
     })
     .refine((v) => v.action === 'swap' || v.replace_member === undefined, {
       message: 'replace_member is only valid for swap',
+    })
+    .refine((v) => v.action !== 'equip_edit' || (v.slot !== undefined && v.equip !== undefined), {
+      message: 'equip_edit requires slot and equip',
+    })
+    .refine((v) => v.action === 'equip_edit' || (v.slot === undefined && v.equip === undefined), {
+      message: 'slot and equip are only valid for equip_edit',
+    })
+    .refine((v) => v.action !== 'equip_edit' || v.to_role === undefined, {
+      message: 'to_role is not valid for equip_edit',
     }),
   'shop.action': z
     .object({
@@ -533,6 +544,10 @@ export const EngineToClient = {
       sold_items: z.array(PartySoldItemSchema).optional(),
       gold_gained: z.number().int().nonnegative().optional(),
       gold_total: z.number().int().nullable().optional(),
+      /** `equip_edit` only: edited slot, saved equipment dict, and optional level-cap clamp notice. */
+      slot: z.enum(['weapon', 'armor', 'accessory']).optional(),
+      equipped: z.record(z.unknown()).optional(),
+      notice: z.string().optional(),
     })
     .passthrough(),
   'shop.action.result': z

@@ -8,6 +8,8 @@ import { MatchupRows, TypeBadge, matchupOf } from '../../cards/pokemon';
 import { PokemonDex } from '../../cards/kinds/PokemonDex';
 import { arr, isObj, num, obj, pick, str, strList, toMediaRef, useImageUrl, type Dict } from '../../cards/util';
 import { HouseRulesSection } from '../../rules/HouseRulesSection';
+import { EquipEditSheet } from '../trpg/EquipEditSheet';
+import { formatTriggerEffect, parseTrigger, type EquipSlot, type TriggerField } from '../trpg/equipUtils';
 import { useStore } from '../../../lib/store';
 
 export type ModePanelKind = HudPanel;
@@ -1115,7 +1117,7 @@ function itemsList(v: unknown): string[] {
   return itemEntries(v).map((e) => e.label);
 }
 
-const EQUIP_SLOTS: ReadonlyArray<readonly [string, MessageKey]> = [
+const EQUIP_SLOTS: ReadonlyArray<readonly [EquipSlot, MessageKey]> = [
   ['weapon', 'trpg.slot.weapon'],
   ['armor', 'trpg.slot.armor'],
   ['accessory', 'trpg.slot.accessory'],
@@ -1144,6 +1146,10 @@ function signed(n: number): string {
 export interface EquipTag {
   kind: 'miss' | 'crit' | 'hit' | 'dodge' | 'cover' | 'redirect' | 'combo';
   text: string;
+  /** Concrete mechanical effect summary for trigger tags (e.g. `敌 失衡 · 自身 HP+2`, or `仅演出`). */
+  effect?: string;
+  /** True when a trigger tag has neither `status` nor non-zero `hp`. */
+  flavorOnly?: boolean;
 }
 
 export interface EquipRow {
@@ -1152,46 +1158,41 @@ export interface EquipRow {
   bonuses: string[];
   /** Exclusive gear granted by a personal quest. */
   exclusive: boolean;
-  /** Trigger affixes: on-miss / on-crit text and combo-gauge gain. */
+  /** Trigger affixes: on-miss / on-crit / on-hit / on-dodge text, damage sharing, and combo-gauge gain. */
   tags: EquipTag[];
   /** Player's per-item custom requirement from the shop / forge (omitted when empty). */
   customReq?: string;
 }
 
 const COMBO_GAIN_KEYS: Record<string, MessageKey> = { hit: 'trpg.comboGain.hit', crit: 'trpg.comboGain.crit' };
-
-/** Trigger text from the current `{ text, status, hp }` object or a legacy plain string. */
-function triggerText(v: unknown): string {
-  return isObj(v) ? pick(v, 'text') : str(v);
-}
+const EQUIP_TRIGGER_ORDER: ReadonlyArray<readonly [TriggerField, 'miss' | 'crit' | 'hit' | 'dodge']> = [
+  ['on_miss', 'miss'],
+  ['on_crit', 'crit'],
+  ['on_hit', 'hit'],
+  ['on_dodge', 'dodge'],
+];
 
 function equipTags(it: Dict): EquipTag[] {
   const tags: EquipTag[] = [];
-  const miss = triggerText(it.on_miss);
-  const crit = triggerText(it.on_crit);
-  const hit = triggerText(it.on_hit);
-  const dodge = triggerText(it.on_dodge);
+  for (const [field, kind] of EQUIP_TRIGGER_ORDER) {
+    const parsed = parseTrigger(it[field]);
+    if (!parsed) continue;
+    const eff = formatTriggerEffect(field, parsed, tGlobal);
+    tags.push({ kind, text: parsed.text, effect: eff.summary, flavorOnly: eff.flavorOnly });
+  }
   const cover = pick(it, 'cover');
   const redirect = pick(it, 'redirect');
   const gainKey = COMBO_GAIN_KEYS[str(it.combo_gain).toLowerCase()];
   const gain = gainKey ? tGlobal(gainKey) : '';
-  if (miss) tags.push({ kind: 'miss', text: miss });
-  if (crit) tags.push({ kind: 'crit', text: crit });
-  if (hit) tags.push({ kind: 'hit', text: hit });
-  if (dodge) tags.push({ kind: 'dodge', text: dodge });
   if (cover) tags.push({ kind: 'cover', text: cover });
   if (redirect) tags.push({ kind: 'redirect', text: redirect });
   if (gain) tags.push({ kind: 'combo', text: gain });
   return tags;
 }
 
-/**
- * Equipped items per slot. Supports the structured engine shape
- * (`{ weapon: { name, hit, ac, dmg, fx, visual } }`) and legacy plain-string slots.
- */
-export function equipRows(equip: unknown): EquipRow[] {
+function equipSlotEntries(equip: unknown): Array<{ slotKey: EquipSlot; row: EquipRow }> {
   const e = obj(equip);
-  const rows: EquipRow[] = [];
+  const out: Array<{ slotKey: EquipSlot; row: EquipRow }> = [];
   for (const [slot, labelKey] of EQUIP_SLOTS) {
     const label = tGlobal(labelKey);
     const it = e[slot];
@@ -1209,13 +1210,24 @@ export function equipRows(equip: unknown): EquipRow[] {
         fx,
       ].filter(Boolean);
       const customReq = pick(it, 'custom_req');
-      rows.push({ slot: label, name, bonuses, exclusive: it.exclusive === true, tags: equipTags(it), ...(customReq ? { customReq } : {}) });
+      out.push({
+        slotKey: slot,
+        row: { slot: label, name, bonuses, exclusive: it.exclusive === true, tags: equipTags(it), ...(customReq ? { customReq } : {}) },
+      });
     } else {
       const name = str(it);
-      if (name) rows.push({ slot: label, name, bonuses: [], exclusive: false, tags: [] });
+      if (name) out.push({ slotKey: slot, row: { slot: label, name, bonuses: [], exclusive: false, tags: [] } });
     }
   }
-  return rows;
+  return out;
+}
+
+/**
+ * Equipped items per slot. Supports the structured engine shape
+ * (`{ weapon: { name, hit, ac, dmg, fx, visual } }`) and legacy plain-string slots.
+ */
+export function equipRows(equip: unknown): EquipRow[] {
+  return equipSlotEntries(equip).map((entry) => entry.row);
 }
 
 export interface SkillRow {
@@ -1512,6 +1524,7 @@ function Fighter({
   actions,
   onTactic,
   nameOf,
+  onEditEquip,
 }: {
   name: string;
   rec: Dict;
@@ -1521,6 +1534,8 @@ function Fighter({
   onTactic?: (text: string) => void;
   /** Resolve a member key (enemy `next_target` / `locked_target`) to its display name. */
   nameOf?: (key: string) => string;
+  /** Open the equipment editor for one equipped slot (non-enemy, writable sessions only). */
+  onEditEquip?: (slot: EquipSlot) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -1537,7 +1552,7 @@ function Fighter({
     .filter(([k]) => k !== 'level' && (typeof attrs[k] === 'number' || (typeof attrs[k] === 'string' && attrs[k] !== '')))
     .map(([k, lKey]) => [t(lKey), String(attrs[k])] as const);
   const skills = skillRows(rec.skills);
-  const equip = equipRows(rec.equip);
+  const equip = equipSlotEntries(rec.equip);
   const inv = itemsList(rec.inventory ?? rec.items ?? rec.bag);
   const growth = growthInfo(rec.growth);
   const bond = bondInfo(rec.bond);
@@ -1664,8 +1679,8 @@ function Fighter({
       )}
       {equip.length > 0 && (
         <ul className="km-equip" aria-label={t('panel.equipAria')}>
-          {equip.map((e) => (
-            <li key={e.slot} className="km-equip-row">
+          {equip.map(({ slotKey, row: e }) => (
+            <li key={slotKey} className="km-equip-row">
               <span className="km-equip-slot">{e.slot}</span>
               <b className="km-equip-name">
                 {e.exclusive && '★'}
@@ -1673,14 +1688,39 @@ function Fighter({
               </b>
               {e.exclusive && <span className="kc-badge kc-badge-primary">{t('panel.exclusive')}</span>}
               {e.bonuses.length > 0 && <span className="km-equip-bonus">{e.bonuses.join(' · ')}</span>}
+              {onEditEquip && (
+                <button
+                  type="button"
+                  className="km-equip-edit-btn"
+                  data-testid={`equip-edit-${slotKey}`}
+                  aria-label={t('equip.edit.btnAria', { name: e.name })}
+                  title={t('equip.edit.btnTitle')}
+                  onClick={() => onEditEquip(slotKey)}
+                >
+                  <UiIcon name="edit" size={12} />
+                </button>
+              )}
               {e.tags.length > 0 && (
                 <span className="km-equip-tags">
                   {e.tags.map((tag) => {
                     const [tone, prefixKey] = EQUIP_TAG_STYLE[tag.kind];
                     const prefix = t(prefixKey);
+                    const head = tag.effect ? `${prefix} · ${tag.effect}` : prefix;
+                    const showText = Boolean(tag.text && tag.text !== tag.effect);
+                    const tip = showText ? `${head}${colon}${tag.text}` : head;
                     return (
-                      <span key={tag.kind} className={`kc-badge ${tone} km-equip-tag`} title={`${prefix}${colon}${tag.text}`}>
-                        {prefix} {tag.text}
+                      <span
+                        key={tag.kind}
+                        className={`kc-badge ${tone} km-equip-tag${tag.flavorOnly ? ' is-flavor' : ''}`}
+                        title={tip}
+                      >
+                        <strong className="km-equip-tag-head">{head}</strong>
+                        {showText && (
+                          <>
+                            {' '}
+                            <span className="km-equip-tag-text">{tag.text}</span>
+                          </>
+                        )}
                       </span>
                     );
                   })}
@@ -2210,9 +2250,9 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dismissKey, setDismissKey] = useState<string | null>(null);
+  const [editingEquip, setEditingEquip] = useState<{ memberKey: string; slot: EquipSlot } | null>(null);
   const busyRef = useRef(false);
   const sheetOpenRef = useRef(false);
-  sheetOpenRef.current = sheetOpen || dismissKey !== null;
 
   const party = file(stateFiles, 'game/party.json');
   const ledger = file(stateFiles, 'game/ledger.json');
@@ -2241,9 +2281,35 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
   const combatCount = combatMembers.length;
   const slotsFull = combatCount >= MAX_COMBATANTS;
   const hasJoinCandidates = reserveMembers.length > 0 || supportMembers.length > 0;
+  const canEditEquip = !readOnly && Boolean(ctx.updateParty);
   const canManage = !readOnly && Boolean(ctx.updateParty) && (swappableActive.length > 0 || supportMembers.length > 0 || reserveMembers.length > 0);
 
   const memberByKey = new Map(allMembers);
+  const editTarget = (() => {
+    if (!canEditEquip || !editingEquip) return null;
+    const rec = memberByKey.get(editingEquip.memberKey);
+    if (!rec || str(rec.role).toLowerCase() === 'narrator') return null;
+    const rawSlot = obj(rec.equip)[editingEquip.slot];
+    if (isObj(rawSlot) && pick(rawSlot, 'name', 'label', 'item')) {
+      return {
+        memberKey: editingEquip.memberKey,
+        memberName: memberDisplayName(editingEquip.memberKey, rec),
+        slot: editingEquip.slot,
+        item: rawSlot,
+      };
+    }
+    const legacyName = str(rawSlot);
+    if (legacyName) {
+      return {
+        memberKey: editingEquip.memberKey,
+        memberName: memberDisplayName(editingEquip.memberKey, rec),
+        slot: editingEquip.slot,
+        item: { name: legacyName },
+      };
+    }
+    return null;
+  })();
+  sheetOpenRef.current = sheetOpen || dismissKey !== null || editTarget !== null;
   useEffect(() => {
     if (pendingJoin) {
       const rec = memberByKey.get(pendingJoin);
@@ -2257,6 +2323,10 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
     }
     // A teammate that left the bench (deployed, or already dismissed elsewhere) can no longer be dismissed here.
     if (dismissKey && !busyRef.current && !isDismissible(memberByKey.get(dismissKey))) setDismissKey(null);
+    if (editingEquip && !busyRef.current && !editTarget) {
+      setEditingEquip(null);
+      setError(null);
+    }
   });
 
   const displayNameOf = (k: string) => memberDisplayName(k, memberByKey.get(k));
@@ -2280,6 +2350,12 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
         ctx.toast(t('panel.partyDeployedToast', { name: displayNameOf(patch.member) }));
       } else if (patch.action === 'bench') {
         ctx.toast(t('panel.partyBenchedToast', { name: displayNameOf(patch.member) }));
+      } else if (patch.action === 'equip_edit') {
+        const resObj = obj(res);
+        const savedName = pick(obj(resObj.equipped), 'name') || str(obj(patch.equip).name);
+        const notice = pick(resObj, 'notice');
+        const baseMsg = t('panel.equipEditedToast', { name: savedName });
+        ctx.toast(notice ? `${baseMsg} (${notice})` : baseMsg);
       } else if (patch.action === 'swap' && patch.replace_member) {
         ctx.toast(
           t('panel.partySwappedToast', {
@@ -2335,6 +2411,21 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
       if (ok) setDismissKey(null);
     });
   };
+
+  const openEquipEdit = (memberKey: string, slot: EquipSlot) => {
+    if (busyRef.current) return;
+    setError(null);
+    setEditingEquip({ memberKey, slot });
+  };
+
+  const closeEquipEdit = () => {
+    if (busyRef.current) return;
+    setEditingEquip(null);
+    setError(null);
+  };
+
+  const saveEquipEdit = (memberKey: string, slot: EquipSlot, equip: Record<string, unknown>) =>
+    runPartyAction({ action: 'equip_edit', member: memberKey, slot, equip });
 
   const enemies = Object.entries(obj(party.enemies)).filter(([, v]) => isObj(v)) as Array<[string, Dict]>;
   const phase = trpgPhase(stateFiles);
@@ -2502,7 +2593,14 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
       {activeMembers.length > 0 && (
         <ul className="km-list" aria-label={t('panel.activeMembersAria')}>
           {activeMembers.map(([k, m]) => (
-            <Fighter key={k} name={k} rec={m} actions={inlineActions(k, m)} onTactic={canAct(k, m) ? insertTactic : undefined} />
+            <Fighter
+              key={k}
+              name={k}
+              rec={m}
+              actions={inlineActions(k, m)}
+              onTactic={canAct(k, m) ? insertTactic : undefined}
+              onEditEquip={canEditEquip ? (slot) => openEquipEdit(k, slot) : undefined}
+            />
           ))}
         </ul>
       )}
@@ -2572,7 +2670,13 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
           <div className="km-sub">{reserveLabel}</div>
           <ul className="km-list" aria-label={reserveLabel}>
             {reserveMembers.map(([k, m]) => (
-              <Fighter key={k} name={k} rec={m} actions={inlineActions(k, m)} />
+              <Fighter
+                key={k}
+                name={k}
+                rec={m}
+                actions={inlineActions(k, m)}
+                onEditEquip={canEditEquip ? (slot) => openEquipEdit(k, slot) : undefined}
+              />
             ))}
           </ul>
         </>
@@ -2657,6 +2761,22 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
           error={dismissKey ? error : null}
           onCancel={closeDismiss}
           onConfirm={confirmDismiss}
+        />
+      )}
+      {canEditEquip && (
+        <EquipEditSheet
+          target={editTarget}
+          peers={
+            editTarget
+              ? allMembers
+                  .filter(([k, m]) => k !== editTarget.memberKey && str(m.role).toLowerCase() !== 'narrator')
+                  .map(([k, m]) => ({ key: k, name: memberDisplayName(k, m) }))
+              : []
+          }
+          busy={busy}
+          error={editingEquip ? error : null}
+          onClose={closeEquipEdit}
+          onSave={saveEquipEdit}
         />
       )}
     </Panel>

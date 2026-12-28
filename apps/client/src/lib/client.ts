@@ -43,7 +43,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.98';
+export const APP_VERSION = '0.1.99';
 
 type Payload = Record<string, unknown>;
 
@@ -757,6 +757,8 @@ export const kesoku = {
     };
     if (patch.replace_member !== undefined) payload.replace_member = patch.replace_member;
     if (patch.to_role !== undefined) payload.to_role = patch.to_role;
+    if (patch.slot !== undefined) payload.slot = patch.slot;
+    if (patch.equip !== undefined) payload.equip = patch.equip;
     const res = await kesoku.rpc<EngineToClientPayload<'party.update.result'>>('party.update', payload, { session_id: sessionId });
     if (res?.members && typeof res.members === 'object') {
       actions.setPartyMembers(sessionId, res.members);

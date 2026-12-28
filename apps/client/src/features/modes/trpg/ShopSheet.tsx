@@ -17,6 +17,20 @@ import { arr, isObj, num, obj, pick, str, type Dict } from '../../cards/util';
 import { EMPTY_SHOP_DRAFT, actions, useStore, type ShopCartDraftEntry as CartEntry, type ShopPairedFollowup } from '../../../lib/store';
 import { nextPickFocusTick } from '../../../lib/pick';
 import type { InlineShopFollowupOption } from './inlineShop';
+import {
+  EQUIP_SLOT_KEYS as SLOT_KEYS,
+  STATUS_LABEL_KEYS,
+  TRIGGER_FIELDS,
+  TRIGGER_META,
+  clampTriggerHp,
+  formatTriggerEffect,
+  isAllowedTriggerStatus,
+  parseTrigger,
+  stepTriggerHp,
+  type EquipSlot,
+  type TriggerField,
+  type TriggerObj,
+} from './equipUtils';
 import './shop.css';
 
 export interface ShopSheetProps {
@@ -38,11 +52,10 @@ export interface ShopSheetProps {
   questionMessageId?: string;
 }
 
-type EquipSlot = 'weapon' | 'armor' | 'accessory';
 type ShopTab = 'shelf' | 'evolve' | 'custom';
 type ShopVibe = 'random' | 'plot' | 'roast' | 'mascot' | 'epic';
 type ShelfFilter = 'all' | EquipSlot | 'consumable';
-type CustomTriggerKind = 'none' | 'on_crit' | 'on_miss' | 'on_hit' | 'on_dodge';
+type CustomTriggerKind = 'none' | TriggerField;
 type CustomComboKind = '' | 'hit' | 'crit';
 type ShareMode = 'none' | 'cover' | 'redirect';
 
@@ -52,12 +65,6 @@ interface BuyerInfo {
   role: string;
   level: number;
   equip: Record<EquipSlot, Dict | null>;
-}
-
-interface TriggerObj {
-  text: string;
-  status?: string;
-  hp?: number;
 }
 
 interface ShelfItem {
@@ -127,11 +134,6 @@ interface EvolvePreview {
 
 const EQUIP_SLOTS: readonly EquipSlot[] = ['weapon', 'armor', 'accessory'];
 const VIBES: readonly ShopVibe[] = ['random', 'plot', 'roast', 'mascot', 'epic'];
-const SLOT_KEYS: Record<EquipSlot, MessageKey> = {
-  weapon: 'trpg.slot.weapon',
-  armor: 'trpg.slot.armor',
-  accessory: 'trpg.slot.accessory',
-};
 const VIBE_KEYS: Record<ShopVibe, MessageKey> = {
   random: 'shop.vibe.random',
   plot: 'shop.vibe.plot',
@@ -165,23 +167,6 @@ function estimateEquipPrice(level: number, pts: number, discountPct: number): nu
   const disc = Math.max(0, Math.min(80, Math.floor(discountPct)));
   const raw = (40 + 20 * p + 10 * (lv - 1)) * (100 - disc);
   return Math.max(20, Math.ceil(raw / 1000) * 10);
-}
-
-function parseTrigger(raw: unknown): TriggerObj | null {
-  if (typeof raw === 'string') {
-    const text = raw.trim();
-    return text ? { text } : null;
-  }
-  if (!isObj(raw)) return null;
-  const text = pick(raw, 'text');
-  if (!text) return null;
-  const status = pick(raw, 'status');
-  const hp = num(raw.hp);
-  return {
-    text,
-    ...(status ? { status } : {}),
-    ...(hp !== null && hp !== 0 ? { hp: Math.trunc(hp) } : {}),
-  };
 }
 
 function parseShelfItem(raw: unknown): ShelfItem | null {
@@ -432,6 +417,8 @@ export function ShopSheet({
   const [customAc, setCustomAc] = useState(0);
   const [customDmg, setCustomDmg] = useState(1);
   const [customTrigger, setCustomTrigger] = useState<CustomTriggerKind>('none');
+  const [customTriggerStatus, setCustomTriggerStatus] = useState('');
+  const [customTriggerHp, setCustomTriggerHp] = useState(0);
   const [customTriggerText, setCustomTriggerText] = useState('');
   const [customCombo, setCustomCombo] = useState<CustomComboKind>('');
   const [customShareMode, setCustomShareMode] = useState<ShareMode>('none');
@@ -484,6 +471,8 @@ export function ShopSheet({
     setCustomVisual('');
     setCustomReq('');
     setCustomTrigger('none');
+    setCustomTriggerStatus('');
+    setCustomTriggerHp(0);
     setCustomTriggerText('');
     setCustomCombo('');
     setCustomShareMode('none');
@@ -1163,40 +1152,50 @@ export function ShopSheet({
       setCustomShareMode('none');
       setCustomShareTarget('');
     }
-    const trigPairs: Array<[CustomTriggerKind, TriggerObj | null]> = [
-      ['on_crit', parseTrigger(idea.on_crit)],
-      ['on_miss', parseTrigger(idea.on_miss)],
-      ['on_hit', parseTrigger(idea.on_hit)],
-      ['on_dodge', parseTrigger(idea.on_dodge)],
-    ];
+    const trigPairs: Array<[TriggerField, TriggerObj | null]> = TRIGGER_FIELDS.map((field) => [field, parseTrigger(idea[field])]);
     const hitTrig = trigPairs.find(([, trObj]) => trObj !== null);
     if (hitTrig) {
-      setCustomTrigger(hitTrig[0]);
-      setCustomTriggerText(hitTrig[1]!.text);
+      const [field, trObj] = hitTrig;
+      const meta = TRIGGER_META[field];
+      const st = trObj!.status && isAllowedTriggerStatus(field, trObj!.status.toLowerCase()) ? trObj!.status.toLowerCase() : '';
+      const hp = trObj!.hp ? clampTriggerHp(trObj!.hp, meta.shopHpMin, meta.shopHpMax) : 0;
+      setCustomTrigger(field);
+      setCustomTriggerStatus(st);
+      setCustomTriggerHp(hp);
+      setCustomTriggerText(trObj!.text);
     } else {
       setCustomTrigger('none');
+      setCustomTriggerStatus('');
+      setCustomTriggerHp(0);
       setCustomTriggerText('');
     }
   }, [readOnly, activeCustomBuyer, customSlot, customName, vibe, hitCap, acCap, dmgCap, buyerByKey, runShopRpc]);
 
   const buildCustomEntry = useCallback((): CartEntry | null => {
     if (!activeCustomBuyer || !customName.trim() || customPts <= 0) return null;
-    const trigObj: TriggerObj | null =
-      customTrigger !== 'none'
-        ? {
-            text:
-              customTriggerText.trim() ||
-              t(
-                customTrigger === 'on_crit'
-                  ? 'shop.customTriggerCrit'
-                  : customTrigger === 'on_miss'
-                    ? 'shop.customTriggerMiss'
-                    : customTrigger === 'on_hit'
-                      ? 'shop.customTriggerHit'
-                      : 'shop.customTriggerDodge',
-              ),
-          }
-        : null;
+    let trigObj: TriggerObj | null = null;
+    if (customTrigger !== 'none') {
+      const meta = TRIGGER_META[customTrigger];
+      const st = isAllowedTriggerStatus(customTrigger, customTriggerStatus) ? customTriggerStatus : '';
+      const hp = clampTriggerHp(customTriggerHp, meta.shopHpMin, meta.shopHpMax);
+      const eff = formatTriggerEffect(customTrigger, { status: st, hp }, t);
+      const fallbackText = !eff.flavorOnly
+        ? eff.summary
+        : t(
+            customTrigger === 'on_crit'
+              ? 'shop.customTriggerCrit'
+              : customTrigger === 'on_miss'
+                ? 'shop.customTriggerMiss'
+                : customTrigger === 'on_hit'
+                  ? 'shop.customTriggerHit'
+                  : 'shop.customTriggerDodge',
+          );
+      trigObj = {
+        text: (customTriggerText.trim() || fallbackText).slice(0, 56),
+        ...(st ? { status: st } : {}),
+        ...(hp !== 0 ? { hp } : {}),
+      };
+    }
     return {
       uid: `custom_${++cartSeq}`,
       kind: 'custom',
@@ -1223,6 +1222,8 @@ export function ShopSheet({
     customName,
     customPts,
     customTrigger,
+    customTriggerStatus,
+    customTriggerHp,
     customTriggerText,
     customSlot,
     customPrice,
@@ -1626,11 +1627,20 @@ export function ShopSheet({
                         : t(SLOT_KEYS[it.slot as EquipSlot] ?? 'trpg.slot.weapon');
                     const recBuyer = it.recommended_actor ? buyerByKey.get(it.recommended_actor) : null;
                     const stats = it.kind === 'equip' ? formatStatBadges(it, t) : [];
-                    const triggers: Array<{ label: string; text: string; tone: string }> = [];
-                    if (it.on_crit) triggers.push({ label: t('trpg.equipTag.crit'), text: it.on_crit.text, tone: 'kc-badge-primary' });
-                    if (it.on_miss) triggers.push({ label: t('trpg.equipTag.miss'), text: it.on_miss.text, tone: 'kc-badge-warn' });
-                    if (it.on_hit) triggers.push({ label: t('shop.customTriggerHit'), text: it.on_hit.text, tone: 'kc-badge-accent' });
-                    if (it.on_dodge) triggers.push({ label: t('shop.customTriggerDodge'), text: it.on_dodge.text, tone: 'kc-badge-mode' });
+                    const triggers: Array<{ label: string; effect?: string; flavorOnly?: boolean; text: string; tone: string }> = [];
+                    for (const field of TRIGGER_FIELDS) {
+                      const trObj = it[field];
+                      if (!trObj) continue;
+                      const meta = TRIGGER_META[field];
+                      const eff = formatTriggerEffect(field, trObj, t);
+                      triggers.push({
+                        label: t(meta.labelKey),
+                        effect: eff.summary,
+                        flavorOnly: eff.flavorOnly,
+                        text: trObj.text,
+                        tone: meta.tone,
+                      });
+                    }
                     if (it.cover) {
                       const nm = buyerByKey.get(it.cover)?.name || it.cover;
                       triggers.push({ label: t('trpg.equipTag.cover'), text: t('shop.shareCoverBadge', { name: nm }), tone: 'kc-badge-accent' });
@@ -1734,11 +1744,20 @@ export function ShopSheet({
                                     {s}
                                   </span>
                                 ))}
-                                {triggers.map((trItem, i) => (
-                                  <span key={i} className={`kc-badge ${trItem.tone} ks-trig-pill`} title={trItem.text}>
-                                    {trItem.label} · {trItem.text}
-                                  </span>
-                                ))}
+                                {triggers.map((trItem, i) => {
+                                  const head = trItem.effect ? `${trItem.label} · ${trItem.effect}` : trItem.label;
+                                  const showText = Boolean(trItem.text && trItem.text !== trItem.effect);
+                                  return (
+                                    <span
+                                      key={i}
+                                      className={`kc-badge ${trItem.tone} ks-trig-pill${trItem.flavorOnly ? ' is-flavor' : ''}`}
+                                      title={showText ? `${head} · ${trItem.text}` : head}
+                                    >
+                                      <strong>{head}</strong>
+                                      {showText ? ` · ${trItem.text}` : ''}
+                                    </span>
+                                  );
+                                })}
                               </div>
                             )}
                             {it.kind === 'consumable' && (
@@ -1957,6 +1976,50 @@ export function ShopSheet({
                           <b>{evolvePreview.price}G</b>
                         </div>
                       </div>
+                      {(() => {
+                        const evoTrigs: Array<{ key: string; label: string; effect?: string; flavorOnly?: boolean; text: string; tone: string }> = [];
+                        for (const field of TRIGGER_FIELDS) {
+                          const trObj = evolvePreview[field];
+                          if (!trObj) continue;
+                          const meta = TRIGGER_META[field];
+                          const eff = formatTriggerEffect(field, trObj, t);
+                          evoTrigs.push({
+                            key: field,
+                            label: t(meta.labelKey),
+                            effect: eff.summary,
+                            flavorOnly: eff.flavorOnly,
+                            text: trObj.text,
+                            tone: meta.tone,
+                          });
+                        }
+                        if (evolvePreview.combo_gain === 'hit' || evolvePreview.combo_gain === 'crit') {
+                          evoTrigs.push({
+                            key: 'combo',
+                            label: t('trpg.equipTag.combo'),
+                            text: t(evolvePreview.combo_gain === 'hit' ? 'trpg.comboGain.hit' : 'trpg.comboGain.crit'),
+                            tone: 'kc-badge-mode',
+                          });
+                        }
+                        if (!evoTrigs.length) return null;
+                        return (
+                          <div className="ks-stats-row" data-testid="shop-evolve-triggers">
+                            {evoTrigs.map((trItem) => {
+                              const head = trItem.effect ? `${trItem.label} · ${trItem.effect}` : trItem.label;
+                              const showText = Boolean(trItem.text && trItem.text !== trItem.effect);
+                              return (
+                                <span
+                                  key={trItem.key}
+                                  className={`kc-badge ${trItem.tone} ks-trig-pill${trItem.flavorOnly ? ' is-flavor' : ''}`}
+                                  title={showText ? `${head} · ${trItem.text}` : head}
+                                >
+                                  <strong>{head}</strong>
+                                  {showText ? ` · ${trItem.text}` : ''}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                       <input
                         type="text"
                         className="ks-input"
@@ -2207,23 +2270,88 @@ export function ShopSheet({
                         className={'ks-chip' + (customTrigger === tk ? ' is-on' : '')}
                         aria-pressed={customTrigger === tk}
                         disabled={readOnly}
-                        onClick={() => setCustomTrigger(tk)}
+                        onClick={() => {
+                          setCustomTrigger(tk);
+                          if (tk === 'none') {
+                            setCustomTriggerStatus('');
+                            setCustomTriggerHp(0);
+                          } else {
+                            if (!isAllowedTriggerStatus(tk, customTriggerStatus)) setCustomTriggerStatus('');
+                            setCustomTriggerHp(0);
+                          }
+                        }}
                       >
                         {t(lk)}
                       </button>
                     ))}
                   </div>
-                  {customTrigger !== 'none' && (
-                    <input
-                      type="text"
-                      className="ks-input"
-                      maxLength={56}
-                      value={customTriggerText}
-                      onChange={(e) => setCustomTriggerText(e.target.value)}
-                      placeholder={t('shop.customTriggerTextPh')}
-                      disabled={readOnly}
-                    />
-                  )}
+                  {customTrigger !== 'none' && (() => {
+                    const meta = TRIGGER_META[customTrigger];
+                    const preview = formatTriggerEffect(customTrigger, { status: customTriggerStatus, hp: customTriggerHp }, t);
+                    const canDec = customTriggerHp === 0 ? meta.shopHpMin < 0 : customTriggerHp > meta.shopHpMin || customTriggerHp === 1;
+                    const canInc = customTriggerHp === 0 ? meta.shopHpMax > 0 : customTriggerHp < meta.shopHpMax || customTriggerHp === -1;
+                    return (
+                      <div className="ks-trig-editor">
+                        <div className="ks-trig-mech">
+                          <label className="ks-trig-sub">
+                            <span>{t('shop.customTriggerStatus')}</span>
+                            <select
+                              className="ks-select ks-select-full"
+                              aria-label={t('shop.customTriggerStatus')}
+                              value={customTriggerStatus}
+                              disabled={readOnly}
+                              onChange={(e) => setCustomTriggerStatus(e.target.value)}
+                            >
+                              <option value="">{t('equip.edit.triggerStatusNone')}</option>
+                              {meta.statuses.map((st) => (
+                                <option key={st} value={st}>
+                                  {t(STATUS_LABEL_KEYS[st])}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <div className="ks-trig-sub">
+                            <span>
+                              {t('shop.customTriggerHp')} ({meta.shopHpMin}..{meta.shopHpMax > 0 ? `+${meta.shopHpMax}` : meta.shopHpMax})
+                            </span>
+                            <div className="ks-stepper-ctl">
+                              <button
+                                type="button"
+                                className="ks-step-btn"
+                                disabled={readOnly || !canDec}
+                                aria-label={`${t('shop.customTriggerHp')} -1`}
+                                onClick={() => setCustomTriggerHp((v) => stepTriggerHp(v, -1, meta.shopHpMin, meta.shopHpMax))}
+                              >
+                                −
+                              </button>
+                              <b>{customTriggerHp === 0 ? t('equip.edit.triggerHpNone') : customTriggerHp > 0 ? `+${customTriggerHp}` : customTriggerHp}</b>
+                              <button
+                                type="button"
+                                className="ks-step-btn"
+                                disabled={readOnly || !canInc}
+                                aria-label={`${t('shop.customTriggerHp')} +1`}
+                                onClick={() => setCustomTriggerHp((v) => stepTriggerHp(v, 1, meta.shopHpMin, meta.shopHpMax))}
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        <span className={'kc-badge ks-trig-pill ' + (preview.flavorOnly ? 'kc-badge-tag is-flavor' : meta.tone)}>
+                          {t(meta.labelKey)} · {preview.summary}
+                        </span>
+                        <input
+                          type="text"
+                          className="ks-input"
+                          maxLength={56}
+                          value={customTriggerText}
+                          onChange={(e) => setCustomTriggerText(e.target.value)}
+                          placeholder={t('shop.customTriggerTextPh')}
+                          disabled={readOnly}
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="ks-field">
@@ -2339,6 +2467,8 @@ export function ShopSheet({
                           setCustomVisual('');
                           setCustomReq('');
                           setCustomTriggerText('');
+                          setCustomTriggerStatus('');
+                          setCustomTriggerHp(0);
                           setCustomShareMode('none');
                           setCustomShareTarget('');
                         }
@@ -2361,6 +2491,8 @@ export function ShopSheet({
                               setCustomVisual('');
                               setCustomReq('');
                               setCustomTriggerText('');
+                              setCustomTriggerStatus('');
+                              setCustomTriggerHp(0);
                               setCustomShareMode('none');
                               setCustomShareTarget('');
                             }
