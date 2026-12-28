@@ -293,6 +293,21 @@ describe('sidebar 10 recent sessions cap & 全部会话 sub-view (v0.1.17)', () 
     fireEvent.click(screen.getByTestId('all-sessions-back'));
     expect(screen.queryByTestId('all-sessions-view')).toBeNull();
   });
+
+  it('renders distinct label and badge spans inside sidebar Memory & Tools footer buttons', () => {
+    fakeSocket();
+    useStore.setState({
+      proposals: {
+        p1: { proposal_id: 'p1', session_id: 's1', status: 'pending', ops: [] } as never,
+      },
+    });
+    render(<SessionPanel onNavigate={() => {}} />);
+    const memBtn = screen.getByTestId('sidebar-memory-btn');
+    const toolsBtn = screen.getByTestId('sidebar-tools-btn');
+    expect(memBtn.querySelector('.k-foot-btn-label')?.textContent).toBe('记忆库');
+    expect(memBtn.querySelector('.k-badge-dot')?.textContent).toBe('1');
+    expect(toolsBtn.querySelector('.k-foot-btn-label')?.textContent).toBe('工具');
+  });
 });
 
 describe('Android 检查更新 automatic in-app download & install in SettingsScreen (v0.1.20)', () => {

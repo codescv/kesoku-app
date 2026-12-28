@@ -1795,24 +1795,27 @@ export function ShopSheet({
                               {it.kind === 'equip' ? (
                                 <label className="ks-buyer-select-wrap">
                                   <span className="ks-buyer-prefix">{t('shop.buyerPrefix')}</span>
-                                  <select
-                                    className="ks-select"
-                                    value={chosenBuyerKey}
-                                    onChange={(e) => updateShelfBuyer(it.id, e.target.value)}
-                                    aria-label={`${it.name} ${t('shop.buyerLabel')}`}
-                                  >
-                                    {buyers.map((b) => {
-                                      const selfConflict =
-                                        !isHiddenMystery &&
-                                        buyers.length > 1 &&
-                                        (it.cover === b.key || it.redirect === b.key);
-                                      return (
-                                        <option key={b.key} value={b.key} disabled={selfConflict}>
-                                          {b.name}
-                                        </option>
-                                      );
-                                    })}
-                                  </select>
+                                  <span className="ks-select-wrap">
+                                    <select
+                                      className="ks-select"
+                                      value={chosenBuyerKey}
+                                      onChange={(e) => updateShelfBuyer(it.id, e.target.value)}
+                                      aria-label={`${it.name} ${t('shop.buyerLabel')}`}
+                                    >
+                                      {buyers.map((b) => {
+                                        const selfConflict =
+                                          !isHiddenMystery &&
+                                          buyers.length > 1 &&
+                                          (it.cover === b.key || it.redirect === b.key);
+                                        return (
+                                          <option key={b.key} value={b.key} disabled={selfConflict}>
+                                            {b.name}
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                    <UiIcon name="chevron-down" size={14} className="ks-select-caret" />
+                                  </span>
                                 </label>
                               ) : (
                                 <span className="kc-badge kc-badge-tag">{t('shop.sharedBagTarget')}</span>
@@ -1862,21 +1865,24 @@ export function ShopSheet({
               <div className="ks-form-row">
                 <label className="ks-field">
                   <span>{t('shop.buyerLabel')}</span>
-                  <select
-                    className="ks-select ks-select-full"
-                    value={activeEvolveBuyer?.key ?? ''}
-                    onChange={(e) => {
-                      setEvolveActor(e.target.value);
-                      setEvolvePreview(null);
-                      setEvolveAvoid([]);
-                    }}
-                  >
-                    {buyers.map((b) => (
-                      <option key={b.key} value={b.key}>
-                        {b.name} (Lv.{b.level})
-                      </option>
-                    ))}
-                  </select>
+                  <span className="ks-select-wrap is-full">
+                    <select
+                      className="ks-select ks-select-full"
+                      value={activeEvolveBuyer?.key ?? ''}
+                      onChange={(e) => {
+                        setEvolveActor(e.target.value);
+                        setEvolvePreview(null);
+                        setEvolveAvoid([]);
+                      }}
+                    >
+                      {buyers.map((b) => (
+                        <option key={b.key} value={b.key}>
+                          {b.name} (Lv.{b.level})
+                        </option>
+                      ))}
+                    </select>
+                    <UiIcon name="chevron-down" size={15} className="ks-select-caret" />
+                  </span>
                 </label>
               </div>
 
@@ -2096,19 +2102,22 @@ export function ShopSheet({
                               ))}
                             </div>
                             {evoShareMode !== 'none' && (
-                              <select
-                                className="ks-select ks-select-full"
-                                aria-label={t('shop.shareTargetLabel')}
-                                value={evoShareTarget}
-                                disabled={readOnly}
-                                onChange={(e) => updateEvolveShare(evoShareMode, e.target.value)}
-                              >
-                                {evoPeers.map((b) => (
-                                  <option key={b.key} value={b.key}>
-                                    {b.name}
-                                  </option>
-                                ))}
-                              </select>
+                              <span className="ks-select-wrap is-full">
+                                <select
+                                  className="ks-select ks-select-full"
+                                  aria-label={t('shop.shareTargetLabel')}
+                                  value={evoShareTarget}
+                                  disabled={readOnly}
+                                  onChange={(e) => updateEvolveShare(evoShareMode, e.target.value)}
+                                >
+                                  {evoPeers.map((b) => (
+                                    <option key={b.key} value={b.key}>
+                                      {b.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <UiIcon name="chevron-down" size={15} className="ks-select-caret" />
+                              </span>
                             )}
                           </div>
                         );
@@ -2161,18 +2170,21 @@ export function ShopSheet({
                 <div className="ks-forge-top-grid">
                   <label className="ks-field">
                     <span>{t('shop.buyerLabel')}</span>
-                    <select
-                      className="ks-select ks-select-full"
-                      value={activeCustomBuyer?.key ?? ''}
-                      onChange={(e) => setCustomActor(e.target.value)}
-                      disabled={readOnly}
-                    >
-                      {buyers.map((b) => (
-                        <option key={b.key} value={b.key}>
-                          {b.name} (Lv.{b.level})
-                        </option>
-                      ))}
-                    </select>
+                    <span className="ks-select-wrap is-full">
+                      <select
+                        className="ks-select ks-select-full"
+                        value={activeCustomBuyer?.key ?? ''}
+                        onChange={(e) => setCustomActor(e.target.value)}
+                        disabled={readOnly}
+                      >
+                        {buyers.map((b) => (
+                          <option key={b.key} value={b.key}>
+                            {b.name} (Lv.{b.level})
+                          </option>
+                        ))}
+                      </select>
+                      <UiIcon name="chevron-down" size={15} className="ks-select-caret" />
+                    </span>
                   </label>
                   <div className="ks-slot-seg" role="group">
                     {EQUIP_SLOTS.map((sl) => (
@@ -2295,20 +2307,23 @@ export function ShopSheet({
                         <div className="ks-trig-mech">
                           <label className="ks-trig-sub">
                             <span>{t('shop.customTriggerStatus')}</span>
-                            <select
-                              className="ks-select ks-select-full"
-                              aria-label={t('shop.customTriggerStatus')}
-                              value={customTriggerStatus}
-                              disabled={readOnly}
-                              onChange={(e) => setCustomTriggerStatus(e.target.value)}
-                            >
-                              <option value="">{t('equip.edit.triggerStatusNone')}</option>
-                              {meta.statuses.map((st) => (
-                                <option key={st} value={st}>
-                                  {t(STATUS_LABEL_KEYS[st])}
-                                </option>
-                              ))}
-                            </select>
+                            <span className="ks-select-wrap is-full">
+                              <select
+                                className="ks-select ks-select-full"
+                                aria-label={t('shop.customTriggerStatus')}
+                                value={customTriggerStatus}
+                                disabled={readOnly}
+                                onChange={(e) => setCustomTriggerStatus(e.target.value)}
+                              >
+                                <option value="">{t('equip.edit.triggerStatusNone')}</option>
+                                {meta.statuses.map((st) => (
+                                  <option key={st} value={st}>
+                                    {t(STATUS_LABEL_KEYS[st])}
+                                  </option>
+                                ))}
+                              </select>
+                              <UiIcon name="chevron-down" size={15} className="ks-select-caret" />
+                            </span>
                           </label>
                           <div className="ks-trig-sub">
                             <span>
@@ -2407,19 +2422,22 @@ export function ShopSheet({
                       ))}
                     </div>
                     {customShareMode !== 'none' && (
-                      <select
-                        className="ks-select ks-select-full"
-                        aria-label={t('shop.shareTargetLabel')}
-                        value={customShareTarget || customSharePeers[0]!.key}
-                        disabled={readOnly}
-                        onChange={(e) => setCustomShareTarget(e.target.value)}
-                      >
-                        {customSharePeers.map((b) => (
-                          <option key={b.key} value={b.key}>
-                            {b.name}
-                          </option>
-                        ))}
-                      </select>
+                      <span className="ks-select-wrap is-full">
+                        <select
+                          className="ks-select ks-select-full"
+                          aria-label={t('shop.shareTargetLabel')}
+                          value={customShareTarget || customSharePeers[0]!.key}
+                          disabled={readOnly}
+                          onChange={(e) => setCustomShareTarget(e.target.value)}
+                        >
+                          {customSharePeers.map((b) => (
+                            <option key={b.key} value={b.key}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                        <UiIcon name="chevron-down" size={15} className="ks-select-caret" />
+                      </span>
                     )}
                   </div>
                 )}

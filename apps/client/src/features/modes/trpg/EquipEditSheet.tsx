@@ -336,42 +336,48 @@ export function EquipEditSheet({ target, peers, busy, error, onClose, onSave }: 
                   <label className="km-eq-lbl" htmlFor={`${idPrefix}-cover`}>
                     {t('equip.edit.coverLabel')}
                   </label>
-                  <select
-                    id={`${idPrefix}-cover`}
-                    className="km-eq-select"
-                    value={draft.cover}
-                    disabled={effectiveBusy}
-                    onChange={(e) => setDraft((p) => (p ? { ...p, cover: e.target.value } : p))}
-                  >
-                    <option value="">{t('equip.edit.noneOption')}</option>
-                    {peers.map((peer) => (
-                      <option key={peer.key} value={peer.key}>
-                        {peer.name}
-                      </option>
-                    ))}
-                    {extraCover && <option value={extraCover}>{extraCover}</option>}
-                  </select>
+                  <span className="km-eq-select-wrap">
+                    <select
+                      id={`${idPrefix}-cover`}
+                      className="km-eq-select"
+                      value={draft.cover}
+                      disabled={effectiveBusy}
+                      onChange={(e) => setDraft((p) => (p ? { ...p, cover: e.target.value } : p))}
+                    >
+                      <option value="">{t('equip.edit.noneOption')}</option>
+                      {peers.map((peer) => (
+                        <option key={peer.key} value={peer.key}>
+                          {peer.name}
+                        </option>
+                      ))}
+                      {extraCover && <option value={extraCover}>{extraCover}</option>}
+                    </select>
+                    <UiIcon name="chevron-down" size={15} className="km-eq-select-caret" />
+                  </span>
                 </div>
 
                 <div className="km-eq-field">
                   <label className="km-eq-lbl" htmlFor={`${idPrefix}-redirect`}>
                     {t('equip.edit.redirectLabel')}
                   </label>
-                  <select
-                    id={`${idPrefix}-redirect`}
-                    className="km-eq-select"
-                    value={draft.redirect}
-                    disabled={effectiveBusy}
-                    onChange={(e) => setDraft((p) => (p ? { ...p, redirect: e.target.value } : p))}
-                  >
-                    <option value="">{t('equip.edit.noneOption')}</option>
-                    {peers.map((peer) => (
-                      <option key={peer.key} value={peer.key}>
-                        {peer.name}
-                      </option>
-                    ))}
-                    {extraRedirect && <option value={extraRedirect}>{extraRedirect}</option>}
-                  </select>
+                  <span className="km-eq-select-wrap">
+                    <select
+                      id={`${idPrefix}-redirect`}
+                      className="km-eq-select"
+                      value={draft.redirect}
+                      disabled={effectiveBusy}
+                      onChange={(e) => setDraft((p) => (p ? { ...p, redirect: e.target.value } : p))}
+                    >
+                      <option value="">{t('equip.edit.noneOption')}</option>
+                      {peers.map((peer) => (
+                        <option key={peer.key} value={peer.key}>
+                          {peer.name}
+                        </option>
+                      ))}
+                      {extraRedirect && <option value={extraRedirect}>{extraRedirect}</option>}
+                    </select>
+                    <UiIcon name="chevron-down" size={15} className="km-eq-select-caret" />
+                  </span>
                 </div>
               </div>
             )}
@@ -427,20 +433,23 @@ export function EquipEditSheet({ target, peers, busy, error, onClose, onSave }: 
                       <div className="km-eq-trig-mech">
                         <label className="km-eq-trig-sub">
                           <span>{t('equip.edit.triggerStatusLabel')}</span>
-                          <select
-                            className="km-eq-select km-eq-select-sm"
-                            aria-label={`${evLabel} ${t('equip.edit.triggerStatusLabel')}`}
-                            value={td.status}
-                            disabled={effectiveBusy}
-                            onChange={(e) => updateTrigger(field, { status: e.target.value })}
-                          >
-                            <option value="">{t('equip.edit.triggerStatusNone')}</option>
-                            {meta.statuses.map((st) => (
-                              <option key={st} value={st}>
-                                {t(STATUS_LABEL_KEYS[st])}
-                              </option>
-                            ))}
-                          </select>
+                          <span className="km-eq-select-wrap">
+                            <select
+                              className="km-eq-select km-eq-select-sm"
+                              aria-label={`${evLabel} ${t('equip.edit.triggerStatusLabel')}`}
+                              value={td.status}
+                              disabled={effectiveBusy}
+                              onChange={(e) => updateTrigger(field, { status: e.target.value })}
+                            >
+                              <option value="">{t('equip.edit.triggerStatusNone')}</option>
+                              {meta.statuses.map((st) => (
+                                <option key={st} value={st}>
+                                  {t(STATUS_LABEL_KEYS[st])}
+                                </option>
+                              ))}
+                            </select>
+                            <UiIcon name="chevron-down" size={14} className="km-eq-select-caret" />
+                          </span>
                         </label>
 
                         <div className="km-eq-trig-sub">

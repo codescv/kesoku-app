@@ -62,6 +62,14 @@ describe('equipment concrete effects & direct editor', () => {
     // Dual-bond (cover + redirect) preserved independently
     expect((within(sheet).getByLabelText(/代扛分伤/) as HTMLSelectElement).value).toBe('队友甲');
     expect((within(sheet).getByLabelText(/转伤目标/) as HTMLSelectElement).value).toBe('队友甲');
+    // Every select inside EquipEditSheet is wrapped with a custom flat SVG chevron-down caret
+    const eqSelects = Array.from(sheet.querySelectorAll('select'));
+    expect(eqSelects.length).toBeGreaterThanOrEqual(3);
+    for (const sel of eqSelects) {
+      const wrap = sel.parentElement;
+      expect(wrap?.classList.contains('km-eq-select-wrap')).toBe(true);
+      expect(wrap?.querySelector('.km-eq-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
+    }
 
     // Edit fx freely, add on_hit mechanical status + hp, enable on_dodge buffed, and save
     fireEvent.change(within(sheet).getByLabelText(/特效说明/), { target: { value: '全新自由fx+999' } });
@@ -145,11 +153,23 @@ describe('equipment concrete effects & direct editor', () => {
     const card = await screen.findByTestId('shop-card-s1');
     expect(card.textContent).toContain('敌 失衡 · 自身 HP+3');
     expect(card.textContent).toContain('仅演出');
+    // Shelf buyer select uses custom chevron wrapper
+    const shelfSelect = card.querySelector('select');
+    expect(shelfSelect?.parentElement?.classList.contains('ks-select-wrap')).toBe(true);
+    expect(shelfSelect?.parentElement?.querySelector('.ks-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
 
     // Switch to Custom Forge and attach on_dodge status + hp
     fireEvent.click(screen.getByRole('tab', { name: /定制锻造/ }));
     fireEvent.change(screen.getByPlaceholderText(/名称|名字/), { target: { value: '顺风鞋' } });
     fireEvent.click(screen.getByRole('button', { name: '闪避借势' }));
+    const customPane = screen.getByTestId('shop-tab-custom');
+    const customSelects = Array.from(customPane.querySelectorAll('select'));
+    expect(customSelects.length).toBeGreaterThanOrEqual(2);
+    for (const sel of customSelects) {
+      const wrap = sel.parentElement;
+      expect(wrap?.classList.contains('ks-select-wrap')).toBe(true);
+      expect(wrap?.querySelector('.ks-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
+    }
     fireEvent.change(screen.getByLabelText('附加状态'), { target: { value: 'buffed' } });
     fireEvent.click(screen.getByLabelText('HP 变动 +1'));
     fireEvent.click(screen.getByRole('button', { name: /立即锻造/ }));

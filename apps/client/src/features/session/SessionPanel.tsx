@@ -661,7 +661,7 @@ export function SessionPanel({ onNavigate }: { onNavigate?: () => void }) {
                 onClick={() => (actions.setUi({ screen: 'memory', toolReturnScreen: 'chat', drawerOpen: false }), go())}
               >
                 <UiIcon name="brain" size={18} />
-                <span>{t('session.memory')}</span>
+                <span className="k-foot-btn-label">{t('session.memory')}</span>
                 {pending > 0 && <span className="k-badge-dot" aria-label={t('session.pendingCountAria', { count: pending })}>{pending}</span>}
               </button>
               <button
@@ -672,7 +672,7 @@ export function SessionPanel({ onNavigate }: { onNavigate?: () => void }) {
                 onClick={() => (actions.setUi({ screen: 'tools', toolReturnScreen: 'chat', drawerOpen: false }), go())}
               >
                 <UiIcon name="apps" size={17} />
-                <span>{t('session.tools')}</span>
+                <span className="k-foot-btn-label">{t('session.tools')}</span>
                 {hasActiveWorkout && <span className="k-sidebar-tools-dot" data-testid="sidebar-tools-active-dot" aria-hidden />}
               </button>
             </div>

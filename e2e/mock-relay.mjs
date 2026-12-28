@@ -385,7 +385,21 @@ function createInitialFixtureState() {
         'game/ledger.json': { global: { gold: 300 } },
         'game/party.json': {
           members: {
-            队长甲: { name: '队长甲', role: 'player', level: 2, hp: 24, max_hp: 24, equip: {} },
+            队长甲: {
+              name: '队长甲',
+              role: 'player',
+              level: 2,
+              hp: 24,
+              max_hp: 24,
+              equip: {
+                accessory: {
+                  name: '星港通讯扣',
+                  ac: 1,
+                  fx: '稳定信号',
+                  on_hit: { text: '预警闪光', status: '', hp: 0 },
+                },
+              },
+            },
             队友乙: { name: '队友乙', role: 'active', level: 2, hp: 20, max_hp: 20, equip: {} },
           },
         },

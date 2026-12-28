@@ -30,6 +30,7 @@ watches:
 - Per-session scroll positions (`scrollMemory.ts`) are strictly isolated: scrolling session A up, switching to session B (which starts pinned at bottom tail or its own offset), and returning to session A restores session A's saved scroll offset without cross-session leakage.
 - Switching sessions clears `ui.composerPick`, `ui.composerQuote`, `ui.composerAction`, and closes `HouseRulesModal` if open for another session.
 - Desktop right-click opens `session-edit-menu` with `data-popover="true"` clamped inside viewport bounds; renaming updates the row title immediately.
+- Sidebar footer `sidebar-memory-btn` and `sidebar-tools-btn` use adaptive wrap layout (`.k-spanel-foot-row`) so full button labels (`.k-foot-btn-label`) never clip or collide with the pending proposal `.k-badge-dot` across `zh-CN`, `en`, and `ja` on desktop and mobile.
 
 ## Source Anchors
 - `apps/client/src/features/session/SessionPanel.tsx`

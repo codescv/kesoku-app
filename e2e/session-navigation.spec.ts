@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assertNoHorizontalOverflow, openKesokuPage } from './helpers/kesoku';
+import { assertNoHorizontalOverflow, captureVibeScoutScreenshot, openKesokuPage } from './helpers/kesoku';
 
 test.describe('Session Navigation & Isolation', () => {
   test('@session-navigation switches sessions with independent scroll restoration, zero cross-session staged-pick leak, search, and popover rename', async ({
@@ -87,6 +87,81 @@ test.describe('Session Navigation & Isolation', () => {
       errors.assertZeroErrors('session-navigation');
     } finally {
       await context.close();
+    }
+  });
+
+  test('@session-navigation renders unclipped sidebar Memory & Tools labels with pending badge across zh-CN, en, ja on desktop and mobile', async ({
+    browser,
+  }) => {
+    const cases = [
+      { locale: 'zh-CN', viewport: 'desktop' as const, colorScheme: 'light' as const, memory: '记忆库', tools: '工具' },
+      { locale: 'en', viewport: 'desktop' as const, colorScheme: 'dark' as const, memory: 'Memory', tools: 'Tools' },
+      { locale: 'ja', viewport: 'desktop' as const, colorScheme: 'dark' as const, memory: '記憶ライブラリ', tools: 'ツール' },
+      { locale: 'ja', viewport: 'mobile' as const, colorScheme: 'light' as const, memory: '記憶ライブラリ', tools: 'ツール' },
+    ];
+
+    for (const c of cases) {
+      const label = `sidebar-footer-${c.locale}-${c.viewport}-${c.colorScheme}`;
+      const { context, page, errors } = await openKesokuPage(browser, {
+        viewport: c.viewport,
+        colorScheme: c.colorScheme,
+        locale: c.locale,
+      });
+
+      try {
+        if (c.viewport === 'mobile') {
+          await page.locator('.k-topbar .k-icon-btn').first().click();
+          await expect(page.locator('.k-drawer[role="dialog"]')).toBeVisible();
+        }
+
+        const memBtn = page.getByTestId('sidebar-memory-btn');
+        const toolsBtn = page.getByTestId('sidebar-tools-btn');
+        await expect(memBtn).toBeVisible();
+        await expect(toolsBtn).toBeVisible();
+        await expect(memBtn.locator('.k-foot-btn-label')).toHaveText(c.memory);
+        await expect(toolsBtn.locator('.k-foot-btn-label')).toHaveText(c.tools);
+        await expect(memBtn.locator('.k-badge-dot')).toHaveText('1');
+
+        const metrics = await page.evaluate(() => {
+          const readBtn = (testId: string) => {
+            const btn = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+            const lbl = btn?.querySelector<HTMLElement>('.k-foot-btn-label') ?? null;
+            const badge = btn?.querySelector<HTMLElement>('.k-badge-dot') ?? null;
+            if (!btn || !lbl) return null;
+            const bRect = btn.getBoundingClientRect();
+            const lRect = lbl.getBoundingClientRect();
+            const dRect = badge?.getBoundingClientRect() ?? null;
+            return {
+              btnWidth: bRect.width,
+              labelScrollW: lbl.scrollWidth,
+              labelClientW: lbl.clientWidth,
+              labelClipped: lbl.scrollWidth > lbl.clientWidth + 1,
+              labelInsideBtn: lRect.left >= bRect.left && lRect.right <= bRect.right + 1,
+              badgeOverlapLabel: dRect ? dRect.left < lRect.right - 0.5 : false,
+              badgeInsideBtn: dRect ? dRect.right <= bRect.right + 1 : true,
+            };
+          };
+          return {
+            memory: readBtn('sidebar-memory-btn'),
+            tools: readBtn('sidebar-tools-btn'),
+          };
+        });
+
+        expect(metrics.memory, `[${label}] memory button`).not.toBeNull();
+        expect(metrics.tools, `[${label}] tools button`).not.toBeNull();
+        expect(metrics.memory!.labelClipped, `[${label}] memory label clipped (${metrics.memory!.labelScrollW} vs ${metrics.memory!.labelClientW})`).toBe(false);
+        expect(metrics.memory!.labelInsideBtn, `[${label}] memory label inside button`).toBe(true);
+        expect(metrics.memory!.badgeOverlapLabel, `[${label}] badge overlaps memory label`).toBe(false);
+        expect(metrics.memory!.badgeInsideBtn, `[${label}] badge inside memory button`).toBe(true);
+        expect(metrics.tools!.labelClipped, `[${label}] tools label clipped (${metrics.tools!.labelScrollW} vs ${metrics.tools!.labelClientW})`).toBe(false);
+        expect(metrics.tools!.labelInsideBtn, `[${label}] tools label inside button`).toBe(true);
+
+        await assertNoHorizontalOverflow(page, label);
+        await captureVibeScoutScreenshot(page, `kesoku-${label}`);
+        errors.assertZeroErrors(label);
+      } finally {
+        await context.close();
+      }
     }
   });
 });

@@ -450,15 +450,48 @@
 .ks-req-input:focus {
   background: var(--card);
 }
+.ks-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.ks-select-wrap.is-full {
+  display: flex;
+  width: 100%;
+}
 .ks-select {
+  appearance: none;
+  -webkit-appearance: none;
   width: auto;
+  max-width: 100%;
+  min-width: 0;
   min-height: 34px;
-  padding: 4px 8px;
+  padding: 4px 32px 4px 10px;
   font-weight: 700;
+  cursor: pointer;
+  text-overflow: ellipsis;
 }
 .ks-select-full {
   width: 100%;
   min-height: 38px;
+  padding: 7px 34px 7px 12px;
+}
+.ks-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ks-select-caret {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-2);
+  pointer-events: none;
+}
+.ks-select:disabled + .ks-select-caret {
+  opacity: 0.45;
 }
 
 .ks-btn {
@@ -728,6 +761,7 @@
   font-weight: 800;
   color: var(--ink-2);
   min-width: 0;
+  max-width: 100%;
 }
 .ks-buyer-prefix {
   flex-shrink: 0;

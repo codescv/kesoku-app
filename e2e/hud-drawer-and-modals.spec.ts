@@ -295,8 +295,75 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
         await page.getByTestId('trpg-shop-btn').click();
         await expect(shopSheet).toBeVisible();
         await expect(page.getByTestId('shop-gold-pill')).toContainText('210');
-        await assertNoHorizontalOverflow(page, `${run.label}-after-buy`);
+
+        const assertCustomSelects = async (rootSelector: string, caretSelector: string, minCount: number, tag: string) => {
+          const metrics = await page.evaluate(
+            ({ rootSel, caretSel }) => {
+              const root = document.querySelector(rootSel);
+              if (!root) return [];
+              return Array.from(root.querySelectorAll<HTMLSelectElement>('select')).map((sel) => {
+                const wrap = sel.parentElement;
+                const caret = wrap?.querySelector<HTMLElement>(caretSel) ?? null;
+                const sRect = sel.getBoundingClientRect();
+                const cRect = caret?.getBoundingClientRect() ?? null;
+                const cs = getComputedStyle(sel);
+                return {
+                  visible: sRect.width > 0 && sRect.height > 0,
+                  appearance: cs.appearance,
+                  padLeft: parseFloat(cs.paddingLeft),
+                  padRight: parseFloat(cs.paddingRight),
+                  hasCaret: Boolean(caret && cRect),
+                  caretRightGap: cRect ? sRect.right - parseFloat(cs.borderRightWidth) - cRect.right : -1,
+                  caretInsideSelect: cRect ? cRect.left > sRect.left && cRect.right < sRect.right : false,
+                };
+              });
+            },
+            { rootSel: rootSelector, caretSel: caretSelector },
+          );
+          const visible = metrics.filter((m) => m.visible);
+          expect(visible.length, `[${tag}] expected at least ${minCount} visible selects`).toBeGreaterThanOrEqual(minCount);
+          for (const m of visible) {
+            expect(m.appearance, `[${tag}] native appearance`).toBe('none');
+            expect(m.padLeft, `[${tag}] padLeft`).toBeGreaterThanOrEqual(10);
+            expect(m.padRight, `[${tag}] padRight`).toBeGreaterThanOrEqual(30);
+            expect(m.padRight, `[${tag}] padRight upper`).toBeLessThanOrEqual(36);
+            expect(m.hasCaret, `[${tag}] custom caret`).toBe(true);
+            expect(m.caretRightGap, `[${tag}] caretRightGap`).toBeGreaterThanOrEqual(8);
+            expect(m.caretInsideSelect, `[${tag}] caretInsideSelect`).toBe(true);
+          }
+        };
+
+        // 4. Verify Shelf, Evolve, and Custom Forge selects use custom chevron with balanced right padding
+        await assertCustomSelects('[data-testid="trpg-shop-sheet"]', '.ks-select-caret', 1, `${run.label}-shop-shelf`);
+        await shopSheet.getByRole('tab').nth(1).click();
+        await expect(page.getByTestId('shop-tab-evolve')).toBeVisible();
+        await assertCustomSelects('[data-testid="shop-tab-evolve"]', '.ks-select-caret', 1, `${run.label}-shop-evolve`);
+
+        await shopSheet.getByRole('tab').nth(2).click();
+        await expect(page.getByTestId('shop-tab-custom')).toBeVisible();
+        // Activate a trigger + damage-share target so all 3 Custom Forge selects are visible and checked
+        await page.locator('[data-testid="shop-tab-custom"] .ks-vibes').first().locator('button').nth(1).click();
+        await page.locator('[data-testid="shop-custom-share"] .ks-vibes button').nth(1).click();
+        await assertCustomSelects('[data-testid="shop-tab-custom"]', '.ks-select-caret', 3, `${run.label}-shop-custom`);
+        await assertNoHorizontalOverflow(page, `${run.label}-shop-custom`);
         await captureVibeScoutScreenshot(page, `kesoku-${run.label}`);
+
+        // Close ShopSheet, then open EquipEditSheet from Party panel and verify its custom selects
+        await page.keyboard.press('Escape');
+        await expect(shopSheet).toHaveCount(0);
+
+        if (run.viewport === 'mobile') {
+          await page.getByTestId('mode-hud-wrap').getByRole('button', { name: /小队|Party|パーティ/ }).click();
+          await expect(page.getByTestId('equip-edit-accessory')).toBeVisible();
+        }
+        await page.getByTestId('equip-edit-accessory').click();
+        const equipSheet = page.getByTestId('equip-edit-sheet');
+        await expect(equipSheet).toBeVisible();
+        await assertCustomSelects('[data-testid="equip-edit-sheet"]', '.km-eq-select-caret', 3, `${run.label}-equip-edit`);
+        await assertNoHorizontalOverflow(page, `${run.label}-equip-edit`);
+        await captureVibeScoutScreenshot(page, `kesoku-${run.label}-equip-edit`);
+        await page.keyboard.press('Escape');
+        await expect(equipSheet).toHaveCount(0);
 
         errors.assertZeroErrors(run.label);
       } finally {

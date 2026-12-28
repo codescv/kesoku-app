@@ -518,7 +518,7 @@ h1, h2, h3, strong, b { font-weight: 800; }
 .k-hit-snippet { font-size: 14px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .k-spanel-foot { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--line); padding-top: 8px; }
 .k-foot-btn { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--subcard); font-weight: 800; font-size: 15px; text-align: left; position: relative; }
-.k-badge-dot { margin-left: auto; min-width: 22px; height: 22px; border-radius: 11px; background: var(--danger); color: #fff; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; }
+.k-badge-dot { margin-left: auto; flex-shrink: 0; min-width: 22px; height: 22px; border-radius: 11px; background: var(--danger); color: #fff; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; }
 .k-conn-line { font-size: 12.5px; font-weight: 800; color: var(--ink-2); padding: 2px 4px; }
 .k-empty { padding: 16px; text-align: center; color: var(--ink-2); font-weight: 700; font-size: 14px; }
 
@@ -1022,9 +1022,9 @@ html, body, #root { width: 100%; max-width: 100vw; overflow-x: hidden; }
 .k-md img, .k-segs img { max-width: 100%; height: auto; }
 
 /* ── v0.1.18 · Sticky Notes (简易便签 · $AWD/notes.md) & Inspector switcher ── */
-.k-spanel-foot-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.k-spanel-foot-row .k-foot-btn { padding: 0 10px; min-width: 0; font-size: 14.5px; }
-.k-spanel-foot-row .k-foot-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-spanel-foot-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.k-spanel-foot-row .k-foot-btn { flex: 1 0 auto; max-width: 100%; min-width: 0; gap: 6px; padding: 0 10px; font-size: 14.5px; }
+.k-spanel-foot-row .k-foot-btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-foot-btn.is-active { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary-strong); }
 .k-foot-btn.is-active .k-icon { color: var(--primary-strong); }
 .k-sidebar-tools-dot { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex-shrink: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
