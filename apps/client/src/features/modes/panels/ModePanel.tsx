@@ -1142,7 +1142,7 @@ function signed(n: number): string {
 }
 
 export interface EquipTag {
-  kind: 'miss' | 'crit' | 'combo';
+  kind: 'miss' | 'crit' | 'hit' | 'dodge' | 'cover' | 'redirect' | 'combo';
   text: string;
 }
 
@@ -1169,10 +1169,18 @@ function equipTags(it: Dict): EquipTag[] {
   const tags: EquipTag[] = [];
   const miss = triggerText(it.on_miss);
   const crit = triggerText(it.on_crit);
+  const hit = triggerText(it.on_hit);
+  const dodge = triggerText(it.on_dodge);
+  const cover = pick(it, 'cover');
+  const redirect = pick(it, 'redirect');
   const gainKey = COMBO_GAIN_KEYS[str(it.combo_gain).toLowerCase()];
   const gain = gainKey ? tGlobal(gainKey) : '';
   if (miss) tags.push({ kind: 'miss', text: miss });
   if (crit) tags.push({ kind: 'crit', text: crit });
+  if (hit) tags.push({ kind: 'hit', text: hit });
+  if (dodge) tags.push({ kind: 'dodge', text: dodge });
+  if (cover) tags.push({ kind: 'cover', text: cover });
+  if (redirect) tags.push({ kind: 'redirect', text: redirect });
   if (gain) tags.push({ kind: 'combo', text: gain });
   return tags;
 }
@@ -1381,6 +1389,10 @@ export function bondInfo(bond: unknown): BondInfo | null {
 const EQUIP_TAG_STYLE: Record<EquipTag['kind'], readonly [string, MessageKey]> = {
   miss: ['kc-badge-warn', 'trpg.equipTag.miss'],
   crit: ['kc-badge-primary', 'trpg.equipTag.crit'],
+  hit: ['kc-badge-accent', 'trpg.equipTag.hit'],
+  dodge: ['kc-badge-mode', 'trpg.equipTag.dodge'],
+  cover: ['kc-badge-accent', 'trpg.equipTag.cover'],
+  redirect: ['kc-badge-warn', 'trpg.equipTag.redirect'],
   combo: ['kc-badge-mode', 'trpg.equipTag.combo'],
 };
 

@@ -492,6 +492,16 @@ describe('ModePanel', () => {
     expect(rows[2]).toMatchObject({ exclusive: false, tags: [] });
     // Legacy plain-string slot.
     expect(equipRows({ weapon: '木刀' })).toEqual([{ slot: '武器', name: '木刀', bonuses: [], exclusive: false, tags: [] }]);
+    // Reactive hit/dodge triggers and cover/redirect damage-sharing tags.
+    const shareRows = equipRows({
+      armor: { name: '甩锅风衣', ac: 2, on_hit: { text: '反震' }, on_dodge: { text: '借势' }, cover: '队友甲', redirect: '队友乙' },
+    });
+    expect(shareRows[0]?.tags).toEqual([
+      { kind: 'hit', text: '反震' },
+      { kind: 'dodge', text: '借势' },
+      { kind: 'cover', text: '队友甲' },
+      { kind: 'redirect', text: '队友乙' },
+    ]);
   });
 
   it('growthInfo / bondInfo: defensive defaults', () => {

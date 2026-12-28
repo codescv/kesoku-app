@@ -44,6 +44,7 @@ type ShopVibe = 'random' | 'plot' | 'roast' | 'mascot' | 'epic';
 type ShelfFilter = 'all' | EquipSlot | 'consumable';
 type CustomTriggerKind = 'none' | 'on_crit' | 'on_miss' | 'on_hit' | 'on_dodge';
 type CustomComboKind = '' | 'hit' | 'crit';
+type ShareMode = 'none' | 'cover' | 'redirect';
 
 interface BuyerInfo {
   key: string;
@@ -75,6 +76,8 @@ interface ShelfItem {
   on_crit: TriggerObj | null;
   on_hit: TriggerObj | null;
   on_dodge: TriggerObj | null;
+  cover: string;
+  redirect: string;
   combo_gain: string;
   effect: string;
   amount: string;
@@ -104,12 +107,22 @@ interface EvolvePreview {
   on_crit: TriggerObj | null;
   on_hit: TriggerObj | null;
   on_dodge: TriggerObj | null;
+  cover: string;
+  redirect: string;
   combo_gain: string;
   delta_notes: string[];
   evo_note: string;
   custom_req: string;
   price: number;
   base_price: number;
+  origPrice?: number;
+  origBasePrice?: number;
+  discountPct?: number;
+  baseDeltaNotes?: string[];
+  curCover?: string;
+  curRedirect?: string;
+  baseRawPtsDelta?: number;
+  origShareCount?: number;
 }
 
 const EQUIP_SLOTS: readonly EquipSlot[] = ['weapon', 'armor', 'accessory'];
@@ -201,6 +214,8 @@ function parseShelfItem(raw: unknown): ShelfItem | null {
     on_crit: parseTrigger(raw.on_crit),
     on_hit: parseTrigger(raw.on_hit),
     on_dodge: parseTrigger(raw.on_dodge),
+    cover: pick(raw, 'cover'),
+    redirect: pick(raw, 'redirect'),
     combo_gain: pick(raw, 'combo_gain').toLowerCase(),
     effect: pick(raw, 'effect').toLowerCase(),
     amount: pick(raw, 'amount'),
@@ -253,6 +268,8 @@ function hasSpecialGearProps(item: Dict | null): boolean {
       parseTrigger(item.on_crit) ||
       parseTrigger(item.on_hit) ||
       parseTrigger(item.on_dodge) ||
+      pick(item, 'cover') ||
+      pick(item, 'redirect') ||
       pick(item, 'combo_gain') ||
       pick(item, 'custom_req'),
   );
@@ -417,6 +434,8 @@ export function ShopSheet({
   const [customTrigger, setCustomTrigger] = useState<CustomTriggerKind>('none');
   const [customTriggerText, setCustomTriggerText] = useState('');
   const [customCombo, setCustomCombo] = useState<CustomComboKind>('');
+  const [customShareMode, setCustomShareMode] = useState<ShareMode>('none');
+  const [customShareTarget, setCustomShareTarget] = useState('');
   const [customFx, setCustomFx] = useState('');
   const [customVisual, setCustomVisual] = useState('');
   const [customReq, setCustomReq] = useState('');
@@ -467,6 +486,8 @@ export function ShopSheet({
     setCustomTrigger('none');
     setCustomTriggerText('');
     setCustomCombo('');
+    setCustomShareMode('none');
+    setCustomShareTarget('');
     setBusyKey(null);
     setErrorText(null);
     syncedShowForSessionRef.current = null;
@@ -603,13 +624,19 @@ export function ShopSheet({
   const buyerForShelfItem = useCallback(
     (it: ShelfItem): string => {
       if (it.kind === 'consumable') return '';
+      const isHiddenMystery = it.mystery && !it.revealed;
+      const isSelfShare = (k: string) => Boolean(!isHiddenMystery && k && (it.cover === k || it.redirect === k));
       const explicit = cardBuyerById[it.id];
       if (explicit && buyerByKey.has(explicit)) return explicit;
-      if (focusActor && buyerByKey.has(focusActor)) return focusActor;
-      if (it.recommended_actor && buyerByKey.has(it.recommended_actor)) return it.recommended_actor;
-      return defaultBuyerKey;
+      if (focusActor && buyerByKey.has(focusActor) && !isSelfShare(focusActor)) return focusActor;
+      if (it.recommended_actor && buyerByKey.has(it.recommended_actor) && !isSelfShare(it.recommended_actor)) {
+        return it.recommended_actor;
+      }
+      if (defaultBuyerKey && !isSelfShare(defaultBuyerKey)) return defaultBuyerKey;
+      const firstValid = buyers.find((b) => !isSelfShare(b.key));
+      return firstValid?.key ?? defaultBuyerKey;
     },
-    [cardBuyerById, buyerByKey, focusActor, defaultBuyerKey],
+    [cardBuyerById, buyerByKey, buyers, focusActor, defaultBuyerKey],
   );
 
   const updateShelfReq = useCallback((itemId: string, val: string) => {
@@ -687,24 +714,39 @@ export function ShopSheet({
 
   // Custom forge caps & live price
   const activeCustomBuyer = buyerByKey.get(customActor) ?? buyers[0] ?? null;
+  const customSharePeers = useMemo(
+    () => buyers.filter((b) => b.key !== activeCustomBuyer?.key),
+    [buyers, activeCustomBuyer],
+  );
   const customLevel = activeCustomBuyer?.level ?? 1;
   const hitCap = equipStatCap(customLevel);
   const acCap = equipStatCap(customLevel);
   const dmgCap = equipDmgCap(customLevel);
 
-  // Clamp custom steppers when switching buyer
+  // Clamp custom steppers & keep damage-share peer distinct from the wearer when switching buyer
   useEffect(() => {
     setCustomHit((v) => Math.min(v, hitCap));
     setCustomAc((v) => Math.min(v, acCap));
     setCustomDmg((v) => Math.min(v, dmgCap));
   }, [hitCap, acCap, dmgCap]);
 
+  useEffect(() => {
+    if (customShareMode === 'none') return;
+    if (!customSharePeers.length) {
+      setCustomShareMode('none');
+      setCustomShareTarget('');
+    } else if (!customSharePeers.some((b) => b.key === customShareTarget)) {
+      setCustomShareTarget(customSharePeers[0]!.key);
+    }
+  }, [customShareMode, customSharePeers, customShareTarget]);
+
   const customPts = useMemo(() => {
     let pts = Math.abs(customHit) + Math.abs(customAc) + Math.min(5, Math.abs(customDmg));
     if (customTrigger !== 'none') pts += 1;
     if (customCombo) pts += 1;
+    if (customShareMode !== 'none' && customShareTarget) pts += 1;
     return pts;
-  }, [customHit, customAc, customDmg, customTrigger, customCombo]);
+  }, [customHit, customAc, customDmg, customTrigger, customCombo, customShareMode, customShareTarget]);
 
   const customPrice = useMemo(
     () => estimateEquipPrice(customLevel, Math.max(1, customPts), discountPct),
@@ -845,6 +887,20 @@ export function ShopSheet({
         ...(c.on_crit ? { on_crit: c.on_crit } : {}),
         ...(c.on_hit ? { on_hit: c.on_hit } : {}),
         ...(c.on_dodge ? { on_dodge: c.on_dodge } : {}),
+        ...(c.kind === 'evolve'
+          ? c.cover !== undefined
+            ? { cover: c.cover }
+            : {}
+          : c.cover
+            ? { cover: c.cover }
+            : {}),
+        ...(c.kind === 'evolve'
+          ? c.redirect !== undefined
+            ? { redirect: c.redirect }
+            : {}
+          : c.redirect
+            ? { redirect: c.redirect }
+            : {}),
         ...(c.combo_gain ? { combo_gain: c.combo_gain } : {}),
         ...(c.custom_req.trim() ? { custom_req: c.custom_req.trim() } : {}),
       };
@@ -968,17 +1024,84 @@ export function ShopSheet({
         on_crit: parseTrigger(p.on_crit),
         on_hit: parseTrigger(p.on_hit),
         on_dodge: parseTrigger(p.on_dodge),
+        cover: pick(p, 'cover'),
+        redirect: pick(p, 'redirect'),
         combo_gain: pick(p, 'combo_gain').toLowerCase(),
         delta_notes: arr(p.delta_notes).map((x) => str(x)).filter(Boolean),
         evo_note: pick(p, 'evo_note'),
         custom_req: pick(p, 'custom_req'),
         price: Math.max(20, Math.trunc(num(p.price) ?? 60)),
         base_price: Math.max(20, Math.trunc(num(p.base_price) ?? num(p.price) ?? 60)),
+        origPrice: Math.max(20, Math.trunc(num(p.price) ?? 60)),
+        origBasePrice: Math.max(20, Math.trunc(num(p.base_price) ?? num(p.price) ?? 60)),
+        discountPct:
+          num(p.discount_pct) !== null
+            ? Math.max(0, Math.min(80, Math.trunc(num(p.discount_pct)!)))
+            : discountPct,
+        baseDeltaNotes: arr(p.delta_notes)
+          .map((x) => str(x))
+          .filter((d) => Boolean(d) && !/^(?:替.+分伤|转伤→.+)$/.test(d)),
+        curCover: pick(activeEvolveCurrent, 'cover'),
+        curRedirect: pick(activeEvolveCurrent, 'redirect'),
+        ...(num(p.raw_pts_delta) !== null ? { baseRawPtsDelta: Math.trunc(num(p.raw_pts_delta)!) } : {}),
+        origShareCount: (pick(p, 'cover') ? 1 : 0) + (pick(p, 'redirect') ? 1 : 0),
       };
       setEvolveAvoid(nextAvoid);
       setEvolvePreview(parsed);
     },
-    [readOnly, activeEvolveBuyer, activeEvolveCurrent, evolvePreview, evolveAvoid, evolveSlot, evolveWish, runShopRpc],
+    [readOnly, activeEvolveBuyer, activeEvolveCurrent, evolvePreview, evolveAvoid, evolveSlot, evolveWish, discountPct, runShopRpc],
+  );
+
+  const updateEvolveShare = useCallback(
+    (mode: ShareMode, target: string) => {
+      setEvolvePreview((prev) => {
+        if (!prev) return prev;
+        const peers = buyers.filter((b) => b.key !== prev.actor);
+        const resolvedTarget =
+          mode === 'none'
+            ? ''
+            : target && peers.some((b) => b.key === target)
+              ? target
+              : peers[0]?.key ?? '';
+        const nextCover = mode === 'cover' ? resolvedTarget : '';
+        const nextRedirect = mode === 'redirect' ? resolvedTarget : '';
+        let nextPrice = prev.price;
+        let nextBasePrice = prev.base_price;
+        if (prev.baseRawPtsDelta !== undefined) {
+          const nextCount = (nextCover ? 1 : 0) + (nextRedirect ? 1 : 0);
+          const origCount = prev.origShareCount ?? 0;
+          const origFeePts = Math.max(1, prev.baseRawPtsDelta);
+          const feePts = Math.max(1, prev.baseRawPtsDelta + (nextCount - origCount));
+          if (feePts === origFeePts && prev.origPrice !== undefined && prev.origBasePrice !== undefined) {
+            nextPrice = prev.origPrice;
+            nextBasePrice = prev.origBasePrice;
+          } else {
+            const lv = buyerByKey.get(prev.actor)?.level ?? 1;
+            const effDisc = prev.discountPct ?? discountPct;
+            nextPrice = estimateEquipPrice(lv, feePts, effDisc);
+            nextBasePrice = estimateEquipPrice(lv, feePts, 0);
+          }
+        }
+        const baseNotes =
+          prev.baseDeltaNotes ?? prev.delta_notes.filter((d) => !/^(?:替.+分伤|转伤→.+)$/.test(d));
+        const nextDeltaNotes = [...baseNotes];
+        if (nextCover && nextCover !== (prev.curCover ?? '')) {
+          nextDeltaNotes.push(t('shop.shareCoverBadge', { name: buyerByKey.get(nextCover)?.name || nextCover }));
+        }
+        if (nextRedirect && nextRedirect !== (prev.curRedirect ?? '')) {
+          nextDeltaNotes.push(t('shop.shareRedirectBadge', { name: buyerByKey.get(nextRedirect)?.name || nextRedirect }));
+        }
+        return {
+          ...prev,
+          cover: nextCover,
+          redirect: nextRedirect,
+          delta_notes: nextDeltaNotes,
+          price: nextPrice,
+          base_price: nextBasePrice,
+        };
+      });
+    },
+    [buyers, buyerByKey, discountPct, t],
   );
 
   const buildEvolveEntry = useCallback((): CartEntry | null => {
@@ -1000,6 +1123,8 @@ export function ShopSheet({
       on_crit: evolvePreview.on_crit,
       on_hit: evolvePreview.on_hit,
       on_dodge: evolvePreview.on_dodge,
+      cover: evolvePreview.cover,
+      redirect: evolvePreview.redirect,
       combo_gain: evolvePreview.combo_gain,
       oldName: evolvePreview.old_name,
     };
@@ -1026,6 +1151,18 @@ export function ShopSheet({
     setCustomVisual(pick(idea, 'visual'));
     const cg = pick(idea, 'combo_gain').toLowerCase();
     setCustomCombo(cg === 'hit' || cg === 'crit' ? cg : '');
+    const ideaRed = pick(idea, 'redirect');
+    const ideaCov = pick(idea, 'cover');
+    if (ideaRed && ideaRed !== activeCustomBuyer.key && buyerByKey.has(ideaRed)) {
+      setCustomShareMode('redirect');
+      setCustomShareTarget(ideaRed);
+    } else if (ideaCov && ideaCov !== activeCustomBuyer.key && buyerByKey.has(ideaCov)) {
+      setCustomShareMode('cover');
+      setCustomShareTarget(ideaCov);
+    } else {
+      setCustomShareMode('none');
+      setCustomShareTarget('');
+    }
     const trigPairs: Array<[CustomTriggerKind, TriggerObj | null]> = [
       ['on_crit', parseTrigger(idea.on_crit)],
       ['on_miss', parseTrigger(idea.on_miss)],
@@ -1040,7 +1177,7 @@ export function ShopSheet({
       setCustomTrigger('none');
       setCustomTriggerText('');
     }
-  }, [readOnly, activeCustomBuyer, customSlot, customName, vibe, hitCap, acCap, dmgCap, runShopRpc]);
+  }, [readOnly, activeCustomBuyer, customSlot, customName, vibe, hitCap, acCap, dmgCap, buyerByKey, runShopRpc]);
 
   const buildCustomEntry = useCallback((): CartEntry | null => {
     if (!activeCustomBuyer || !customName.trim() || customPts <= 0) return null;
@@ -1077,6 +1214,8 @@ export function ShopSheet({
       ...(customTrigger === 'on_miss' && trigObj ? { on_miss: trigObj } : {}),
       ...(customTrigger === 'on_hit' && trigObj ? { on_hit: trigObj } : {}),
       ...(customTrigger === 'on_dodge' && trigObj ? { on_dodge: trigObj } : {}),
+      ...(customShareMode === 'cover' && customShareTarget ? { cover: customShareTarget } : {}),
+      ...(customShareMode === 'redirect' && customShareTarget ? { redirect: customShareTarget } : {}),
       ...(customCombo ? { combo_gain: customCombo } : {}),
     };
   }, [
@@ -1093,6 +1232,8 @@ export function ShopSheet({
     customDmg,
     customFx,
     customVisual,
+    customShareMode,
+    customShareTarget,
     customCombo,
     t,
   ]);
@@ -1490,6 +1631,14 @@ export function ShopSheet({
                     if (it.on_miss) triggers.push({ label: t('trpg.equipTag.miss'), text: it.on_miss.text, tone: 'kc-badge-warn' });
                     if (it.on_hit) triggers.push({ label: t('shop.customTriggerHit'), text: it.on_hit.text, tone: 'kc-badge-accent' });
                     if (it.on_dodge) triggers.push({ label: t('shop.customTriggerDodge'), text: it.on_dodge.text, tone: 'kc-badge-mode' });
+                    if (it.cover) {
+                      const nm = buyerByKey.get(it.cover)?.name || it.cover;
+                      triggers.push({ label: t('trpg.equipTag.cover'), text: t('shop.shareCoverBadge', { name: nm }), tone: 'kc-badge-accent' });
+                    }
+                    if (it.redirect) {
+                      const nm = buyerByKey.get(it.redirect)?.name || it.redirect;
+                      triggers.push({ label: t('trpg.equipTag.redirect'), text: t('shop.shareRedirectBadge', { name: nm }), tone: 'kc-badge-warn' });
+                    }
                     if (it.combo_gain === 'hit' || it.combo_gain === 'crit') {
                       triggers.push({
                         label: t('trpg.equipTag.combo'),
@@ -1633,11 +1782,17 @@ export function ShopSheet({
                                     onChange={(e) => updateShelfBuyer(it.id, e.target.value)}
                                     aria-label={`${it.name} ${t('shop.buyerLabel')}`}
                                   >
-                                    {buyers.map((b) => (
-                                      <option key={b.key} value={b.key}>
-                                        {b.name}
-                                      </option>
-                                    ))}
+                                    {buyers.map((b) => {
+                                      const selfConflict =
+                                        !isHiddenMystery &&
+                                        buyers.length > 1 &&
+                                        (it.cover === b.key || it.redirect === b.key);
+                                      return (
+                                        <option key={b.key} value={b.key} disabled={selfConflict}>
+                                          {b.name}
+                                        </option>
+                                      );
+                                    })}
                                   </select>
                                 </label>
                               ) : (
@@ -1829,6 +1984,72 @@ export function ShopSheet({
                         placeholder={t('shop.reqPh')}
                         disabled={readOnly}
                       />
+                      {(() => {
+                        const evoPeers = buyers.filter((b) => b.key !== evolvePreview.actor);
+                        if (!evoPeers.length) return null;
+                        const evoShareMode: ShareMode = evolvePreview.redirect
+                          ? 'redirect'
+                          : evolvePreview.cover
+                            ? 'cover'
+                            : 'none';
+                        const rawTarget = evolvePreview.redirect || evolvePreview.cover;
+                        const evoShareTarget =
+                          rawTarget && evoPeers.some((b) => b.key === rawTarget) ? rawTarget : evoPeers[0]!.key;
+                        return (
+                          <div className="ks-field" data-testid="shop-evolve-share">
+                            <span className="ks-sub-lbl">{t('shop.shareLabel')}</span>
+                            {evolvePreview.cover && evolvePreview.redirect && (
+                              <div className="ks-stats-row">
+                                <span className="kc-badge kc-badge-accent">
+                                  {t('shop.shareCoverBadge', {
+                                    name: buyerByKey.get(evolvePreview.cover)?.name || evolvePreview.cover,
+                                  })}
+                                </span>
+                                <span className="kc-badge kc-badge-warn">
+                                  {t('shop.shareRedirectBadge', {
+                                    name: buyerByKey.get(evolvePreview.redirect)?.name || evolvePreview.redirect,
+                                  })}
+                                </span>
+                              </div>
+                            )}
+                            <div className="ks-vibes">
+                              {(
+                                [
+                                  ['none', 'shop.shareNone'],
+                                  ['cover', 'shop.shareCover'],
+                                  ['redirect', 'shop.shareRedirect'],
+                                ] as const
+                              ).map(([mk, lk]) => (
+                                <button
+                                  key={mk}
+                                  type="button"
+                                  className={'ks-chip' + (evoShareMode === mk ? ' is-on' : '')}
+                                  aria-pressed={evoShareMode === mk}
+                                  disabled={readOnly}
+                                  onClick={() => updateEvolveShare(mk, evoShareTarget)}
+                                >
+                                  {t(lk)}
+                                </button>
+                              ))}
+                            </div>
+                            {evoShareMode !== 'none' && (
+                              <select
+                                className="ks-select ks-select-full"
+                                aria-label={t('shop.shareTargetLabel')}
+                                value={evoShareTarget}
+                                disabled={readOnly}
+                                onChange={(e) => updateEvolveShare(evoShareMode, e.target.value)}
+                              >
+                                {evoPeers.map((b) => (
+                                  <option key={b.key} value={b.key}>
+                                    {b.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        );
+                      })()}
                       {!readOnly && (
                         <div className="ks-card-btns ks-preview-acts">
                           <button
@@ -2029,6 +2250,52 @@ export function ShopSheet({
                   </div>
                 </div>
 
+                {customSharePeers.length > 0 && (
+                  <div className="ks-field" data-testid="shop-custom-share">
+                    <span className="ks-sub-lbl">{t('shop.shareLabel')}</span>
+                    <div className="ks-vibes">
+                      {(
+                        [
+                          ['none', 'shop.shareNone'],
+                          ['cover', 'shop.shareCover'],
+                          ['redirect', 'shop.shareRedirect'],
+                        ] as const
+                      ).map(([mk, lk]) => (
+                        <button
+                          key={mk}
+                          type="button"
+                          className={'ks-chip' + (customShareMode === mk ? ' is-on' : '')}
+                          aria-pressed={customShareMode === mk}
+                          disabled={readOnly}
+                          onClick={() => {
+                            setCustomShareMode(mk);
+                            if (mk !== 'none' && !customSharePeers.some((b) => b.key === customShareTarget)) {
+                              setCustomShareTarget(customSharePeers[0]!.key);
+                            }
+                          }}
+                        >
+                          {t(lk)}
+                        </button>
+                      ))}
+                    </div>
+                    {customShareMode !== 'none' && (
+                      <select
+                        className="ks-select ks-select-full"
+                        aria-label={t('shop.shareTargetLabel')}
+                        value={customShareTarget || customSharePeers[0]!.key}
+                        disabled={readOnly}
+                        onChange={(e) => setCustomShareTarget(e.target.value)}
+                      >
+                        {customSharePeers.map((b) => (
+                          <option key={b.key} value={b.key}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )}
+
                 <input
                   type="text"
                   className="ks-input"
@@ -2072,6 +2339,8 @@ export function ShopSheet({
                           setCustomVisual('');
                           setCustomReq('');
                           setCustomTriggerText('');
+                          setCustomShareMode('none');
+                          setCustomShareTarget('');
                         }
                       }}
                     >
@@ -2092,6 +2361,8 @@ export function ShopSheet({
                               setCustomVisual('');
                               setCustomReq('');
                               setCustomTriggerText('');
+                              setCustomShareMode('none');
+                              setCustomShareTarget('');
                             }
                           });
                         }

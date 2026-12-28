@@ -179,6 +179,8 @@ export interface ShopCartDraftEntry {
   on_crit?: { text: string; status?: string; hp?: number } | null;
   on_hit?: { text: string; status?: string; hp?: number } | null;
   on_dodge?: { text: string; status?: string; hp?: number } | null;
+  cover?: string;
+  redirect?: string;
   combo_gain?: string;
   oldName?: string;
 }

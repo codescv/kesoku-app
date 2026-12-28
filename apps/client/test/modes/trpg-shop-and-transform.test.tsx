@@ -695,4 +695,102 @@ describe('Inline TRPG Shop UI inside chat', () => {
       expect(sendText).toHaveBeenCalledWith(expect.stringContaining('找掌柜打听线索'));
     });
   });
+
+  it('ShopSheet displays and forwards cover/redirect across shelf, evolve preview, and custom forge', async () => {
+    const shareState: Record<string, unknown> = {
+      ...SAMPLE_STATE,
+      'game/shop.json': {
+        ...(SAMPLE_STATE['game/shop.json'] as Record<string, unknown>),
+        shelf: [
+          {
+            id: 'sh_redir',
+            kind: 'equip',
+            slot: 'armor',
+            category: 'quirk',
+            name: '甩锅风衣',
+            hit: 0,
+            ac: 2,
+            dmg: '',
+            fx: '受击时转一半给队友',
+            pitch: '好用',
+            redirect: '队友乙',
+            recommended_actor: '队长甲',
+            price: 100,
+            base_price: 100,
+            mystery: false,
+            revealed: true,
+            sold: false,
+          },
+        ],
+      },
+    };
+    const shopAction = vi.fn(async (req: ShopActionRequest): Promise<ShopActionResult> => {
+      if (req.action === 'evolve_preview') {
+        return {
+          ok: true,
+          session_id: 'sess-trpg-1',
+          action: 'evolve_preview',
+          preview: {
+            actor: '队长甲',
+            slot: 'weapon',
+            old_name: '木质短刃',
+            name: '甩锅短刃',
+            hit: 2,
+            ac: 0,
+            dmg: '+1',
+            fx: '把一半伤害转给队友乙',
+            visual: 'dagger',
+            redirect: '队友乙',
+            cover: '',
+            delta_notes: ['命中+1', '转伤→队友乙'],
+            evo_note: '加装转伤',
+            custom_req: '转移一半给队友乙',
+            raw_pts_delta: 2,
+            price: 90,
+            base_price: 90,
+          },
+        };
+      }
+      if (req.action === 'checkout') {
+        return {
+          ok: true,
+          session_id: 'sess-trpg-1',
+          action: 'checkout',
+          total_cost: 90,
+          gold_after: 210,
+          bought: [{ name: '甩锅短刃', actor: '队长甲', custom_req: '' }],
+        };
+      }
+      return { ok: true, session_id: 'sess-trpg-1', action: req.action };
+    });
+    const ctx = makeCtx({ shopAction });
+    render(<ShopSheet open mode="modal" sessionId="sess-trpg-1" stateFiles={shareState} ctx={ctx} onClose={vi.fn()} />);
+
+    // 1. Shelf card renders redirect badge
+    expect(screen.getByTestId('shop-card-sh_redir').textContent).toContain('转一半给队友乙');
+
+    // 2. Evolve preview hydrates redirect and sends it on checkout
+    fireEvent.click(screen.getByRole('tab', { name: '强化升级' }));
+    fireEvent.click(screen.getByRole('button', { name: 'AI 推演强化方案' }));
+    await waitFor(() => expect(screen.getByTestId('shop-evolve-preview')).toBeTruthy());
+    const evoShare = screen.getByTestId('shop-evolve-share');
+    expect(evoShare.querySelector('button[aria-pressed="true"]')?.textContent).toContain('转一半给队友');
+    fireEvent.click(screen.getByRole('button', { name: '立即强化' }));
+    await waitFor(() => {
+      const checkoutCall = shopAction.mock.calls.find(([r]) => r.action === 'checkout');
+      expect(checkoutCall?.[0].items?.[0]).toMatchObject({ kind: 'evolve', redirect: '队友乙', cover: '' });
+    });
+
+    // 3. Custom forge allows picking cover ally and forwards it
+    shopAction.mockClear();
+    fireEvent.click(screen.getByRole('tab', { name: '定制锻造' }));
+    fireEvent.change(screen.getByPlaceholderText(/定制装备名称/), { target: { value: '共生护符' } });
+    const customShare = screen.getByTestId('shop-custom-share');
+    fireEvent.click(customShare.querySelectorAll('button')[1]!); // 替队友分伤
+    fireEvent.click(screen.getByRole('button', { name: '立即锻造' }));
+    await waitFor(() => {
+      const checkoutCall = shopAction.mock.calls.find(([r]) => r.action === 'checkout');
+      expect(checkoutCall?.[0].items?.[0]).toMatchObject({ kind: 'custom', name: '共生护符', cover: '队友乙' });
+    });
+  });
 });
