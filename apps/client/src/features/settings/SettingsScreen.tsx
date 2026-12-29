@@ -71,13 +71,16 @@ export function TranslatorLangFields() {
     <>
       <label className="k-kv">
         <span>{tr('settings.translatorNativeLang')}</span>
-        <select aria-label={tr('settings.translatorNativeLang')} value={TRANSLATOR_LANGS.find((l) => isNativeLang(l.code, native))?.code ?? native} onChange={(e) => setNative(e.target.value)}>
-          {TRANSLATOR_LANGS.map((l) => (
-            <option key={l.code} value={l.code}>
-              {l.label} · {l.name}
-            </option>
-          ))}
-        </select>
+        <span className="k-select-wrap">
+          <select aria-label={tr('settings.translatorNativeLang')} value={TRANSLATOR_LANGS.find((l) => isNativeLang(l.code, native))?.code ?? native} onChange={(e) => setNative(e.target.value)}>
+            {TRANSLATOR_LANGS.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.label} · {l.name}
+              </option>
+            ))}
+          </select>
+          <UiIcon name="chevron-down" size={15} className="k-select-caret" />
+        </span>
       </label>
       <div className="k-kv k-kv-stack">
         <span>{tr('settings.translatorForeignLangs')}</span>

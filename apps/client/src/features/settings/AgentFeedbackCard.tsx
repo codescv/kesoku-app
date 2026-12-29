@@ -43,6 +43,22 @@ export function AgentFeedbackCard() {
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const summaryInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const mountedRef = useRef(true);
+  const sendingRef = useRef(false);
+  const readingImageRef = useRef(false);
+  const sendSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      openRef.current = false;
+      sendingRef.current = false;
+      readingImageRef.current = false;
+    };
+  }, []);
 
   const openSheet = () => {
     const current = readAgentFeedbackEmail();
@@ -50,10 +66,13 @@ export function AgentFeedbackCard() {
     setEmail(current);
     setEmailError(null);
     setSummaryError(null);
+    openRef.current = true;
     setOpen(true);
   };
 
   const closeSheet = () => {
+    openRef.current = false;
+    sendSeqRef.current += 1;
     setOpen(false);
     setEmailError(null);
     setSummaryError(null);
@@ -71,6 +90,7 @@ export function AgentFeedbackCard() {
   }, [open]);
 
   const handleSaveEmail = () => {
+    if (!openRef.current || sendingRef.current) return;
     const trimmed = email.trim();
     if (trimmed === '') {
       writeAgentFeedbackEmail('');
@@ -96,7 +116,7 @@ export function AgentFeedbackCard() {
     const input = e.currentTarget;
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (!file || readingImageRef.current || sendingRef.current) return;
     if (file.type && !file.type.startsWith('image/')) {
       actions.toast(tr('settings.feedbackImageInvalid'), 'error');
       return;
@@ -105,19 +125,25 @@ export function AgentFeedbackCard() {
       actions.toast(tr('settings.feedbackImageTooLarge'), 'error');
       return;
     }
+    readingImageRef.current = true;
     setReadingImage(true);
     try {
       const picked = await readAgentFeedbackAttachment(file);
+      if (!mountedRef.current) return;
       setAttachment(picked);
       setSummaryError(null);
     } catch (err) {
-      actions.toast(err instanceof Error ? err.message : String(err), 'error');
+      if (mountedRef.current) {
+        actions.toast(err instanceof Error ? err.message : String(err), 'error');
+      }
     } finally {
-      setReadingImage(false);
+      readingImageRef.current = false;
+      if (mountedRef.current) setReadingImage(false);
     }
   };
 
   const handleSend = async () => {
+    if (!openRef.current || sendingRef.current || readingImageRef.current) return;
     const trimmedEmail = email.trim();
     if (!isValidFeedbackEmail(trimmedEmail)) {
       setEmailError(tr('settings.feedbackEmailInvalid'));
@@ -130,36 +156,39 @@ export function AgentFeedbackCard() {
       return;
     }
 
-    const persisted = writeAgentFeedbackEmail(trimmedEmail);
-    setSavedEmail(persisted);
-    setEmail(persisted);
-    setEmailError(null);
-    setSummaryError(null);
-
-    const attachLogsInNative = isNative() && includeLogs;
-    const feedback = buildAgentFeedbackEmail(
-      {
-        email: persisted,
-        summary,
-        details,
-        version: APP_VERSION,
-        platform: getPlatform(),
-        os: runtimeOsHint(),
-        includeLogs: attachLogsInNative,
-        defaultSummary: tr('settings.feedbackDefaultSummary'),
-      },
-      attachment,
-    );
-
-    const webLogText = attachLogsInNative ? exportRecentWebLogs() : undefined;
-
+    const seq = ++sendSeqRef.current;
+    sendingRef.current = true;
     setSending(true);
     try {
+      const persisted = writeAgentFeedbackEmail(trimmedEmail);
+      setSavedEmail(persisted);
+      setEmail(persisted);
+      setEmailError(null);
+      setSummaryError(null);
+
+      const attachLogsInNative = isNative() && includeLogs;
+      const feedback = buildAgentFeedbackEmail(
+        {
+          email: persisted,
+          summary,
+          details,
+          version: APP_VERSION,
+          platform: getPlatform(),
+          os: runtimeOsHint(),
+          includeLogs: attachLogsInNative,
+          defaultSummary: tr('settings.feedbackDefaultSummary'),
+        },
+        attachment,
+      );
+
+      const webLogText = attachLogsInNative ? exportRecentWebLogs() : undefined;
+
       const result = await launchFeedbackEmail({
         ...feedback,
         includeLogs,
         ...(webLogText ? { webLogText } : {}),
       });
+      if (!mountedRef.current || !openRef.current || sendSeqRef.current !== seq) return;
       if (!result.ok) return;
       if (result.mode === 'share' && result.copiedRecipient) {
         actions.toast(tr('settings.feedbackGmailShareCopied'));
@@ -173,10 +202,12 @@ export function AgentFeedbackCard() {
       setAttachment(undefined);
       closeSheet();
     } catch (err) {
+      if (!mountedRef.current || !openRef.current || sendSeqRef.current !== seq) return;
       const raw = err instanceof Error ? err.message : String(err);
       actions.toast(/no email app|no installed app/i.test(raw) ? tr('settings.feedbackNoMailApp') : raw, 'error');
     } finally {
-      setSending(false);
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
     }
   };
 
@@ -196,6 +227,7 @@ export function AgentFeedbackCard() {
             autoComplete="email"
             className={'k-fb-input' + (emailError ? ' is-error' : '')}
             placeholder={AGENT_FEEDBACK_EMAIL_PLACEHOLDER}
+            disabled={sending}
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);
@@ -220,6 +252,7 @@ export function AgentFeedbackCard() {
             type="text"
             className={'k-fb-input' + (summaryError ? ' is-error' : '')}
             placeholder={tr('settings.feedbackSummaryPlaceholder')}
+            disabled={sending}
             value={summary}
             onChange={(e) => {
               setSummary(e.target.value);
@@ -241,6 +274,7 @@ export function AgentFeedbackCard() {
             rows={4}
             className="k-fb-textarea"
             placeholder={tr('settings.feedbackDetailsPlaceholder')}
+            disabled={sending}
             value={details}
             onChange={(e) => {
               setDetails(e.target.value);
@@ -284,6 +318,7 @@ export function AgentFeedbackCard() {
                   className="k-fb-chip-remove"
                   aria-label={tr('settings.feedbackRemoveImage')}
                   title={tr('settings.feedbackRemoveImage')}
+                  disabled={sending}
                   onClick={() => setAttachment(undefined)}
                   data-testid="agent-feedback-remove-image-btn"
                 >
@@ -303,6 +338,7 @@ export function AgentFeedbackCard() {
           <input
             type="checkbox"
             checked={includeLogs}
+            disabled={sending}
             onChange={(e) => setIncludeLogs(e.target.checked)}
             aria-label={tr('settings.feedbackIncludeLogs')}
             data-testid="agent-feedback-include-logs"
@@ -316,6 +352,7 @@ export function AgentFeedbackCard() {
           <button
             type="button"
             className="k-btn k-btn-sm k-btn-ghost"
+            disabled={sending}
             onClick={handleSaveEmail}
             data-testid="save-agent-feedback-email-btn"
           >
@@ -325,6 +362,7 @@ export function AgentFeedbackCard() {
             type="button"
             className="k-btn k-btn-sm k-btn-primary"
             disabled={sending || readingImage}
+            aria-busy={sending || undefined}
             onClick={() => void handleSend()}
             data-testid="send-agent-feedback-btn"
           >

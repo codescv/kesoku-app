@@ -33,6 +33,7 @@ export interface LaunchFeedbackResult {
 }
 
 const NativeFeedback = registerPlugin<KesokuFeedbackPlugin>('KesokuFeedback');
+let inFlightFeedbackLaunch: Promise<LaunchFeedbackResult> | null = null;
 
 function isUnimplementedError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -60,51 +61,63 @@ export async function launchFeedbackEmail(feedback: AgentFeedbackEmail): Promise
   if (!feedback.mailtoUrl.startsWith('mailto:')) {
     throw new Error('Invalid feedback mailto URL');
   }
-
-  const attachment = feedback.attachment;
-  const includeLogs = feedback.includeLogs ?? true;
-  if (isNative() && (Boolean(attachment) || includeLogs)) {
-    try {
-      const res = await NativeFeedback.sendFeedbackEmail({
-        email: feedback.email,
-        subject: feedback.subject,
-        body: feedback.body,
-        ...(attachment
-          ? {
-              fileName: attachment.name,
-              mimeType: attachment.type,
-              base64: attachment.base64,
-            }
-          : {}),
-        includeLogs,
-        ...(includeLogs && feedback.webLogText ? { webLogText: feedback.webLogText } : {}),
-      });
-      if (res && res.ok === false) {
-        return { ok: false, mode: res.mode === 'cancelled' ? 'cancelled' : 'email' };
-      }
-      const mode: LaunchFeedbackResult['mode'] =
-        res?.mode === 'chooser' || res?.mode === 'share' || res?.mode === 'mailto'
-          ? res.mode
-          : 'email';
-      return {
-        ok: true,
-        mode,
-        ...(res?.copiedRecipient ? { copiedRecipient: true } : {}),
-        ...(res?.attachmentDropped ? { attachmentDropped: true } : {}),
-      };
-    } catch (error) {
-      if (!isUnimplementedError(error)) {
-        recordWebDiag('BRIDGE', `KesokuFeedback.sendFeedbackEmail failed: ${error instanceof Error ? error.message : String(error)}`);
-        throw error;
-      }
-      recordWebDiag('BRIDGE', 'KesokuFeedback.sendFeedbackEmail unimplemented; falling back to mailto');
-    }
+  if (inFlightFeedbackLaunch) {
+    return { ok: false, mode: 'cancelled' };
   }
 
-  triggerMailtoAnchor(feedback.mailtoUrl);
-  return {
-    ok: true,
-    mode: 'mailto',
-    ...(attachment ? { attachmentDropped: true } : {}),
-  };
+  const run = (async (): Promise<LaunchFeedbackResult> => {
+    const attachment = feedback.attachment;
+    const includeLogs = feedback.includeLogs ?? true;
+    if (isNative() && (Boolean(attachment) || includeLogs)) {
+      try {
+        const res = await NativeFeedback.sendFeedbackEmail({
+          email: feedback.email,
+          subject: feedback.subject,
+          body: feedback.body,
+          ...(attachment
+            ? {
+                fileName: attachment.name,
+                mimeType: attachment.type,
+                base64: attachment.base64,
+              }
+            : {}),
+          includeLogs,
+          ...(includeLogs && feedback.webLogText ? { webLogText: feedback.webLogText } : {}),
+        });
+        if (res && res.ok === false) {
+          return { ok: false, mode: res.mode === 'cancelled' ? 'cancelled' : 'email' };
+        }
+        const mode: LaunchFeedbackResult['mode'] =
+          res?.mode === 'chooser' || res?.mode === 'share' || res?.mode === 'mailto'
+            ? res.mode
+            : 'email';
+        return {
+          ok: true,
+          mode,
+          ...(res?.copiedRecipient ? { copiedRecipient: true } : {}),
+          ...(res?.attachmentDropped ? { attachmentDropped: true } : {}),
+        };
+      } catch (error) {
+        if (!isUnimplementedError(error)) {
+          recordWebDiag('BRIDGE', `KesokuFeedback.sendFeedbackEmail failed: ${error instanceof Error ? error.message : String(error)}`);
+          throw error;
+        }
+        recordWebDiag('BRIDGE', 'KesokuFeedback.sendFeedbackEmail unimplemented; falling back to mailto');
+      }
+    }
+
+    triggerMailtoAnchor(feedback.mailtoUrl);
+    return {
+      ok: true,
+      mode: 'mailto',
+      ...(attachment ? { attachmentDropped: true } : {}),
+    };
+  })();
+
+  inFlightFeedbackLaunch = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightFeedbackLaunch === run) inFlightFeedbackLaunch = null;
+  }
 }

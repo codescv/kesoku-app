@@ -478,6 +478,9 @@ describe('PersonaStudio · plain-language copy', () => {
     expect(screen.getByText('性格与台词风格')).toBeTruthy();
     expect(screen.queryByText(/仅点按/)).toBeNull();
     expectNoJargon();
+    const voiceSel = screen.getByLabelText('语音音色');
+    expect(voiceSel.parentElement?.className).toContain('ps-select-wrap');
+    expect(voiceSel.parentElement?.querySelector('.ps-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '新建角色' }));
     expect(screen.getByText('角色 ID · 创建后不可改')).toBeTruthy();
     expectNoJargon();

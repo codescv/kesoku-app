@@ -921,4 +921,132 @@ describe('HouseRulesModal full interactive flows', () => {
     expect(screen.queryByTestId('rule-edit-R1')).toBeNull();
     expect(screen.queryByTestId('rule-retire-R1')).toBeNull();
   });
+
+  it('guards add, edit, pin, retire, and revive against same-frame double-submit and renders custom select carets', async () => {
+    const r1: RuleRecord = { id: 'R1', version: 1, scope: 'global', status: 'active', text: '原有规则', pinned: false };
+    const r2: RuleRecord = { id: 'R2', version: 1, scope: 'global', status: 'retired', text: '旧规则', retire_reason: '停用' };
+    seedSession([r1, r2], { modeId: 'trpg' });
+
+    const deferreds: Array<(val: Record<string, unknown>) => void> = [];
+    const rpc = mockRpc(() => new Promise((resolve) => deferreds.push(resolve)));
+
+    render(<HouseRulesModal open sessionId="s1" modeId="trpg" onClose={() => {}} />);
+
+    // Custom flat chevron caret on add-scope select
+    const addScopeSel = screen.getByTestId('rules-add-scope');
+    expect(addScopeSel.parentElement?.className).toContain('kr-select-wrap');
+    expect(addScopeSel.parentElement?.querySelector('.kr-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
+
+    // 1. Same-frame double-click on Add button sends strictly 1 rules.update(add) RPC
+    const textarea = screen.getByTestId('rules-add-textarea') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '防连点新规则' } });
+    const addBtn = screen.getByTestId('rules-add-submit') as HTMLButtonElement;
+    act(() => {
+      addBtn.click();
+      addBtn.click();
+    });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(addBtn.disabled).toBe(true);
+    expect(addBtn.getAttribute('aria-busy')).toBe('true');
+    const r3: RuleRecord = { id: 'R3', version: 1, scope: 'global', status: 'active', text: '防连点新规则', pinned: false };
+    await act(async () => {
+      deferreds.shift()?.({ ok: true, session_id: 's1', action: 'add', rule: r3, rules: [r1, r2, r3], counter: 3 });
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('rule-card-R3')).toBeTruthy();
+
+    // 2. Same-frame double-click on Pin sends strictly 1 RPC
+    const pinBtn = screen.getByTestId('rule-pin-R1') as HTMLButtonElement;
+    act(() => {
+      pinBtn.click();
+      pinBtn.click();
+    });
+    expect(rpc).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      const r1Pinned: RuleRecord = { ...r1, pinned: true };
+      deferreds.shift()?.({ ok: true, session_id: 's1', action: 'pin', rule: r1Pinned, rules: [r1Pinned, r2, r3], counter: 3 });
+      await Promise.resolve();
+    });
+
+    // 3. Inline edit has custom caret + same-frame double-click on Save sends strictly 1 RPC
+    fireEvent.click(screen.getByTestId('rule-edit-R1'));
+    const editScopeSel = screen.getByTestId('rule-edit-scope-R1');
+    expect(editScopeSel.parentElement?.className).toContain('kr-select-wrap');
+    expect(editScopeSel.parentElement?.querySelector('.kr-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('rule-edit-textarea-R1'), { target: { value: '编辑后规则' } });
+    const saveBtn = screen.getByTestId('rule-edit-save-R1') as HTMLButtonElement;
+    act(() => {
+      saveBtn.click();
+      saveBtn.click();
+    });
+    expect(rpc).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      const r1Updated: RuleRecord = { ...r1, pinned: true, version: 2, text: '编辑后规则' };
+      deferreds.shift()?.({ ok: true, session_id: 's1', action: 'update', rule: r1Updated, rules: [r1Updated, r2, r3], counter: 3 });
+      await Promise.resolve();
+    });
+
+    // 4. Same-frame double-click on Retire confirm sends strictly 1 RPC
+    fireEvent.click(screen.getByTestId('rule-retire-R3'));
+    const retireConfirm = screen.getByTestId('rule-retire-confirm-R3') as HTMLButtonElement;
+    act(() => {
+      retireConfirm.click();
+      retireConfirm.click();
+    });
+    expect(rpc).toHaveBeenCalledTimes(4);
+    await act(async () => {
+      const r3Retired: RuleRecord = { ...r3, status: 'retired' };
+      const r1Updated: RuleRecord = { ...r1, pinned: true, version: 2, text: '编辑后规则' };
+      deferreds.shift()?.({ ok: true, session_id: 's1', action: 'retire', rule: r3Retired, rules: [r1Updated, r2, r3Retired], counter: 3 });
+      await Promise.resolve();
+    });
+
+    // 5. Same-frame double-click on Revive sends strictly 1 RPC
+    fireEvent.click(screen.getByTestId('house-rules-retired-toggle'));
+    const reviveBtn = screen.getByTestId('rule-revive-R2') as HTMLButtonElement;
+    act(() => {
+      reviveBtn.click();
+      reviveBtn.click();
+    });
+    expect(rpc).toHaveBeenCalledTimes(5);
+    await act(async () => {
+      const r2Revived: RuleRecord = { ...r2, status: 'active' };
+      const r3Retired: RuleRecord = { ...r3, status: 'retired' };
+      const r1Updated: RuleRecord = { ...r1, pinned: true, version: 2, text: '编辑后规则' };
+      deferreds.shift()?.({ ok: true, session_id: 's1', action: 'revive', rule: r2Revived, rules: [r1Updated, r2Revived, r3Retired], counter: 3 });
+      await Promise.resolve();
+    });
+    expect(useStore.getState().toasts.some((t) => t.tone === 'error')).toBe(false);
+  });
+
+  it('preserves in-flight lock across modal close/reopen and clears add draft on settlement while closed', async () => {
+    seedSession([], { modeId: 'trpg' });
+    let resolveAdd!: (val: Record<string, unknown>) => void;
+    const rpc = mockRpc(() => new Promise((resolve) => (resolveAdd = resolve)));
+
+    const { rerender } = render(<HouseRulesModal open sessionId="s1" modeId="trpg" onClose={() => {}} />);
+    fireEvent.change(screen.getByTestId('rules-add-textarea'), { target: { value: '关闭期间提交' } });
+    act(() => {
+      screen.getByTestId('rules-add-submit').click();
+    });
+    expect(rpc).toHaveBeenCalledTimes(1);
+
+    // Close and immediately reopen while RPC is still in flight -> button stays locked/disabled
+    rerender(<HouseRulesModal open={false} sessionId="s1" modeId="trpg" onClose={() => {}} />);
+    rerender(<HouseRulesModal open sessionId="s1" modeId="trpg" onClose={() => {}} />);
+    const reopenedSubmit = screen.getByTestId('rules-add-submit') as HTMLButtonElement;
+    expect(reopenedSubmit.disabled).toBe(true);
+    expect(reopenedSubmit.getAttribute('aria-busy')).toBe('true');
+
+    // Close again before RPC settles -> settlement still clears draft & updates store cleanly
+    rerender(<HouseRulesModal open={false} sessionId="s1" modeId="trpg" onClose={() => {}} />);
+    const r1: RuleRecord = { id: 'R1', version: 1, scope: 'global', status: 'active', text: '关闭期间提交', pinned: false };
+    await act(async () => {
+      resolveAdd({ ok: true, session_id: 's1', action: 'add', rule: r1, rules: [r1], counter: 1 });
+      await Promise.resolve();
+    });
+    rerender(<HouseRulesModal open sessionId="s1" modeId="trpg" onClose={() => {}} />);
+    expect((screen.getByTestId('rules-add-textarea') as HTMLTextAreaElement).value).toBe('');
+    expect(screen.getByTestId('rule-card-R1')).toBeTruthy();
+  });
 });

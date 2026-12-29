@@ -104,8 +104,16 @@ describe('SettingsScreen · Model Settings & Memory Policy Subpages', () => {
     const resetBtn = screen.getByTestId('model-settings-reset-btn') as HTMLButtonElement;
     expect(resetBtn.disabled).toBe(true);
 
-    // Lexical fast model dropdown only offers Gemini models (excludes Claude Sonnet 5.5)
+    // Lexical fast model dropdown only offers Gemini models (excludes Claude Sonnet 5.5) and uses custom chevron caret
     const lexicalSelect = screen.getByTestId('settings-lexical-model-select') as HTMLSelectElement;
+    for (const sel of [
+      screen.getByTestId('settings-default-model-select'),
+      lexicalSelect,
+      screen.getByTestId('mode-model-select-chat'),
+    ]) {
+      expect(sel.parentElement?.className).toContain('k-select-wrap');
+      expect(sel.parentElement?.querySelector('.k-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
+    }
     const lexicalVals = Array.from(lexicalSelect.options).map((o) => o.value);
     expect(lexicalVals).toContain('gemini-helium');
     expect(lexicalVals).not.toContain('claude-sonnet-5-5');

@@ -346,7 +346,7 @@ export function UserAttachmentItem({
   }
   return (
     <span className="k-pill k-pill-neutral k-pill-sm" title={a.filename}>
-      📎 {a.filename || t('common.attachmentN', { n: index + 1 })}
+      <UiIcon name="file" size={13} /> {a.filename || t('common.attachmentN', { n: index + 1 })}
     </span>
   );
 }

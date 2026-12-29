@@ -115,17 +115,20 @@ describe('<VoicePill> tap-to-play', () => {
     const play = vi.fn(async () => {});
     const createAudio = vi.fn(() => ({ play, pause: vi.fn(), preload: '', currentTime: 0 }) as unknown as HTMLAudioElement);
     render(<VoicePill resolveUrl={resolveUrl} durationMs={4000} createAudio={createAudio} />);
-    expect(screen.getByRole('button').textContent).toContain('▶');
-    expect(screen.getByRole('button').textContent).toContain('0:04');
+    const btn = screen.getByRole('button');
+    expect(btn.querySelector('[data-ui-icon="play"]')).toBeTruthy();
+    expect(btn.textContent).toContain('0:04');
+    expect(btn.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(resolveUrl).not.toHaveBeenCalled();
     expect(createAudio).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button'));
+      fireEvent.click(btn);
     });
     expect(resolveUrl).toHaveBeenCalledTimes(1);
     expect(createAudio).toHaveBeenCalledWith('https://example.test/a.m4a');
     expect(play).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button').getAttribute('data-state')).toBe('playing');
+    expect(btn.getAttribute('data-state')).toBe('playing');
+    expect(btn.querySelector('[data-ui-icon="pause"]')).toBeTruthy();
   });
   it('drops the cached clip when preloadKey changes so a new preset never replays the old audio', async () => {
     const resolveUrl = vi.fn(async () => `https://example.test/${resolveUrl.mock.calls.length}.m4a`);
@@ -218,7 +221,8 @@ describe('<VoicePill> eager preload + pending synthesis', () => {
     const { rerender } = render(<VoicePill resolveUrl={resolveUrl} createAudio={() => el} pending preload />);
     const btn = screen.getByRole('button');
     expect(btn.getAttribute('data-state')).toBe('pending');
-    expect(btn.textContent).toContain('⏳');
+    expect(btn.querySelector('[data-ui-icon="clock"]')).toBeTruthy();
+    expect(btn.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(btn.textContent).toContain('合成中…');
     expect(resolveUrl).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(btn));
@@ -245,11 +249,13 @@ describe('<VoicePill> eager preload + pending synthesis', () => {
     expect(screen.getByRole('button').getAttribute('data-state')).toBe('playing');
   });
 
-  it('failed renders a disabled 语音失败 pill', () => {
+  it('failed renders a disabled 语音失败 pill with flat vector alert icon', () => {
     render(<VoicePill resolveUrl={async () => 'x'} failed />);
     const btn = screen.getByRole('button') as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     expect(btn.getAttribute('data-state')).toBe('failed');
+    expect(btn.querySelector('[data-ui-icon="alert"]')).toBeTruthy();
+    expect(btn.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(btn.textContent).toContain('语音失败');
   });
 });

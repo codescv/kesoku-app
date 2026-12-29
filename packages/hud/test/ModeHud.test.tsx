@@ -148,6 +148,11 @@ describe('ModeHud', () => {
     fireEvent.click(screen.getByRole('button', { name: '英语' }));
     expect(onPrefsChange).toHaveBeenLastCalledWith({ src_lang: 'en', dst_lang: 'zh' });
     expect(screen.getByRole('button', { name: '日语' }).getAttribute('aria-pressed')).toBe('true');
+    // Language settings popover wraps native-language <select> with a flat vector chevron caret.
+    fireEvent.click(screen.getByRole('button', { name: '语言设置' }));
+    const nativeSel = screen.getByRole('combobox', { name: '母语' });
+    expect(nativeSel.parentElement?.className).toContain('k-hud-select-wrap');
+    expect(nativeSel.parentElement?.querySelector('.k-hud-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
   });
 
   const TRPG_FILES: Record<string, unknown> = {

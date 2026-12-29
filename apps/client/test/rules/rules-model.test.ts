@@ -200,7 +200,7 @@ describe('client rulesUpdate & store patching & RpcError details', () => {
         counter: 1,
       }),
     );
-    __test.setSocket({ send: vi.fn(), rpc } as unknown as KesokuSocket);
+    __test.setSocket({ send: vi.fn(), stop: vi.fn(), rpc } as unknown as KesokuSocket);
 
     const res = await kesoku.rulesUpdate({ session_id: 's1', action: 'add', text: '简洁回答', scope: 'global' });
     expect(res.ok).toBe(true);
@@ -263,5 +263,56 @@ describe('client rulesUpdate & store patching & RpcError details', () => {
       details: { tombstone_id: 'R2', tombstone_text: '禁止剧透' },
     });
     sock.stop();
+  });
+
+  it('enforces per-session single-flight lock on kesoku.rulesUpdate and clears it on stop()', async () => {
+    const resolvers: Array<() => void> = [];
+    const rule1: RuleRecord = { id: 'R1', version: 1, scope: 'global', status: 'active', text: '单飞测试', pinned: false };
+    const rpc = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof makeEnvelope>>((resolve) => {
+          resolvers.push(() =>
+            resolve(
+              makeEnvelope('rules.update.result', {
+                ok: true,
+                session_id: 's1',
+                action: 'add',
+                rule: rule1,
+                rules: [rule1],
+                counter: 1,
+              }),
+            ),
+          );
+        }),
+    );
+    __test.setSocket({ send: vi.fn(), stop: vi.fn(), rpc } as unknown as KesokuSocket);
+
+    const first = kesoku.rulesUpdate({ session_id: 's1', action: 'add', text: '单飞测试', scope: 'global' });
+    await expect(
+      kesoku.rulesUpdate({ session_id: 's1', action: 'add', text: '单飞测试', scope: 'global' }),
+    ).rejects.toMatchObject({ name: 'RpcError', code: 'RULES_UPDATE_IN_FLIGHT' });
+    expect(rpc).toHaveBeenCalledTimes(1);
+
+    // Different session can run concurrently without interference.
+    const other = kesoku.rulesUpdate({ session_id: 's2', action: 'add', text: '独立会话', scope: 'global' });
+    expect(rpc).toHaveBeenCalledTimes(2);
+
+    resolvers.shift()?.();
+    resolvers.shift()?.();
+    await Promise.all([first, other]);
+    expect(__test.inFlightRulesMutations.size).toBe(0);
+
+    // Rejection releases the per-session lock so subsequent calls succeed cleanly.
+    rpc.mockRejectedValueOnce(new RpcError('INTERNAL', 'transient error'));
+    await expect(
+      kesoku.rulesUpdate({ session_id: 's1', action: 'pin', rule_id: 'R1', pinned: true }),
+    ).rejects.toMatchObject({ code: 'INTERNAL' });
+    expect(__test.inFlightRulesMutations.size).toBe(0);
+
+    // stop() clears any stuck in-flight map entries.
+    void kesoku.rulesUpdate({ session_id: 's1', action: 'pin', rule_id: 'R1', pinned: true }).catch(() => {});
+    expect(__test.inFlightRulesMutations.has('s1')).toBe(true);
+    kesoku.stop();
+    expect(__test.inFlightRulesMutations.size).toBe(0);
   });
 });

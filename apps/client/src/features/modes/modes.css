@@ -472,6 +472,10 @@
 .km-panel-title { display: inline-flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 900; line-height: 1.3; min-width: 0; }
 .km-panel-title-icon { flex-shrink: 0; color: var(--mode, var(--primary)); }
 .km-panel-title-icon.is-danger { color: var(--danger); }
+.km-fighter-name { display: inline-flex; align-items: center; gap: 4px; }
+.km-enemy-ico { flex-shrink: 0; color: var(--danger); }
+.km-chip-ico, .km-k-ico { display: inline-flex; align-items: center; gap: 4px; }
+.km-gold-badge { font-variant-numeric: tabular-nums; }
 .k-sheet-body > .km-panel:first-child { border: 0; padding: 0; background: transparent; }
 .k-sheet-body > .km-panel:first-child > .km-panel-head > .km-panel-title { display: none; }
 .km-sub { font-size: 13px; font-weight: 900; color: var(--ink-2); margin-top: 2px; }

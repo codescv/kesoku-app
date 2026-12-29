@@ -85,7 +85,12 @@ button.k-hud-chip:hover { filter: brightness(0.97); }
 .k-hud-langcfg-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .k-hud-langcfg-k { flex: 0 0 auto; min-width: 4.5em; font: 800 13px/1.2 var(--font-sans); color: var(--ink-2); }
 .k-hud-langcfg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.k-hud-langcfg select { min-height: 32px; border-radius: 9px; border: 1.5px solid var(--line); background: var(--pill); color: var(--ink); font: 700 14px/1 var(--font-sans); padding: 0 8px; }
+.k-hud-select-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.k-hud-langcfg select { appearance: none; -webkit-appearance: none; min-height: 32px; max-width: 100%; min-width: 0; border-radius: 9px; border: 1.5px solid var(--line); background: var(--pill); color: var(--ink); font: 700 14px/1 var(--font-sans); padding: 0 32px 0 10px; cursor: pointer; text-overflow: ellipsis; }
+.k-hud-langcfg select:focus { outline: none; border-color: var(--primary, var(--mode)); }
+.k-hud-langcfg select:disabled { opacity: 0.55; cursor: not-allowed; }
+.k-hud-select-caret { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: var(--ink-2); pointer-events: none; }
+.k-hud-langcfg select:disabled + .k-hud-select-caret { opacity: 0.45; }
 
 /* trpg · strictly one compact row: world/scenario chip + 小队 button + policy badge (no live HP strip) */
 .k-hud[data-mode="trpg"] .k-hud-row,

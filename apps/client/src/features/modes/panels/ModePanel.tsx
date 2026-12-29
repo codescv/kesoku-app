@@ -1,7 +1,7 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { RegisteredCharacter } from '@kesoku/protocol';
-import { HpBar, ProgressBar, Sheet, UiIcon, isImeEvent, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
+import { HpBar, ModeIcon, ProgressBar, Sheet, UiIcon, isImeEvent, t as tGlobal, useLocale, useT, type MessageKey } from '@kesoku/ui';
 import { VERSION_LABELS, comboGauge, partyCombos, resolveGameVersion, trpgPhase, type HudPanel } from '@kesoku/hud';
 import type { CardContext, PartyUpdatePatch, RosterUpdatePatch } from '../../cards/types';
 import { MatchupRows, TypeBadge, matchupOf } from '../../cards/pokemon';
@@ -891,7 +891,16 @@ function RosterPanel({
   }
 
   return (
-    <Panel title={t('panel.rosterTitle')} badge={<span className="kc-badge kc-badge-mode">{members.length}</span>} className="km-roster">
+    <Panel
+      title={
+        <>
+          <ModeIcon mode="story_theater" size={16} className="km-panel-title-icon" />
+          <span>{t('panel.rosterTitle')}</span>
+        </>
+      }
+      badge={<span className="kc-badge kc-badge-mode">{members.length}</span>}
+      className="km-roster"
+    >
       <CastingPolicySection modePrefs={modePrefs} modeDefaults={resolvedDefaults} ctx={ctx} />
       {!members.length && <Empty>{t('panel.noRoster')}</Empty>}
       <ul className="km-list">
@@ -919,8 +928,18 @@ function RosterPanel({
                   <div className="km-roster-name">
                     <b>{name}</b>
                     {actor && <span className="km-roster-actor">· {actor}</span>}
-                    {isFusion && <span className="kc-badge kc-badge-accent">{t('panel.rosterFusionBadge')}</span>}
-                    {isTransformed && <span className="kc-badge kc-badge-accent">{t('panel.rosterTransformedBadge')}</span>}
+                    {isFusion && (
+                      <span className="kc-badge kc-badge-accent">
+                        <UiIcon name="swap" size={11} />
+                        <span>{t('panel.rosterFusionBadge')}</span>
+                      </span>
+                    )}
+                    {isTransformed && (
+                      <span className="kc-badge kc-badge-accent">
+                        <UiIcon name="spark" size={11} />
+                        <span>{t('panel.rosterTransformedBadge')}</span>
+                      </span>
+                    )}
                     {tfRemaining !== null && (
                       <span className={'kc-badge km-form-turns ' + (tfRemaining <= 1 ? 'kc-badge-warn' : 'kc-badge-tag')}>
                         {tfRemaining <= 1 ? t('panel.formTurnsLast') : t('panel.formTurnsLeft', { n: tfRemaining })}
@@ -1565,13 +1584,17 @@ function Fighter({
   return (
     <li className={'km-fighter' + (enemy ? ' is-enemy' : '') + (form?.transformed ? ' is-transformed' : '')}>
       <div className="km-fighter-head">
-        <b>{enemy ? '👹 ' : ''}{displayName}</b>
+        <b className="km-fighter-name">
+          {enemy && <UiIcon name="target" size={13} className="km-enemy-ico" />}
+          <span>{displayName}</span>
+        </b>
         {roleKey && <span className="kc-badge kc-badge-tag">{t(roleKey)}</span>}
         {cls && <span className="kc-badge kc-badge-tag">{cls}</span>}
         {level !== null && <span className="kc-badge kc-badge-primary">Lv {level}</span>}
         {form?.transformed && (
           <span className="kc-badge kc-badge-accent km-form-badge" title={form.tooltip || undefined}>
-            🔮 {form.badge}
+            <UiIcon name="spark" size={11} />
+            <span>{form.badge}</span>
           </span>
         )}
         {form?.transformed && !form.permanent && form.remainingTurns !== undefined && (
@@ -1737,7 +1760,9 @@ function Fighter({
       )}
       {inv.length > 0 && (
         <div className="kc-chips">
-          <span className="kc-chip-k">🎒</span>
+          <span className="kc-chip-k km-chip-ico">
+            <UiIcon name="bag" size={14} title={t('panel.personalBag')} />
+          </span>
           {inv.map((x) => (
             <span key={x} className="kc-badge kc-badge-tag">
               {x}
@@ -2588,7 +2613,16 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
   ) : undefined;
 
   return (
-    <Panel title={t('panel.partyTitle')} badge={headerBadge} className="km-party">
+    <Panel
+      title={
+        <>
+          <UiIcon name="swords" size={16} className="km-panel-title-icon" />
+          <span>{t('panel.partyTitle')}</span>
+        </>
+      }
+      badge={headerBadge}
+      className="km-party"
+    >
       {!activeMembers.length && !showEnemies && !showReserve && <Empty>{t('panel.noParty')}</Empty>}
       {activeMembers.length > 0 && (
         <ul className="km-list" aria-label={t('panel.activeMembersAria')}>
@@ -2717,8 +2751,16 @@ function PartyPanel({ stateFiles, ctx, readOnly }: { stateFiles: Record<string, 
       )}
       {(shared.length > 0 || gold !== null) && (
         <div className="kc-chips">
-          <span className="kc-chip-k">{t('panel.sharedBag')}</span>
-          {gold !== null && <span className="kc-badge kc-badge-warn">💰 {gold}</span>}
+          <span className="kc-chip-k km-chip-ico">
+            <UiIcon name="bag" size={13} />
+            <span>{t('panel.sharedBag')}</span>
+          </span>
+          {gold !== null && (
+            <span className="kc-badge kc-badge-warn km-gold-badge" data-testid="party-gold-badge">
+              <UiIcon name="coins" size={12} />
+              <span>{gold}</span>
+            </span>
+          )}
           {shared.map((x, i) =>
             tactical && x.consumable ? (
               <TacticButton key={`${x.label}#${i}`} text={t('trpg.insert.item', { item: x.name })} className="kc-badge kc-badge-tag km-tactic-item" onInsert={insertTactic}>
@@ -2796,11 +2838,23 @@ function DexPanel({ stateFiles, modePrefs, ctx }: { stateFiles: Record<string, u
   const pinnedCard = pinned || pinnedId ? [...history].reverse().find((h) => (pinnedId && pick(h, 'species_id') === pinnedId) || (pinned && nameOf(h) === pinned)) : undefined;
   const recentQueries = strList(pk.recent_queries).slice(-6).reverse();
   return (
-    <Panel title={t('panel.dexTitle')} badge={<span className={`kc-badge kc-ver kc-ver-${version}`}>{VERSION_LABELS[version]}</span>} className={`km-dex kc-pkmn kc-pkmn-${version}`}>
+    <Panel
+      title={
+        <>
+          <ModeIcon mode="pokemon_assistant" size={16} className="km-panel-title-icon" />
+          <span>{t('panel.dexTitle')}</span>
+        </>
+      }
+      badge={<span className={`kc-badge kc-ver kc-ver-${version}`}>{VERSION_LABELS[version]}</span>}
+      className={`km-dex kc-pkmn kc-pkmn-${version}`}
+    >
       {pinned || pinnedCard ? (
         <div className="km-dex-pinned">
           <div className="km-dex-name">
-            <span className="km-k">{t('panel.pinned')}</span>
+            <span className="km-k km-k-ico">
+              <UiIcon name="pin" size={13} />
+              <span>{t('panel.pinned')}</span>
+            </span>
             <b>{pinnedCard ? nameOf(pinnedCard) : pinned}</b>
             {pinnedCard && strList(pinnedCard.types).map((tp) => <TypeBadge key={tp} t={tp} />)}
           </div>
@@ -2902,10 +2956,21 @@ function TravelPanel({ stateFiles }: { stateFiles: Record<string, unknown> }) {
     .filter((o) => o.name);
   const [checked, setChecked] = useState<Record<number, boolean>>({});
   return (
-    <Panel title={`🧭 ${pick(tr, 'city') || t('panel.travelFallback')}`} className="km-travel">
+    <Panel
+      title={
+        <>
+          <ModeIcon mode="travel_companion" size={16} className="km-panel-title-icon" />
+          <span>{pick(tr, 'city') || t('panel.travelFallback')}</span>
+        </>
+      }
+      className="km-travel"
+    >
       {dietary.length > 0 && (
         <div className="kc-chips">
-          <span className="kc-chip-k">{t('panel.dietary')}</span>
+          <span className="kc-chip-k km-chip-ico">
+            <UiIcon name="shield" size={13} />
+            <span>{t('panel.dietary')}</span>
+          </span>
           {dietary.map((d) => (
             <span key={d} className="kc-badge kc-badge-warn">
               {d}

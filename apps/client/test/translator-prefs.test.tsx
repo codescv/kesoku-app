@@ -38,6 +38,8 @@ describe('translator language settings', () => {
   it('SettingsScreen fields change 翻译母语 and toggle 常用外语 (keeping at least one)', () => {
     render(<TranslatorLangFields />);
     const sel = screen.getByRole('combobox', { name: '翻译母语' }) as HTMLSelectElement;
+    expect(sel.parentElement?.className).toContain('k-select-wrap');
+    expect(sel.parentElement?.querySelector('.k-select-caret[data-ui-icon="chevron-down"]')).toBeTruthy();
     expect(sel.value).toBe('zh-CN');
     expect(sel.options).toHaveLength(13);
     const group = screen.getByRole('group', { name: '常用外语' });

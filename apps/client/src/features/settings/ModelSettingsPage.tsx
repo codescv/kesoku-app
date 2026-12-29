@@ -237,19 +237,22 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
           </h2>
           <label className="k-kv">
             <span>{tr('settings.defaultModel')}</span>
-            <select
-              aria-label={tr('settings.defaultModel')}
-              data-testid="settings-default-model-select"
-              disabled={!canEdit || saving}
-              value={currentDefault.model_name ?? ''}
-              onChange={(e) => onDefaultModelChange(e.target.value)}
-            >
-              {defaultSelectOptions.map((m) => (
-                <option key={m.model_name} value={m.model_name}>
-                  {m.label} ({m.model_name})
-                </option>
-              ))}
-            </select>
+            <span className="k-select-wrap">
+              <select
+                aria-label={tr('settings.defaultModel')}
+                data-testid="settings-default-model-select"
+                disabled={!canEdit || saving}
+                value={currentDefault.model_name ?? ''}
+                onChange={(e) => onDefaultModelChange(e.target.value)}
+              >
+                {defaultSelectOptions.map((m) => (
+                  <option key={m.model_name} value={m.model_name}>
+                    {m.label} ({m.model_name})
+                  </option>
+                ))}
+              </select>
+              <UiIcon name="chevron-down" size={15} className="k-select-caret" />
+            </span>
           </label>
           <div className="k-kv k-kv-stack" data-testid="settings-default-model-thinking">
             <span>{tr('settings.thinkingLevel')}</span>
@@ -271,19 +274,22 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
           </h2>
           <label className="k-kv">
             <span>{tr('settings.lexicalFastModel')}</span>
-            <select
-              aria-label={tr('settings.lexicalFastModel')}
-              data-testid="settings-lexical-model-select"
-              disabled={!canEdit || saving}
-              value={effectiveLexical}
-              onChange={(e) => onLexicalModelChange(e.target.value)}
-            >
-              {lexicalOptions.map((m) => (
-                <option key={m.model_name} value={m.model_name}>
-                  {m.label} ({m.model_name})
-                </option>
-              ))}
-            </select>
+            <span className="k-select-wrap">
+              <select
+                aria-label={tr('settings.lexicalFastModel')}
+                data-testid="settings-lexical-model-select"
+                disabled={!canEdit || saving}
+                value={effectiveLexical}
+                onChange={(e) => onLexicalModelChange(e.target.value)}
+              >
+                {lexicalOptions.map((m) => (
+                  <option key={m.model_name} value={m.model_name}>
+                    {m.label} ({m.model_name})
+                  </option>
+                ))}
+              </select>
+              <UiIcon name="chevron-down" size={15} className="k-select-caret" />
+            </span>
           </label>
           <p className="k-set-note">{tr('settings.lexicalFastModelHint')}</p>
         </section>
@@ -319,20 +325,23 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
                     <span className="k-policy-mode">
                       <ModeIcon mode={m.id} size={22} /> {m.title}
                     </span>
-                    <select
-                      aria-label={m.title}
-                      data-testid={`mode-model-select-${m.id}`}
-                      disabled={!canEdit || saving}
-                      value={modeModelName}
-                      onChange={(e) => onModeModelChange(m.id, e.target.value)}
-                    >
-                      <option value="">{tr('settings.followGlobalDefault')}</option>
-                      {modeOptions.map((c) => (
-                        <option key={c.model_name} value={c.model_name}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
+                    <span className="k-select-wrap">
+                      <select
+                        aria-label={m.title}
+                        data-testid={`mode-model-select-${m.id}`}
+                        disabled={!canEdit || saving}
+                        value={modeModelName}
+                        onChange={(e) => onModeModelChange(m.id, e.target.value)}
+                      >
+                        <option value="">{tr('settings.followGlobalDefault')}</option>
+                        {modeOptions.map((c) => (
+                          <option key={c.model_name} value={c.model_name}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <UiIcon name="chevron-down" size={15} className="k-select-caret" />
+                    </span>
                   </div>
                   {modeModelName && (
                     <div className="k-mode-model-think" data-testid={`mode-model-thinking-${m.id}`}>

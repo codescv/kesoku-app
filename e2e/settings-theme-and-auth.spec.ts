@@ -79,6 +79,70 @@ test.describe('Settings, Theme, i18n & Auth/Connection Diagnostics', () => {
       await assertNoHorizontalOverflow(page, 'settings-en-dark');
       await captureVibeScoutScreenshot(page, 'kesoku-settings-en-dark');
 
+      // Verify AgentFeedbackCard same-frame double-submit launches mailto strictly once
+      await page.evaluate(() => {
+        const w = window as unknown as { __e2eMailtoCalls?: string[] };
+        w.__e2eMailtoCalls = [];
+        const origClick = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+          const href = this.getAttribute('href') || '';
+          if (href.startsWith('mailto:')) {
+            w.__e2eMailtoCalls!.push(href);
+            return;
+          }
+          return origClick.call(this);
+        };
+      });
+      await page.getByTestId('open-agent-feedback-btn').click();
+      await expect(page.getByTestId('agent-feedback-dialog')).toBeVisible();
+      await page.getByTestId('agent-feedback-email-input').fill('agent@example.com');
+      await page.getByTestId('agent-feedback-summary-input').fill('Double submit E2E check');
+      await page.getByTestId('send-agent-feedback-btn').evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(page.getByTestId('agent-feedback-dialog')).toHaveCount(0);
+      const mailtoCalls = await page.evaluate(
+        () => ((window as unknown as { __e2eMailtoCalls?: string[] }).__e2eMailtoCalls ?? []).length,
+      );
+      expect(mailtoCalls).toBe(1);
+
+      // Verify ModelSettingsPage selects all use unified custom chevron carets with ample right padding
+      await page.getByTestId('settings-open-models').click();
+      await expect(page.getByTestId('settings-models-subpage')).toBeVisible();
+      const modelSelectMetrics = await page.evaluate(() => {
+        const root = document.querySelector('[data-testid="settings-models-subpage"]');
+        if (!root) return [];
+        return Array.from(root.querySelectorAll<HTMLSelectElement>('select')).map((sel) => {
+          const caret = sel.parentElement?.querySelector<HTMLElement>('.k-select-caret') ?? null;
+          const sRect = sel.getBoundingClientRect();
+          const cRect = caret?.getBoundingClientRect() ?? null;
+          const cs = getComputedStyle(sel);
+          return {
+            visible: sRect.width > 0 && sRect.height > 0,
+            appearance: cs.appearance,
+            padLeft: parseFloat(cs.paddingLeft),
+            padRight: parseFloat(cs.paddingRight),
+            hasCaret: Boolean(caret && cRect),
+            caretRightGap: cRect ? sRect.right - parseFloat(cs.borderRightWidth) - cRect.right : -1,
+            caretInsideSelect: cRect ? cRect.left > sRect.left && cRect.right < sRect.right : false,
+          };
+        });
+      });
+      const visibleModelSelects = modelSelectMetrics.filter((m) => m.visible);
+      expect(visibleModelSelects.length).toBeGreaterThanOrEqual(3);
+      for (const m of visibleModelSelects) {
+        expect(m.appearance).toBe('none');
+        expect(m.padLeft).toBeGreaterThanOrEqual(10);
+        expect(m.padRight).toBeGreaterThanOrEqual(30);
+        expect(m.hasCaret).toBe(true);
+        expect(m.caretRightGap).toBeGreaterThanOrEqual(8);
+        expect(m.caretInsideSelect).toBe(true);
+      }
+      await assertNoHorizontalOverflow(page, 'model-settings-en-dark');
+      await page.locator('[data-testid="settings-models-subpage"] .k-screen-head .k-icon-btn').click();
+      await expect(page.locator('.k-settings')).toBeVisible();
+
       // Switch Language -> Japanese
       await langGroup.getByRole('radio', { name: '日本語' }).click();
       await expect.poll(async () => page.evaluate(() => document.documentElement.lang)).toBe('ja');

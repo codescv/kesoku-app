@@ -36,6 +36,7 @@ button.k-pill { cursor: pointer; min-height: 36px; }
 .k-seg-item.is-on { background: var(--seg-color); color: #fff; box-shadow: 0 2px 6px color-mix(in srgb, var(--seg-color) 35%, transparent); }
 
 .k-voice { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 6px 14px; border-radius: var(--r-pill); background: var(--primary-soft); border: 1.5px solid var(--primary-border); color: var(--primary-strong); font: 800 15px/1 var(--font-mono); cursor: pointer; flex-shrink: 0; }
+.k-voice-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .k-voice .k-wave { display: inline-flex; align-items: center; gap: 2.5px; height: 14px; }
 .k-voice .k-wave i { display: block; width: 3px; border-radius: 2px; background: currentColor; opacity: 0.75; height: 6px; }
 .k-voice .k-wave i:nth-child(2) { height: 12px; }

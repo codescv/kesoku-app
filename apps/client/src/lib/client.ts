@@ -43,7 +43,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.101';
+export const APP_VERSION = '0.1.102';
 
 type Payload = Record<string, unknown>;
 
@@ -53,6 +53,7 @@ const resyncing = new Set<string>();
 const gapBuffer = new Map<string, Envelope[]>();
 const inFlightProposals = new Map<string, Promise<void>>();
 const inFlightShopMutations = new Map<string, Promise<EngineToClientPayload<'shop.action.result'>>>();
+const inFlightRulesMutations = new Map<string, Promise<EngineToClientPayload<'rules.update.result'>>>();
 let socket: KesokuSocket | null = null;
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -232,7 +233,7 @@ function onEnvelope(env: Envelope) {
       if (!env.reply_to) {
         const e = p as { code?: string; message?: string };
         if (e.code === 'ENGINE_OFFLINE') actions.toast(t('client.engineOfflineRetry'), 'error');
-        else actions.toast(`⚠️ ${e.message || e.code || t('client.errorFallback')}`, 'error');
+        else actions.toast(e.message || e.code || t('client.errorFallback'), 'error');
       }
       return;
     }
@@ -319,6 +320,7 @@ export const kesoku = {
     resetMediaFlightState();
     inFlightProposals.clear();
     inFlightShopMutations.clear();
+    inFlightRulesMutations.clear();
     socket?.stop();
     socket = null;
   },
@@ -811,18 +813,31 @@ export const kesoku = {
   async rulesUpdate(
     payload: ClientToEnginePayload<'rules.update'>,
   ): Promise<EngineToClientPayload<'rules.update.result'>> {
-    const res = await kesoku.rpc<EngineToClientPayload<'rules.update.result'>>(
-      'rules.update',
-      payload as unknown as Payload,
-      { session_id: payload.session_id },
-    );
-    if (res && Array.isArray(res.rules)) {
-      actions.setSessionRules(payload.session_id, {
-        counter: typeof res.counter === 'number' && Number.isFinite(res.counter) ? res.counter : res.rules.length,
-        rules: res.rules,
-      });
+    if (inFlightRulesMutations.has(payload.session_id)) {
+      throw new RpcError('RULES_UPDATE_IN_FLIGHT', 'Rules update already in flight');
     }
-    return res;
+    const run = (async () => {
+      const res = await kesoku.rpc<EngineToClientPayload<'rules.update.result'>>(
+        'rules.update',
+        payload as unknown as Payload,
+        { session_id: payload.session_id },
+      );
+      if (res && Array.isArray(res.rules)) {
+        actions.setSessionRules(payload.session_id, {
+          counter: typeof res.counter === 'number' && Number.isFinite(res.counter) ? res.counter : res.rules.length,
+          rules: res.rules,
+        });
+      }
+      return res;
+    })();
+    inFlightRulesMutations.set(payload.session_id, run);
+    try {
+      return await run;
+    } finally {
+      if (inFlightRulesMutations.get(payload.session_id) === run) {
+        inFlightRulesMutations.delete(payload.session_id);
+      }
+    }
   },
 
   async setModel(sessionId: string | null, o: LlmOverride | null): Promise<boolean> {
@@ -1637,6 +1652,7 @@ export const __test = {
   resyncing,
   inFlightProposals,
   inFlightShopMutations,
+  inFlightRulesMutations,
   setSocket: (s: KesokuSocket | null) => (socket = s),
   streamBatcher,
   resetMediaFlightState,

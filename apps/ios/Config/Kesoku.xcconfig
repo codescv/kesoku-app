@@ -1,7 +1,7 @@
 // Kesoku iOS app settings (Kesoku target, Debug + Release). Versions move in lockstep with
 // package.json and Android build.gradle: MARKETING_VERSION = versionName, CURRENT_PROJECT_VERSION = versionCode.
-MARKETING_VERSION = 0.1.101
-CURRENT_PROJECT_VERSION = 102
+MARKETING_VERSION = 0.1.102
+CURRENT_PROJECT_VERSION = 103
 PRODUCT_BUNDLE_IDENTIFIER = dev.kesoku.app
 IPHONEOS_DEPLOYMENT_TARGET = 17.0
 

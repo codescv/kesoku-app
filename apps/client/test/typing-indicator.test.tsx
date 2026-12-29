@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { makeEnvelope } from '@kesoku/protocol';
 import { actions, initialState, useStore } from '../src/lib/store';
 import { __test, kesoku } from '../src/lib/client';
 import type { KesokuSocket } from '../src/lib/ws';
 import { MessageList, runningToolTitle } from '../src/features/session/MessageList';
 import { GalgameStage } from '../src/features/modes';
-import { ThinkingPill, TypingIndicator } from '../src/features/stream/StreamingPreview';
+import { StreamingPreview, ThinkingPill, TypingIndicator } from '../src/features/stream/StreamingPreview';
 import type { ChatItem, TurnEvent } from '../src/lib/types';
 import { makeCtx } from './cards/ctx';
 
@@ -543,6 +543,34 @@ describe('thinking timer lifecycle & reconnect persistence', () => {
       vi.advanceTimersByTime(2000);
     });
     expect(document.querySelector('.k-think-pill')?.textContent).toContain('5.0s');
+  });
+
+  it('StreamingPreview pending media and ThinkingPill timeline use flat vector icons with zero chrome emojis', () => {
+    const emojiRe = /\p{Extended_Pictographic}/u;
+    const previewRes = render(
+      <StreamingPreview preview={{ turn_id: 't1', round_id: 0, text: '[voice:你好呀]', thought: '', startedAt: 1000 }} />,
+    );
+    const pending = previewRes.container.querySelector('.k-media-pending') as HTMLElement;
+    expect(pending).toBeTruthy();
+    expect(pending.querySelector('[data-ui-icon="clock"]')).toBeTruthy();
+    expect(pending.textContent).not.toMatch(emojiRe);
+    previewRes.unmount();
+
+    const evs: TurnEvent[] = [
+      { turn_id: 't1', kind: 'thought', title: '梳理思路', ts: 1000 },
+      { turn_id: 't1', kind: 'tool_call', message_id: 'm1', title: '查询规则', status: 'done', ts: 1100 },
+      { turn_id: 't1', kind: 'tool_result', message_id: 'm2', title: '已返回 2 条', ts: 1200 },
+      { turn_id: 't1', kind: 'status', title: '状态提示', ts: 1300 },
+    ] as TurnEvent[];
+    const thinkRes = render(<ThinkingPill events={evs} thought="先核对上下文" running={false} startedAt={1000} durationMs={300} />);
+    fireEvent.click(thinkRes.container.querySelector('.k-think-pill')!);
+    const list = thinkRes.container.querySelector('.k-think-timeline') as HTMLElement;
+    expect(list).toBeTruthy();
+    expect(list.querySelectorAll('[data-ui-icon="brain"]').length).toBeGreaterThanOrEqual(2);
+    expect(list.querySelector('[data-ui-icon="wrench"]')).toBeTruthy();
+    expect(list.querySelector('[data-ui-icon="check"]')).toBeTruthy();
+    expect(list.querySelector('[data-ui-icon="info"]')).toBeTruthy();
+    expect(list.textContent).not.toMatch(emojiRe);
   });
 });
 

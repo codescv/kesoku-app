@@ -90,11 +90,32 @@ describe('i18n core', () => {
     expect(zh['card.stepCompare']).toBe('课本与地道对比');
     expect(zh['mode.galgame.title']).toBe('恋爱物语');
     expect(zh['mode.trpg.title']).toBe('桌面跑团');
-    expect(zh['panel.dexTitle']).toBe('🔴 图鉴');
+    expect(zh['panel.dexTitle']).toBe('图鉴');
     expect(zh['card.moveCooldown']).not.toContain('CD');
     expect(zh['card.gradingPass']).not.toContain('PASS');
     expect(zh['settings.sessionSeqLabel'].replace(/\{seq\}/g, '')).not.toContain('seq');
     expect(zh['shell.takenOverBanner']).not.toContain('App');
+
+    const emojiRe = /\p{Extended_Pictographic}/u;
+    const chromeKeys: MessageKey[] = [
+      'client.engineOfflineRetry',
+      'client.engineOfflineNotSent',
+      'client.sendFailed',
+      'stream.thoughtTitle',
+      'panel.noDueMistakes',
+      'panel.rosterTitle',
+      'panel.rosterFusionBadge',
+      'panel.rosterTransformedBadge',
+      'panel.partyTitle',
+      'panel.dexTitle',
+      'panel.pinned',
+      'panel.dietary',
+    ];
+    for (const locale of RESOLVED_LOCALES) {
+      for (const key of chromeKeys) {
+        expect(LOCALE_MESSAGES[locale][key], `${locale}.${key} should have no chrome emoji`).not.toMatch(emojiRe);
+      }
+    }
   });
 
   it('uses unified Rules terminology across all locales with zero legacy house-rule or snotes keys', () => {

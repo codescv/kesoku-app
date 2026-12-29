@@ -314,4 +314,69 @@ describe('SettingsScreen · AgentFeedbackCard', () => {
     expect(nativeMock.sendFeedbackEmail).not.toHaveBeenCalled();
     expect(anchorClick).toHaveBeenCalledTimes(1);
   });
+
+  it('prevents same-frame double-submit, close-animation clicks, and mid-flight close/reopen draft clobber', async () => {
+    // 1. Web mailto: same-frame double-click fires strictly 1 anchor click.
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    localStorage.setItem(AGENT_FEEDBACK_EMAIL_STORAGE_KEY, 'agent@example.com');
+
+    const { unmount } = render(<SettingsScreen onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '连点防重测试' } });
+    const sendBtn = screen.getByTestId('send-agent-feedback-btn') as HTMLButtonElement;
+
+    await act(async () => {
+      sendBtn.click();
+      sendBtn.click();
+      await Promise.resolve();
+    });
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+
+    // 2. Re-open with non-empty summary, cancel (entering close animation while DOM stays mounted), then click Send ->
+    // openRef=false blocks launch AND produces zero validation errors.
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '关闭动画拦截测试' } });
+    const cancelBtn = screen.getByRole('button', { name: '取消' });
+    const closingSendBtn = screen.getByTestId('send-agent-feedback-btn') as HTMLButtonElement;
+    act(() => {
+      cancelBtn.click();
+      closingSendBtn.click();
+    });
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('agent-feedback-summary-error')).toBeNull();
+    unmount();
+
+    // 3. Native bridge: same-frame double-click invokes sendFeedbackEmail once; closing & reopening mid-flight
+    // prevents the stale completion from wiping or force-closing the reopened sheet.
+    nativeMock.isNative = true;
+    let resolveNative!: (v: { ok: boolean; mode: 'cancelled' | 'email' }) => void;
+    nativeMock.sendFeedbackEmail.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveNative = resolve)),
+    );
+
+    render(<SettingsScreen onClose={() => {}} />);
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    fireEvent.change(screen.getByTestId('agent-feedback-summary-input'), { target: { value: '原生连点测试' } });
+    const nativeSendBtn = screen.getByTestId('send-agent-feedback-btn') as HTMLButtonElement;
+
+    act(() => {
+      nativeSendBtn.click();
+      nativeSendBtn.click();
+    });
+    expect(nativeMock.sendFeedbackEmail).toHaveBeenCalledTimes(1);
+    expect(nativeSendBtn.disabled).toBe(true);
+    expect(nativeSendBtn.getAttribute('aria-busy')).toBe('true');
+
+    // Dismiss & reopen before native resolves -> stale completion does not clear summary or close reopened dialog.
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByTestId('open-agent-feedback-btn'));
+    await act(async () => {
+      resolveNative({ ok: true, mode: 'email' });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('agent-feedback-dialog')).toBeTruthy();
+    expect((screen.getByTestId('agent-feedback-summary-input') as HTMLInputElement).value).toBe('原生连点测试');
+    expect((screen.getByTestId('send-agent-feedback-btn') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId('send-agent-feedback-btn').getAttribute('aria-busy')).toBeNull();
+  });
 });

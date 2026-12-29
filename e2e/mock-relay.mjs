@@ -33,12 +33,22 @@ const rpcStats = {
   shopCheckout: 0,
   shopRestock: 0,
   proposalResolve: 0,
+  rulesAdd: 0,
+  rulesUpdate: 0,
+  rulesPin: 0,
+  rulesRetire: 0,
+  rulesRevive: 0,
 };
 
 function resetRpcStats() {
   rpcStats.shopCheckout = 0;
   rpcStats.shopRestock = 0;
   rpcStats.proposalResolve = 0;
+  rpcStats.rulesAdd = 0;
+  rpcStats.rulesUpdate = 0;
+  rpcStats.rulesPin = 0;
+  rpcStats.rulesRetire = 0;
+  rpcStats.rulesRevive = 0;
 }
 
 function makeId(prefix = 'evt') {
@@ -757,58 +767,65 @@ function handleWsConnection(socket, req) {
         return;
       }
       case 'rules.update': {
+        if (p.action === 'add') rpcStats.rulesAdd += 1;
+        else if (p.action === 'update') rpcStats.rulesUpdate += 1;
+        else if (p.action === 'pin') rpcStats.rulesPin += 1;
+        else if (p.action === 'retire') rpcStats.rulesRetire += 1;
+        else if (p.action === 'revive') rpcStats.rulesRevive += 1;
         const sess = state.sessions[p.session_id];
         if (!sess) {
           reply(msg, 'error', { code: 'NOT_FOUND', message: 'Session not found' });
           return;
         }
-        const doc = sess.state_files['game/rules.json'] ?? { counter: 0, rules: [] };
-        const rules = Array.isArray(doc.rules) ? [...doc.rules] : [];
-        let counter = Number(doc.counter ?? rules.length);
-        let affected = rules[0] ?? { id: 'R1', version: 1, scope: 'global', status: 'active', text: '' };
-        if (p.action === 'add') {
-          counter += 1;
-          affected = {
-            id: `R${counter}`,
-            version: 1,
-            scope: p.scope || 'global',
-            status: 'active',
-            text: String(p.text ?? ''),
-            pinned: false,
-          };
-          rules.push(affected);
-        } else if (p.action === 'update') {
-          const idx = rules.findIndex((r) => r.id === p.rule_id);
-          if (idx >= 0) {
+        setTimeout(() => {
+          const doc = sess.state_files['game/rules.json'] ?? { counter: 0, rules: [] };
+          const rules = Array.isArray(doc.rules) ? [...doc.rules] : [];
+          let counter = Number(doc.counter ?? rules.length);
+          let affected = rules[0] ?? { id: 'R1', version: 1, scope: 'global', status: 'active', text: '' };
+          if (p.action === 'add') {
+            counter += 1;
             affected = {
-              ...rules[idx],
-              text: String(p.text ?? rules[idx].text),
-              scope: p.scope || rules[idx].scope,
-              version: (rules[idx].version || 1) + 1,
+              id: `R${counter}`,
+              version: 1,
+              scope: p.scope || 'global',
+              status: 'active',
+              text: String(p.text ?? ''),
+              pinned: false,
             };
-            rules[idx] = affected;
+            rules.push(affected);
+          } else if (p.action === 'update') {
+            const idx = rules.findIndex((r) => r.id === p.rule_id);
+            if (idx >= 0) {
+              affected = {
+                ...rules[idx],
+                text: String(p.text ?? rules[idx].text),
+                scope: p.scope || rules[idx].scope,
+                version: (rules[idx].version || 1) + 1,
+              };
+              rules[idx] = affected;
+            }
+          } else if (p.action === 'pin') {
+            const idx = rules.findIndex((r) => r.id === p.rule_id);
+            if (idx >= 0) {
+              affected = { ...rules[idx], pinned: Boolean(p.pinned) };
+              rules[idx] = affected;
+            }
+          } else if (p.action === 'retire') {
+            const idx = rules.findIndex((r) => r.id === p.rule_id);
+            if (idx >= 0) {
+              affected = { ...rules[idx], status: 'retired', retire_reason: p.reason };
+              rules[idx] = affected;
+            }
+          } else if (p.action === 'revive') {
+            const idx = rules.findIndex((r) => r.id === p.rule_id);
+            if (idx >= 0) {
+              affected = { ...rules[idx], status: 'active' };
+              rules[idx] = affected;
+            }
           }
-        } else if (p.action === 'pin') {
-          const idx = rules.findIndex((r) => r.id === p.rule_id);
-          if (idx >= 0) {
-            affected = { ...rules[idx], pinned: Boolean(p.pinned) };
-            rules[idx] = affected;
-          }
-        } else if (p.action === 'retire') {
-          const idx = rules.findIndex((r) => r.id === p.rule_id);
-          if (idx >= 0) {
-            affected = { ...rules[idx], status: 'retired', retire_reason: p.reason };
-            rules[idx] = affected;
-          }
-        } else if (p.action === 'revive') {
-          const idx = rules.findIndex((r) => r.id === p.rule_id);
-          if (idx >= 0) {
-            affected = { ...rules[idx], status: 'active' };
-            rules[idx] = affected;
-          }
-        }
-        sess.state_files['game/rules.json'] = { counter, rules };
-        reply(msg, 'rules.update.result', { ok: true, rule: affected, counter, rules });
+          sess.state_files['game/rules.json'] = { counter, rules };
+          reply(msg, 'rules.update.result', { ok: true, rule: affected, counter, rules });
+        }, 60);
         return;
       }
       case 'memory.policy.list':
@@ -827,6 +844,16 @@ function handleWsConnection(socket, req) {
       case 'persona.list':
         reply(msg, 'persona.list.result', { roles: state.personas });
         return;
+      case 'persona.get': {
+        const target = state.personas.find((r) => r.role_id === p.role_id) ?? state.personas[0];
+        reply(msg, 'persona.get.result', {
+          ...(target ?? { role_id: String(p.role_id ?? 'assistant'), display_name: 'Kesoku Assistant', tagline: '', builtin: true }),
+          intro_md: '冷静可靠的日常搭档。',
+          preferences_md: '回复简洁清晰。',
+          voice_preset: null,
+        });
+        return;
+      }
       case 'user_profile.get':
         reply(msg, 'user_profile.get.result', { nickname: 'E2E Tester', bio: '', cameo_opt_in: false });
         return;

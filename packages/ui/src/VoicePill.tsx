@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { UiIcon } from './icons';
 import { useT } from './i18n';
 
 export interface VoicePillProps {
@@ -9,9 +10,9 @@ export interface VoicePillProps {
   className?: string;
   /** Test seam: audio element factory. */
   createAudio?: (url: string) => HTMLAudioElement;
-  /** Backend TTS is still synthesizing: shows `⏳ 合成中…`; a tap queues playback for when it is ready. */
+  /** Backend TTS is still synthesizing: shows a clock icon + pending label; a tap queues playback for when it is ready. */
   pending?: boolean;
-  /** Backend TTS failed: disabled `⚠️ 语音失败`. */
+  /** Backend TTS failed: disabled alert pill. */
   failed?: boolean;
   /** Old session media file missing/expired on disk: soft muted badge; tapping re-checks via `forceRefresh`. */
   expired?: boolean;
@@ -228,19 +229,17 @@ export function VoicePill({
                 ? fmt(total)
                 : (label ?? '');
   const icon =
-    view === 'failed'
-      ? '⚠️'
-      : view === 'expired'
-        ? '↻'
-        : view === 'queued' || view === 'pending'
-          ? '⏳'
-          : view === 'playing'
-            ? '❚❚'
-            : view === 'loading'
-              ? '…'
-              : view === 'error'
-                ? '↻'
-                : '▶';
+    view === 'failed' ? (
+      <UiIcon name="alert" size={14} styleVariant="line" />
+    ) : view === 'expired' || view === 'error' ? (
+      <UiIcon name="refresh" size={14} styleVariant="line" />
+    ) : view === 'queued' || view === 'pending' || view === 'loading' ? (
+      <UiIcon name="clock" size={14} styleVariant="line" />
+    ) : view === 'playing' ? (
+      <UiIcon name="pause" size={13} styleVariant="line" />
+    ) : (
+      <UiIcon name="play" size={13} styleVariant="line" />
+    );
   const aria =
     view === 'failed'
       ? t('voice.ariaFailed')

@@ -101,10 +101,24 @@ export function HouseRulesModal({
 
   const sessionIdRef = useRef<string | null>(sessionId);
   sessionIdRef.current = sessionId;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const mountedRef = useRef(true);
+  const activeRpcRef = useRef<{ sid: string; token: number } | null>(null);
+  const rpcSeqRef = useRef(0);
   const hydrateSeqRef = useRef(0);
   const backdropDownRef = useRef(false);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      activeRpcRef.current = null;
+      rpcSeqRef.current += 1;
+    };
+  }, []);
 
   const triggerHydrate = useCallback((reqSessionId: string) => {
     const seq = ++hydrateSeqRef.current;
@@ -147,6 +161,8 @@ export function HouseRulesModal({
 
   // Always reset all draft, scope, busy, and transient state when the target session changes.
   useEffect(() => {
+    activeRpcRef.current = null;
+    rpcSeqRef.current += 1;
     setAddText('');
     setAddScope('global');
     setAddConflict(null);
@@ -163,7 +179,7 @@ export function HouseRulesModal({
     setHighlightedId(null);
   }, [sessionId]);
 
-  // Reset transient modal state on open or focus change.
+  // Reset transient modal state on open or focus change (preserve activeRpcRef/busyKey across open toggles for the same session).
   useEffect(() => {
     if (!open) return;
     setEditingId(null);
@@ -176,7 +192,6 @@ export function HouseRulesModal({
     setSimilarNotice(null);
     setErrorText(null);
     setShowRetired(false);
-    setBusyKey(null);
     setHighlightedId(focusRuleId ?? null);
   }, [open, focusRuleId]);
 
@@ -254,16 +269,45 @@ export function HouseRulesModal({
   const editOver = editBytes > ruleTextMaxBytes;
   const editWarn = !editOver && editBytes >= ruleTextWarnBytes;
 
+  // Synchronous ref lock prevents same-frame double-submit before React commits disabled button state.
+  const beginMutation = useCallback(
+    (reqSessionId: string | null, key: string): number | null => {
+      if (!openRef.current || !reqSessionId || readOnly) return null;
+      if (activeRpcRef.current && activeRpcRef.current.sid === reqSessionId) return null;
+      const token = ++rpcSeqRef.current;
+      activeRpcRef.current = { sid: reqSessionId, token };
+      setBusyKey(key);
+      setErrorText(null);
+      return token;
+    },
+    [readOnly],
+  );
+
+  const isCurrentMutation = (reqSessionId: string, token: number): boolean =>
+    mountedRef.current &&
+    sessionIdRef.current === reqSessionId &&
+    activeRpcRef.current?.token === token;
+
+  const endMutation = (reqSessionId: string, token: number): void => {
+    if (activeRpcRef.current?.token === token) {
+      activeRpcRef.current = null;
+      if (mountedRef.current && sessionIdRef.current === reqSessionId) {
+        setBusyKey(null);
+      }
+    }
+  };
+
   const submitAdd = useCallback(
     async (forceRevive = false) => {
       const reqSessionId = sessionId;
-      if (!reqSessionId || readOnly || busyKey) return;
+      if (!openRef.current || !reqSessionId || readOnly) return;
+      if (activeRpcRef.current && activeRpcRef.current.sid === reqSessionId) return;
       const text = addText.trim();
       const bytes = utf8ByteLength(text);
       if (!text || bytes > ruleTextMaxBytes) return;
       const targetScope = addScopes.includes(addScope) ? addScope : 'global';
-      setBusyKey('add');
-      setErrorText(null);
+      const token = beginMutation(reqSessionId, 'add');
+      if (token === null) return;
       setAddConflict(null);
       try {
         const res = await kesoku.rulesUpdate({
@@ -273,7 +317,7 @@ export function HouseRulesModal({
           scope: targetScope,
           ...(forceRevive ? { force_revive: true } : {}),
         });
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
         setAddText('');
         setAddScope('global');
         setAddConflict(null);
@@ -288,7 +332,8 @@ export function HouseRulesModal({
           actions.toast(tr('rules.addedToast', { id: res.rule.id }));
         }
       } catch (err) {
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
+        if ((err as { code?: unknown } | null)?.code === 'RULES_UPDATE_IN_FLIGHT') return;
         const conflict = extractTombstoneConflict(err);
         if (conflict) {
           setAddConflict(conflict);
@@ -298,16 +343,14 @@ export function HouseRulesModal({
           actions.toast(tr('rules.opFailed'), 'error');
         }
       } finally {
-        if (sessionIdRef.current === reqSessionId) {
-          setBusyKey(null);
-        }
+        endMutation(reqSessionId, token);
       }
     },
-    [sessionId, readOnly, busyKey, addText, addScope, addScopes, ruleTextMaxBytes, tr],
+    [sessionId, readOnly, addText, addScope, addScopes, ruleTextMaxBytes, beginMutation, tr],
   );
 
   const startEdit = (rule: RuleRecord) => {
-    if (readOnly || busyKey) return;
+    if (readOnly || busyKey || activeRpcRef.current) return;
     setRetiringId(null);
     setRetireReason('');
     setEditConflict(null);
@@ -325,7 +368,8 @@ export function HouseRulesModal({
   const submitEdit = useCallback(
     async (rule: RuleRecord, forceRevive = false) => {
       const reqSessionId = sessionId;
-      if (!reqSessionId || readOnly || busyKey) return;
+      if (!openRef.current || !reqSessionId || readOnly) return;
+      if (activeRpcRef.current && activeRpcRef.current.sid === reqSessionId) return;
       const text = editText.trim();
       const bytes = utf8ByteLength(text);
       const origScope = (rule.scope || 'global').trim() || 'global';
@@ -334,8 +378,8 @@ export function HouseRulesModal({
       const scopeChanged = nextScope !== origScope;
       const dirty = text !== rule.text.trim() || scopeChanged;
       if (!text || bytes > ruleTextMaxBytes || (!dirty && !forceRevive)) return;
-      setBusyKey(`edit:${rule.id}`);
-      setErrorText(null);
+      const token = beginMutation(reqSessionId, `edit:${rule.id}`);
+      if (token === null) return;
       setEditConflict(null);
       try {
         const res = await kesoku.rulesUpdate({
@@ -346,7 +390,7 @@ export function HouseRulesModal({
           ...(scopeChanged ? { scope: nextScope } : {}),
           ...(forceRevive ? { force_revive: true } : {}),
         });
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
         setEditingId(null);
         setEditConflict(null);
         if (res.similar_tombstone) {
@@ -354,7 +398,8 @@ export function HouseRulesModal({
         }
         actions.toast(res.revived ? tr('rules.revivedToast', { id: res.rule.id }) : tr('rules.updatedToast', { id: res.rule.id }));
       } catch (err) {
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
+        if ((err as { code?: unknown } | null)?.code === 'RULES_UPDATE_IN_FLIGHT') return;
         const conflict = extractTombstoneConflict(err);
         if (conflict) {
           setEditConflict(conflict);
@@ -364,21 +409,18 @@ export function HouseRulesModal({
           actions.toast(tr('rules.opFailed'), 'error');
         }
       } finally {
-        if (sessionIdRef.current === reqSessionId) {
-          setBusyKey(null);
-        }
+        endMutation(reqSessionId, token);
       }
     },
-    [sessionId, readOnly, busyKey, editText, editScope, addScopes, ruleTextMaxBytes, tr],
+    [sessionId, readOnly, editText, editScope, addScopes, ruleTextMaxBytes, beginMutation, tr],
   );
 
   const togglePin = useCallback(
     async (rule: RuleRecord) => {
       const reqSessionId = sessionId;
-      if (!reqSessionId || readOnly || busyKey) return;
+      const token = beginMutation(reqSessionId, `pin:${rule.id}`);
+      if (token === null || !reqSessionId) return;
       const nextPinned = !rule.pinned;
-      setBusyKey(`pin:${rule.id}`);
-      setErrorText(null);
       try {
         await kesoku.rulesUpdate({
           session_id: reqSessionId,
@@ -386,29 +428,27 @@ export function HouseRulesModal({
           rule_id: rule.id,
           pinned: nextPinned,
         });
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
         actions.toast(tr(nextPinned ? 'rules.pinnedToast' : 'rules.unpinnedToast', { id: rule.id }));
       } catch (err) {
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
+        if ((err as { code?: unknown } | null)?.code === 'RULES_UPDATE_IN_FLIGHT') return;
         const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
         setErrorText(msg);
         actions.toast(tr('rules.opFailed'), 'error');
       } finally {
-        if (sessionIdRef.current === reqSessionId) {
-          setBusyKey(null);
-        }
+        endMutation(reqSessionId, token);
       }
     },
-    [sessionId, readOnly, busyKey, tr],
+    [sessionId, beginMutation, tr],
   );
 
   const confirmRetire = useCallback(
     async (rule: RuleRecord) => {
       const reqSessionId = sessionId;
-      if (!reqSessionId || readOnly || busyKey) return;
+      const token = beginMutation(reqSessionId, `retire:${rule.id}`);
+      if (token === null || !reqSessionId) return;
       const reason = retireReason.trim();
-      setBusyKey(`retire:${rule.id}`);
-      setErrorText(null);
       try {
         await kesoku.rulesUpdate({
           session_id: reqSessionId,
@@ -416,7 +456,7 @@ export function HouseRulesModal({
           rule_id: rule.id,
           ...(reason ? { reason } : {}),
         });
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
         setRetiringId(null);
         setRetireReason('');
         if (editingId === rule.id) {
@@ -425,45 +465,42 @@ export function HouseRulesModal({
         }
         actions.toast(tr('rules.retiredToast', { id: rule.id }));
       } catch (err) {
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
+        if ((err as { code?: unknown } | null)?.code === 'RULES_UPDATE_IN_FLIGHT') return;
         const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
         setErrorText(msg);
         actions.toast(tr('rules.opFailed'), 'error');
       } finally {
-        if (sessionIdRef.current === reqSessionId) {
-          setBusyKey(null);
-        }
+        endMutation(reqSessionId, token);
       }
     },
-    [sessionId, readOnly, busyKey, retireReason, editingId, tr],
+    [sessionId, beginMutation, retireReason, editingId, tr],
   );
 
   const reviveRule = useCallback(
     async (rule: RuleRecord) => {
       const reqSessionId = sessionId;
-      if (!reqSessionId || readOnly || busyKey) return;
-      setBusyKey(`revive:${rule.id}`);
-      setErrorText(null);
+      const token = beginMutation(reqSessionId, `revive:${rule.id}`);
+      if (token === null || !reqSessionId) return;
       try {
         const res = await kesoku.rulesUpdate({
           session_id: reqSessionId,
           action: 'revive',
           rule_id: rule.id,
         });
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
         actions.toast(tr('rules.revivedToast', { id: res.rule.id }));
       } catch (err) {
-        if (sessionIdRef.current !== reqSessionId) return;
+        if (!isCurrentMutation(reqSessionId, token)) return;
+        if ((err as { code?: unknown } | null)?.code === 'RULES_UPDATE_IN_FLIGHT') return;
         const msg = err instanceof Error && err.message ? err.message : tr('rules.opFailed');
         setErrorText(msg);
         actions.toast(tr('rules.opFailed'), 'error');
       } finally {
-        if (sessionIdRef.current === reqSessionId) {
-          setBusyKey(null);
-        }
+        endMutation(reqSessionId, token);
       }
     },
-    [sessionId, readOnly, busyKey, tr],
+    [sessionId, beginMutation, tr],
   );
 
   if (!open || !sessionId) return null;
@@ -679,6 +716,7 @@ export function HouseRulesModal({
                             aria-expanded={isRetiring}
                             disabled={itemBusy}
                             onClick={() => {
+                              if (readOnly || busyKey || activeRpcRef.current) return;
                               setEditingId(null);
                               setEditConflict(null);
                               setRetiringId((cur) => (cur === rule.id ? null : rule.id));
@@ -726,23 +764,26 @@ export function HouseRulesModal({
                         )}
                         <div className="kr-scope-row">
                           <label htmlFor={`rule-edit-scope-${rule.id}`}>{tr('rules.scopeLabel')}</label>
-                          <select
-                            id={`rule-edit-scope-${rule.id}`}
-                            className="kr-select"
-                            data-testid={`rule-edit-scope-${rule.id}`}
-                            value={effectiveEditScope}
-                            disabled={itemBusy}
-                            onChange={(e) => {
-                              setEditScope(e.target.value);
-                              setEditConflict(null);
-                            }}
-                          >
-                            {editScopes.map((sc) => (
-                              <option key={sc} value={sc}>
-                                {formatScopeLabel(sc, locale)}
-                              </option>
-                            ))}
-                          </select>
+                          <span className="kr-select-wrap">
+                            <select
+                              id={`rule-edit-scope-${rule.id}`}
+                              className="kr-select"
+                              data-testid={`rule-edit-scope-${rule.id}`}
+                              value={effectiveEditScope}
+                              disabled={itemBusy}
+                              onChange={(e) => {
+                                setEditScope(e.target.value);
+                                setEditConflict(null);
+                              }}
+                            >
+                              {editScopes.map((sc) => (
+                                <option key={sc} value={sc}>
+                                  {formatScopeLabel(sc, locale)}
+                                </option>
+                              ))}
+                            </select>
+                            <UiIcon name="chevron-down" size={14} className="kr-select-caret" />
+                          </span>
                         </div>
                         {effectiveEditScope !== 'global' && (
                           <p className="kr-scope-hint" data-testid={`rule-edit-scope-hint-${rule.id}`}>
@@ -787,6 +828,7 @@ export function HouseRulesModal({
                               type="button"
                               className="k-btn k-btn-sm k-btn-primary"
                               data-testid={`rule-edit-save-${rule.id}`}
+                              aria-busy={editBusy || undefined}
                               disabled={itemBusy || !editDirty || !editTrimmed || editOver}
                               onClick={() => void submitEdit(rule, false)}
                             >
@@ -818,6 +860,7 @@ export function HouseRulesModal({
                             type="button"
                             className="k-btn k-btn-sm k-btn-danger"
                             data-testid={`rule-retire-confirm-${rule.id}`}
+                            aria-busy={retireBusy || undefined}
                             disabled={itemBusy}
                             onClick={() => void confirmRetire(rule)}
                           >
@@ -858,23 +901,26 @@ export function HouseRulesModal({
                 </span>
                 <div className="kr-scope-row">
                   <label htmlFor="kr-add-scope">{tr('rules.scopeLabel')}</label>
-                  <select
-                    id="kr-add-scope"
-                    className="kr-select"
-                    data-testid="rules-add-scope"
-                    value={effectiveAddScope}
-                    disabled={busyKey !== null}
-                    onChange={(e) => {
-                      setAddScope(e.target.value);
-                      if (addConflict) setAddConflict(null);
-                    }}
-                  >
-                    {addScopes.map((sc) => (
-                      <option key={sc} value={sc}>
-                        {formatScopeLabel(sc, locale)}
-                      </option>
-                    ))}
-                  </select>
+                  <span className="kr-select-wrap">
+                    <select
+                      id="kr-add-scope"
+                      className="kr-select"
+                      data-testid="rules-add-scope"
+                      value={effectiveAddScope}
+                      disabled={busyKey !== null}
+                      onChange={(e) => {
+                        setAddScope(e.target.value);
+                        if (addConflict) setAddConflict(null);
+                      }}
+                    >
+                      {addScopes.map((sc) => (
+                        <option key={sc} value={sc}>
+                          {formatScopeLabel(sc, locale)}
+                        </option>
+                      ))}
+                    </select>
+                    <UiIcon name="chevron-down" size={14} className="kr-select-caret" />
+                  </span>
                 </div>
               </div>
 
@@ -945,6 +991,7 @@ export function HouseRulesModal({
                     type="button"
                     className="k-btn k-btn-sm k-btn-primary"
                     data-testid="rules-add-submit"
+                    aria-busy={busyKey === 'add' || undefined}
                     disabled={busyKey !== null || !addTrimmed || addOver}
                     onClick={() => void submitAdd(false)}
                   >
@@ -996,6 +1043,7 @@ export function HouseRulesModal({
                             type="button"
                             className="k-btn k-btn-sm k-btn-ghost"
                             data-testid={`rule-revive-${rule.id}`}
+                            aria-busy={reviving || undefined}
                             disabled={busyKey !== null}
                             onClick={() => void reviveRule(rule)}
                           >

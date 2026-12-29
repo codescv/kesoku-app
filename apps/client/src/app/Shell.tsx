@@ -676,7 +676,8 @@ function Toasts() {
     <div className="k-toasts" aria-live="polite">
       {toasts.map((t) => (
         <div key={t.id} className={'k-toast' + (t.tone === 'error' ? ' is-error' : '')}>
-          {t.text}
+          {t.tone === 'error' && <UiIcon name="alert" size={15} styleVariant="line" />}
+          <span>{t.text}</span>
         </div>
       ))}
     </div>

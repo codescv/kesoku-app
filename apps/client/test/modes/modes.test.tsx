@@ -749,8 +749,10 @@ describe('ModePanel', () => {
     // 1. 甲: transformed with full form_kit + derived_from skill.
     const f1 = within(fighters[0] as HTMLElement);
     expect(fighters[0]!.classList.contains('is-transformed')).toBe(true);
-    const badge1 = f1.getByText('🔮 绒毛偶');
-    expect(badge1.className).toContain('km-form-badge');
+    const badge1 = fighters[0]!.querySelector('.km-form-badge') as HTMLElement;
+    expect(badge1).toBeTruthy();
+    expect(badge1.textContent).toBe('绒毛偶');
+    expect(badge1.querySelector('[data-ui-icon="spark"]')).toBeTruthy();
     expect(badge1.getAttribute('title')).toBe('圆滚滚的绒毛玩偶造型');
     const strip1 = f1.getByLabelText('变身形态');
     expect(within(strip1).getByText('远程')).toBeTruthy();
@@ -766,7 +768,10 @@ describe('ModePanel', () => {
     // 2. 乙: transformed without form_kit.key or passive → fallback badge 变身中 + range & appearance snippet strip.
     const f2 = within(fighters[1] as HTMLElement);
     expect(fighters[1]!.classList.contains('is-transformed')).toBe(true);
-    const badge2 = f2.getByText('🔮 变身中');
+    const badge2 = fighters[1]!.querySelector('.km-form-badge') as HTMLElement;
+    expect(badge2).toBeTruthy();
+    expect(badge2.textContent).toBe('变身中');
+    expect(badge2.querySelector('[data-ui-icon="spark"]')).toBeTruthy();
     expect(badge2.getAttribute('title')).toBe('套着发光纸箱的神秘身影');
     const strip2 = f2.getByLabelText('变身形态');
     expect(within(strip2).getByText('近战')).toBeTruthy();
@@ -1080,10 +1085,12 @@ describe('ModePanel', () => {
     render(<ModePanel panel="roster" stateFiles={sf} modePrefs={{}} ctx={ctx} />);
     await act(async () => {});
 
-    // Fusion badge + base prompt for 角色甲; transformed badge + transformed prompt + base note for 角色乙.
-    expect(screen.getByText('🔀 融合')).toBeTruthy();
+    // Fusion badge + base prompt for 角色甲; transformed badge + transformed prompt + base note for 角色乙 (flat SVG, zero emoji).
+    const fusionText = screen.getByText('融合');
+    expect(fusionText.closest('.kc-badge')?.querySelector('[data-ui-icon="swap"]')).toBeTruthy();
     expect(screen.getByText('保留狐耳与九尾形态，借用清冷五官与银白长发')).toBeTruthy();
-    expect(screen.getByText('🔮 已变身')).toBeTruthy();
+    const transformedText = screen.getByText('已变身');
+    expect(transformedText.closest('.kc-badge')?.querySelector('[data-ui-icon="spark"]')).toBeTruthy();
     expect(screen.getByText('身披羽衣的云端白鹤形态')).toBeTruthy();
     expect(screen.getByText('原形态：青色布衣游侠')).toBeTruthy();
 
@@ -1834,5 +1841,94 @@ describe('ModePanel', () => {
     rerender(<ModePanel panel="party" stateFiles={{ 'game/games.json': games('camp'), 'game/party.json': { members } }} modePrefs={{}} ctx={ctx} readOnly />);
     expect(screen.queryByRole('button', { name: /^解散 / })).toBeNull();
     expect(screen.queryByRole('button', { name: '换人' })).toBeNull();
+  });
+
+  it('uses flat vector icons with zero chrome emojis across Party, Roster, Dex, Travel, and Mistakes panels', () => {
+    const emojiRe = /\p{Extended_Pictographic}/u;
+    const ctx = makeCtx();
+
+    // PartyPanel: swords title, target enemy icon, bag inventory icons, coins gold badge
+    const partyRender = render(
+      <ModePanel
+        panel="party"
+        stateFiles={{
+          'game/party.json': {
+            gold: 210,
+            shared_inventory: ['止血药'],
+            members: {
+              队长: { hp: 20, max_hp: 24, role: 'player', inventory: ['通信器'], form_state: 'transformed', form_kit: { key: '星光形态' } },
+            },
+            enemies: {
+              守卫: { hp: 12, max_hp: 16 },
+            },
+          },
+        }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(partyRender.container.querySelector('.km-panel-title [data-ui-icon="swords"]')).toBeTruthy();
+    expect(partyRender.container.querySelector('.km-enemy-ico[data-ui-icon="target"]')).toBeTruthy();
+    expect(partyRender.container.querySelectorAll('[data-ui-icon="bag"]').length).toBeGreaterThanOrEqual(2);
+    const goldBadge = partyRender.getByTestId('party-gold-badge');
+    expect(goldBadge.querySelector('[data-ui-icon="coins"]')).toBeTruthy();
+    expect(goldBadge.textContent).toBe('210');
+    expect(partyRender.container.textContent).not.toMatch(emojiRe);
+    partyRender.unmount();
+
+    // RosterPanel: story_theater mode icon, swap & spark badges
+    const rosterRender = render(
+      <ModePanel
+        panel="roster"
+        stateFiles={{
+          'game/roster.json': {
+            members: {
+              甲: { name: '角色甲', fusion: true, form_state: 'transformed', base_appearance: { prompt: '基础' }, transformed_appearance: { prompt: '变身' } },
+            },
+          },
+        }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(rosterRender.container.querySelector('.km-panel-title [data-mode-icon="story_theater"]')).toBeTruthy();
+    expect(rosterRender.container.querySelector('[data-ui-icon="swap"]')).toBeTruthy();
+    expect(rosterRender.container.querySelector('[data-ui-icon="spark"]')).toBeTruthy();
+    expect(rosterRender.container.textContent).not.toMatch(emojiRe);
+    rosterRender.unmount();
+
+    // DexPanel: pokemon_assistant mode icon + pin icon
+    const dexRender = render(
+      <ModePanel
+        panel="dex"
+        stateFiles={{ 'game/pokemon.json': { pinned: '皮卡丘' } }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(dexRender.container.querySelector('.km-panel-title [data-mode-icon="pokemon_assistant"]')).toBeTruthy();
+    expect(dexRender.container.querySelector('[data-ui-icon="pin"]')).toBeTruthy();
+    expect(dexRender.container.textContent).not.toMatch(emojiRe);
+    dexRender.unmount();
+
+    // TravelPanel: travel_companion mode icon + shield icon
+    const travelRender = render(
+      <ModePanel
+        panel="travel"
+        stateFiles={{ 'game/travel.json': { city: '京都', dietary: ['不吃香菜'] } }}
+        modePrefs={{}}
+        ctx={ctx}
+      />,
+    );
+    expect(travelRender.container.querySelector('.km-panel-title [data-mode-icon="travel_companion"]')).toBeTruthy();
+    expect(travelRender.container.querySelector('[data-ui-icon="shield"]')).toBeTruthy();
+    expect(travelRender.container.textContent).not.toMatch(emojiRe);
+    travelRender.unmount();
+
+    // MistakesPanel empty state: zero celebration emoji
+    const mistakesRender = render(<ModePanel panel="mistakes" stateFiles={{}} modePrefs={{}} ctx={ctx} />);
+    expect(mistakesRender.container.textContent).toContain('暂无到期错题');
+    expect(mistakesRender.container.textContent).not.toMatch(emojiRe);
+    mistakesRender.unmount();
   });
 });

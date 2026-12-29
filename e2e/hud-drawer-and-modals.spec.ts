@@ -6,9 +6,12 @@ import {
 } from './helpers/kesoku';
 
 test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
-  test('@hud-drawer-and-modals renders ModeHud, PolicyBadge, and enforces HouseRulesModal safe backdrop drag-dismiss & IME Escape/Enter guards on desktop dark', async ({
+  test('@hud-drawer-and-modals renders ModeHud, PolicyBadge, and enforces HouseRulesModal safe backdrop drag-dismiss, IME Escape/Enter, custom select chevron & double-submit guards on desktop dark', async ({
     browser,
+    request,
   }) => {
+    const relayBase = (process.env.KESOKU_RELAY_DEV || 'http://127.0.0.1:4178').replace(/\/$/, '');
+    await request.post(`${relayBase}/e2e/stats/reset`);
     const { context, page, errors } = await openKesokuPage(browser, {
       viewport: 'desktop',
       colorScheme: 'dark',
@@ -96,12 +99,67 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       await assertNoHorizontalOverflow(page, 'hud-modal-desktop-dark');
       await captureVibeScoutScreenshot(page, 'kesoku-hud-modal-desktop-dark');
 
-      // Clean Escape after composition ends closes modal cleanly
+      // Verify HouseRulesModal scope select uses custom chevron caret with ample right padding (add + inline edit)
+      const checkRulesSelect = async (selector: string, label: string) => {
+        const metrics = await page.evaluate((selStr) => {
+          const sel = document.querySelector<HTMLSelectElement>(selStr);
+          const caret = sel?.parentElement?.querySelector<HTMLElement>('.kr-select-caret') ?? null;
+          if (!sel || !caret) return null;
+          const sRect = sel.getBoundingClientRect();
+          const cRect = caret.getBoundingClientRect();
+          const cs = getComputedStyle(sel);
+          return {
+            appearance: cs.appearance,
+            padLeft: parseFloat(cs.paddingLeft),
+            padRight: parseFloat(cs.paddingRight),
+            caretRightGap: sRect.right - parseFloat(cs.borderRightWidth) - cRect.right,
+            caretInsideSelect: cRect.left > sRect.left && cRect.right < sRect.right,
+          };
+        }, selector);
+        expect(metrics, `${label} select metrics`).not.toBeNull();
+        expect(metrics!.appearance, `${label} appearance`).toBe('none');
+        expect(metrics!.padLeft, `${label} padLeft`).toBeGreaterThanOrEqual(10);
+        expect(metrics!.padRight, `${label} padRight`).toBeGreaterThanOrEqual(30);
+        expect(metrics!.caretRightGap, `${label} caretRightGap`).toBeGreaterThanOrEqual(8);
+        expect(metrics!.caretInsideSelect, `${label} caretInsideSelect`).toBe(true);
+      };
+      await checkRulesSelect('[data-testid="rules-add-scope"]', 'rules-add-scope');
+      await page.getByTestId('rule-edit-R1').click();
+      await expect(page.getByTestId('rule-edit-scope-R1')).toBeVisible();
+      await checkRulesSelect('[data-testid="rule-edit-scope-R1"]', 'rule-edit-scope-R1');
+      await page.getByTestId('rule-edit-cancel-R1').click();
+
+      // End composition, then same-frame double-click Add & Pin -> strictly 1 RPC each with zero error toast
       await addTextarea.evaluate((el) => {
         el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
       });
+      await page.getByTestId('rules-add-submit').evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(page.getByTestId('rule-card-R4')).toBeVisible();
+      await expect(page.getByTestId('rule-card-R5')).toHaveCount(0);
+      await page.getByTestId('rule-pin-R2').evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(page.getByTestId('rule-pinned-badge-R2')).toBeVisible();
+      await page.waitForTimeout(100);
+      await expect(page.locator('.k-toast.is-error')).toHaveCount(0);
+      const rulesStats = await (await request.get(`${relayBase}/e2e/stats`)).json();
+      expect(rulesStats.rulesAdd).toBe(1);
+      expect(rulesStats.rulesPin).toBe(1);
+
+      // Clean Escape closes modal cleanly
       await page.keyboard.press('Escape');
       await expect(modal).toHaveCount(0);
+
+      // Verify TravelPanel uses flat vector icons with zero chrome emojis (🧭 / 🛡️)
+      await page.locator('[data-session-id="sess-travel"] .k-srow-main').click();
+      const travelPanel = page.locator('.k-col-right .km-travel');
+      await expect(travelPanel).toBeVisible();
+      await expect(travelPanel.locator('.km-panel-title [data-mode-icon="travel_companion"]')).toBeVisible();
+      expect(await travelPanel.innerText()).not.toMatch(/[🧭🛡]/u);
 
       // Verify desktop right-column Memory role dropdown has balanced chevron spacing
       await page.locator('[data-session-id="sess-math-media"] .k-srow-main').click();
@@ -179,6 +237,33 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       await assertNoHorizontalOverflow(page, 'notes-desktop-dark');
       await captureVibeScoutScreenshot(page, 'kesoku-notes-desktop-dark');
 
+      // Verify Persona Studio voice <select> uses custom flat chevron caret with ample right padding
+      await page.getByTestId('sidebar-studio-btn').click();
+      const voiceSelect = page.locator('.ps-select');
+      await expect(voiceSelect).toBeVisible();
+      const voiceSelectMetrics = await page.evaluate(() => {
+        const sel = document.querySelector<HTMLSelectElement>('.ps-select');
+        const caret = sel?.parentElement?.querySelector<HTMLElement>('.ps-select-caret') ?? null;
+        if (!sel || !caret) return null;
+        const sRect = sel.getBoundingClientRect();
+        const cRect = caret.getBoundingClientRect();
+        const cs = getComputedStyle(sel);
+        return {
+          appearance: cs.appearance,
+          padLeft: parseFloat(cs.paddingLeft),
+          padRight: parseFloat(cs.paddingRight),
+          caretRightGap: sRect.right - parseFloat(cs.borderRightWidth) - cRect.right,
+          caretInsideSelect: cRect.left > sRect.left && cRect.right < sRect.right,
+        };
+      });
+      expect(voiceSelectMetrics).not.toBeNull();
+      expect(voiceSelectMetrics!.appearance).toBe('none');
+      expect(voiceSelectMetrics!.padLeft).toBeGreaterThanOrEqual(10);
+      expect(voiceSelectMetrics!.padRight).toBeGreaterThanOrEqual(32);
+      expect(voiceSelectMetrics!.caretRightGap).toBeGreaterThanOrEqual(8);
+      expect(voiceSelectMetrics!.caretInsideSelect).toBe(true);
+      await assertNoHorizontalOverflow(page, 'persona-select-desktop-dark');
+
       errors.assertZeroErrors('hud-modal-desktop-dark');
     } finally {
       await context.close();
@@ -217,6 +302,33 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       // Close sheet via Escape
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('sheet-handle')).toHaveCount(0);
+
+      // Verify HouseRulesModal custom select chevron + zero horizontal overflow on mobile light (390x844)
+      await page.locator('.k-role-capsule').click();
+      await page.getByTestId('capsule-rules-btn').click();
+      await expect(page.getByTestId('house-rules-modal')).toBeVisible();
+      const mobileRuleSel = await page.evaluate(() => {
+        const sel = document.querySelector<HTMLSelectElement>('[data-testid="rules-add-scope"]');
+        const caret = sel?.parentElement?.querySelector<HTMLElement>('.kr-select-caret') ?? null;
+        if (!sel || !caret) return null;
+        const sRect = sel.getBoundingClientRect();
+        const cRect = caret.getBoundingClientRect();
+        const cs = getComputedStyle(sel);
+        return {
+          appearance: cs.appearance,
+          padRight: parseFloat(cs.paddingRight),
+          caretRightGap: sRect.right - parseFloat(cs.borderRightWidth) - cRect.right,
+          caretInsideSelect: cRect.left > sRect.left && cRect.right < sRect.right,
+        };
+      });
+      expect(mobileRuleSel).not.toBeNull();
+      expect(mobileRuleSel!.appearance).toBe('none');
+      expect(mobileRuleSel!.padRight).toBeGreaterThanOrEqual(30);
+      expect(mobileRuleSel!.caretRightGap).toBeGreaterThanOrEqual(8);
+      expect(mobileRuleSel!.caretInsideSelect).toBe(true);
+      await assertNoHorizontalOverflow(page, 'house-rules-mobile-light');
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('house-rules-modal')).toHaveCount(0);
 
       errors.assertZeroErrors('hud-drawer-mobile-light');
     } finally {
@@ -356,6 +468,15 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
           await page.getByTestId('mode-hud-wrap').getByRole('button', { name: /小队|Party|パーティ/ }).click();
           await expect(page.getByTestId('equip-edit-accessory')).toBeVisible();
         }
+        // Verify TRPG PartyPanel uses monochrome flat vector icons (swords, bag, coins) with zero chrome emojis
+        const partyPanel = page.locator('.km-party').first();
+        await expect(partyPanel).toBeVisible();
+        await expect(partyPanel.locator('[data-ui-icon="swords"]')).toHaveCount(1);
+        const partyGold = partyPanel.getByTestId('party-gold-badge');
+        await expect(partyGold).toBeVisible();
+        await expect(partyGold.locator('[data-ui-icon="coins"]')).toBeVisible();
+        expect(await partyPanel.innerText()).not.toMatch(/[💰🎒⚔🔮👹]/u);
+
         await page.getByTestId('equip-edit-accessory').click();
         const equipSheet = page.getByTestId('equip-edit-sheet');
         await expect(equipSheet).toBeVisible();

@@ -473,19 +473,22 @@ export function RolesPanel({
               </div>
               <div className="ps-voice-row">
                 <UiIcon name="mic" size={20} className="ps-voice-ico" />
-                <select
-                  className="ps-select"
-                  aria-label={t('persona.voiceAria')}
-                  value={draft.voice_preset ?? ''}
-                  onChange={(e) => patch({ voice_preset: e.target.value || null })}
-                >
-                  <option value="">{t('persona.followDefaultVoice')}</option>
-                  {voiceOptions.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
+                <span className="ps-select-wrap">
+                  <select
+                    className="ps-select"
+                    aria-label={t('persona.voiceAria')}
+                    value={draft.voice_preset ?? ''}
+                    onChange={(e) => patch({ voice_preset: e.target.value || null })}
+                  >
+                    <option value="">{t('persona.followDefaultVoice')}</option>
+                    {voiceOptions.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                  <UiIcon name="chevron-down" size={16} className="ps-select-caret" />
+                </span>
                 <VoicePill
                   key={`${voiceRoleId}:${previewPreset}`}
                   preloadKey={`${voiceRoleId}:${previewPreset}`}

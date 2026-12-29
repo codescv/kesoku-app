@@ -462,13 +462,16 @@ function TranslatorLangSettings({ pair, onPrefsChange }: { pair: TranslatorPair;
     <div className="k-hud-langcfg" role="region" aria-label={tr('hud.translatorSettingsAria')}>
       <label className="k-hud-langcfg-row">
         <span className="k-hud-langcfg-k">{tr('hud.nativeLang')}</span>
-        <select aria-label={tr('hud.nativeLang')} value={TRANSLATOR_LANGS.find((l) => isNativeLang(l.code, nativeLang))?.code ?? nativeLang} onChange={(e) => setNative(e.target.value)}>
-          {TRANSLATOR_LANGS.map((l) => (
-            <option key={l.code} value={l.code}>
-              {l.label} · {l.name}
-            </option>
-          ))}
-        </select>
+        <span className="k-hud-select-wrap">
+          <select aria-label={tr('hud.nativeLang')} value={TRANSLATOR_LANGS.find((l) => isNativeLang(l.code, nativeLang))?.code ?? nativeLang} onChange={(e) => setNative(e.target.value)}>
+            {TRANSLATOR_LANGS.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.label} · {l.name}
+              </option>
+            ))}
+          </select>
+          <UiIcon name="chevron-down" size={14} className="k-hud-select-caret" />
+        </span>
       </label>
       <div className="k-hud-langcfg-row" role="group" aria-label={tr('hud.foreignLangs')}>
         <span className="k-hud-langcfg-k">{tr('hud.foreignLangs')}</span>

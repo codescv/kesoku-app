@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { RubyText, parseRubyNotation, useT } from '@kesoku/ui';
+import { RubyText, UiIcon, parseRubyNotation, useT } from '@kesoku/ui';
 import type { StreamPreview, TurnEvent } from '../../lib/types';
 import { parseStreaming } from './streamParser';
 import { Markdown, renderLinesWithBreaks } from '../segments/Markdown';
@@ -93,7 +93,8 @@ export function StreamingPreview({ preview, name, toolTitle }: { preview: Stream
           case 'media':
             return (
               <div key={i} className="k-media k-media-pending">
-                ⏳ {b.media === 'voice' ? tr('stream.generatingVoice') : tr('stream.generatingAttachment')}
+                <UiIcon name="clock" size={15} />
+                <span>{b.media === 'voice' ? tr('stream.generatingVoice') : tr('stream.generatingAttachment')}</span>
               </div>
             );
         }
@@ -176,14 +177,29 @@ export function ThinkingPill({
         <ol className="k-think-timeline">
           {thought && (
             <li className="is-thought">
-              <b>{tr('stream.thoughtTitle')}</b>
+              <b className="k-think-item-title">
+                <UiIcon name="brain" size={13} />
+                <span>{tr('stream.thoughtTitle')}</span>
+              </b>
               <span>{thought}</span>
             </li>
           )}
           {events.map((e, i) => (
             <li key={i} className={`is-${e.kind}`}>
-              <b>
-                {e.kind === 'thought' ? '💭' : e.kind === 'tool_call' ? '🛠' : e.kind === 'tool_result' ? '✓' : 'ℹ'} {e.title}
+              <b className="k-think-item-title">
+                <UiIcon
+                  name={
+                    e.kind === 'thought'
+                      ? 'brain'
+                      : e.kind === 'tool_call'
+                        ? 'wrench'
+                        : e.kind === 'tool_result'
+                          ? 'check'
+                          : 'info'
+                  }
+                  size={13}
+                />
+                <span>{e.title}</span>
               </b>
               {e.elapsed_ms !== undefined && <span className="k-think-ms">{fmtSec(e.elapsed_ms)}</span>}
               {e.body && <span className="k-think-body">{e.body}</span>}
