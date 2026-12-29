@@ -6,13 +6,14 @@ stateless authenticated WebSocket bridge that also serves the PWA and issues sho
 
 ```
 apps/
-  client/   React 19 + Vite 6 + Zustand + Dexie, packaged with Capacitor 8 (android/, ios/)
+  client/   React 19 + Vite 6 + Zustand + Dexie, packaged with Capacitor 8 (android/)
+  ios/      Self-contained Xcode project (Swift 6, iOS 17+, Capacitor-compatible WKWebView bridge)
   relay/    Node 22 + Hono + ws (two-leg bridge, /pair, /auth/*, signed media, static PWA)
 packages/
   protocol/ zod schemas + TS types for the V1.2 wire protocol (see packages/protocol/PROTOCOL.md)
   ui/       design tokens (Warm Washi Light × Frosted Night Dark) + atomic components
   hud/      $STAGING_DIR/game/*.json → mode HUD registry
-scripts/    deploy-relay.sh · build-android.sh · build-ios.sh · check-native-deps.mjs · check-terms.mjs
+scripts/    deploy-relay.sh · build-android.sh · build-ios.sh · prepare-ios.mjs · check-native-deps.mjs · check-terms.mjs
 ```
 
 ## Requirements
@@ -43,8 +44,11 @@ code within 2 minutes (5 wrong attempts burn the code).
 * Android (`dev.kesoku.app`, minSdk 26 / target 35): `pnpm build:apk` → signed APK under
   `apps/client/android/app/build/outputs/apk/release/` (local keystore is generated on first run and
   never committed — back it up privately).
-* iOS (`apps/client/ios/App`, Bundle ID `dev.kesoku.app`): `scripts/build-ios.sh development|ad-hoc`
-  on macOS with `APPLE_TEAM_ID` set. Entitlements contain only `keychain-access-groups`.
+* iOS (`apps/ios/Kesoku.xcodeproj`, Bundle ID `dev.kesoku.app`, Xcode 16+ / Swift 6 / iOS 17+):
+  run `pnpm ios:prepare`, copy `apps/ios/Config/Signing.local.xcconfig.example` to
+  `Signing.local.xcconfig` and set `DEVELOPMENT_TEAM`, then open `apps/ios/Kesoku.xcodeproj` in
+  Xcode (or run `APPLE_TEAM_ID=<id> pnpm build:ipa development|ad-hoc` on macOS). See
+  `apps/ios/README.md` for architecture and plugin details.
 
 ## Deploy the relay
 

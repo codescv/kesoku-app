@@ -466,15 +466,15 @@ describe('character picker styles & version', () => {
     expect(modesCss).toMatch(/\.gg-cpick \.k-cpick\.is-stage \{[^}]*overflow-y: auto;/);
   });
 
-  it('keeps APP_VERSION, Android build.gradle, and iOS project.pbxproj aligned with package.json', () => {
+  it('keeps APP_VERSION, Android build.gradle, and iOS Kesoku.xcconfig aligned with package.json', () => {
     const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { version: string };
     expect(APP_VERSION).toBe(pkg.version);
     const gradle = readFileSync(resolve(root, 'android/app/build.gradle'), 'utf8');
     const codeMatch = gradle.match(/versionCode (\d+)\b/);
     expect(Number(codeMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(30);
     expect(gradle).toContain(`versionName "${pkg.version}"`);
-    const pbx = readFileSync(resolve(root, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
-    expect(pbx).toContain(`MARKETING_VERSION = ${pkg.version};`);
-    expect(pbx).toContain(`CURRENT_PROJECT_VERSION = ${codeMatch![1]};`);
+    const xcconfig = readFileSync(resolve(root, '../ios/Config/Kesoku.xcconfig'), 'utf8');
+    expect(xcconfig).toContain(`MARKETING_VERSION = ${pkg.version}`);
+    expect(xcconfig).toContain(`CURRENT_PROJECT_VERSION = ${codeMatch![1]}`);
   });
 });

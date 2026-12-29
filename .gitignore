@@ -27,8 +27,9 @@ apps/client/android/keystore.properties
 *.pem
 
 # iOS
-apps/client/ios/App/App/public/
-apps/client/ios/App/Pods/
-apps/client/ios/App/build/
-apps/client/ios/DerivedData/
+apps/ios/WebBundle/
+apps/ios/build/
+apps/ios/output/
+apps/ios/DerivedData/
+apps/ios/Config/Signing.local.xcconfig
 xcuserdata/

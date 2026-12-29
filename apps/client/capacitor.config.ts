@@ -7,9 +7,8 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     // Secure origin https://localhost on Android (IndexedDB, crypto.subtle, ES modules).
+    // Note: the native iOS host lives in apps/ios and uses its own Capacitor-compatible bridge.
     androidScheme: 'https',
-    // iOS uses capacitor://localhost served by WKURLSchemeHandler.
-    iosScheme: 'capacitor',
     cleartext: false,
   },
   android: {
@@ -19,12 +18,6 @@ const config: CapacitorConfig = {
     resolveServiceWorkerRequests: false,
     webContentsDebuggingEnabled: false,
     captureInput: false,
-  },
-  ios: {
-    // WKWebView is laid out edge-to-edge; the web layer handles safe areas via env().
-    contentInset: 'never',
-    limitsNavigationsToAppBoundDomains: false,
-    webContentsDebuggingEnabled: false,
   },
   plugins: {
     Keyboard: {

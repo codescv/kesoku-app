@@ -1,18 +1,17 @@
 {
   "name": "@kesoku/client",
-  "version": "0.1.100",
+  "version": "0.1.101",
   "private": true,
   "type": "module",
-  "description": "Kesoku client: React 19 + Vite 6 Web PWA, packaged with Capacitor 8 for Android and iOS.",
+  "description": "Kesoku client: React 19 + Vite 6 Web PWA, packaged with Capacitor 8 for Android (native iOS host lives in apps/ios).",
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "cap:sync": "cap sync",
-    "cap:sync:android": "cap sync android",
-    "cap:sync:ios": "cap sync ios"
+    "cap:sync": "cap sync android",
+    "cap:sync:android": "cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",

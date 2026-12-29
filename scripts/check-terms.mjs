@@ -58,7 +58,7 @@ for (const f of files) {
 }
 
 // Compiled output is git-ignored, so walk it explicitly when present.
-const BUILD_DIRS = ['apps/client/dist', 'apps/relay/dist', 'apps/client/android/app/src/main/assets/public', 'apps/client/ios/App/App/public'];
+const BUILD_DIRS = ['apps/client/dist', 'apps/relay/dist', 'apps/client/android/app/src/main/assets/public', 'apps/ios/WebBundle'];
 let built = 0;
 function walk(dir) {
   for (const name of readdirSync(dir)) {

@@ -6,7 +6,7 @@
 # development (default): devices registered in your Development profile (Xcode automatic
 #   signing registers connected devices).
 # ad-hoc: up to 100 registered devices, installed via Apple Configurator / Finder.
-# Neither needs push certificates or App Store review. Output: apps/client/ios/App/output/
+# Neither needs push certificates or App Store review. Output: apps/ios/output/
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,7 +21,7 @@ esac
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "[build-ios] iOS builds require macOS with Xcode 16+; skipping on $(uname -s)." >&2
-  echo "[build-ios] The Xcode project lives in apps/client/ios/App (open App.xcodeproj on a Mac)." >&2
+  echo "[build-ios] The Xcode project lives in apps/ios (open apps/ios/Kesoku.xcodeproj on a Mac)." >&2
   exit 1
 fi
 command -v xcodebuild >/dev/null 2>&1 || { echo "[build-ios] xcodebuild not found (install Xcode)" >&2; exit 1; }
@@ -33,31 +33,27 @@ if [[ ! "$TEAM" =~ ^[A-Z0-9]{10}$ ]]; then
   exit 1
 fi
 
-CLIENT="$ROOT/apps/client"
-IOS_APP="$CLIENT/ios/App"
-BUILD_DIR="$IOS_APP/build"
-OUT_DIR="$IOS_APP/output"
+IOS="$ROOT/apps/ios"
+BUILD_DIR="$IOS/build"
+OUT_DIR="$IOS/output"
 ARCHIVE="$BUILD_DIR/Kesoku.xcarchive"
 
 log() { printf '\033[1;34m[build-ios]\033[0m %s\n' "$*"; }
 
-log "Building web client"
-(cd "$ROOT" && pnpm --filter @kesoku/client build)
-
-log "cap sync ios"
-(cd "$CLIENT" && pnpm exec cap sync ios)
+log "Preparing web bundle"
+(cd "$ROOT" && pnpm ios:prepare)
 
 mkdir -p "$BUILD_DIR" "$OUT_DIR"
 EXPORT_PLIST="$BUILD_DIR/ExportOptions.$METHOD.plist"
 sed -e "s/&lt;APPLE_TEAM_ID&gt;/$TEAM/" \
     -e "s#<string>development</string>#<string>$METHOD</string>#" \
-    "$IOS_APP/ExportOptions.plist" > "$EXPORT_PLIST"
+    "$IOS/ExportOptions.plist" > "$EXPORT_PLIST"
 
 log "xcodebuild archive"
 rm -rf "$ARCHIVE"
 xcodebuild \
-  -project "$IOS_APP/App.xcodeproj" \
-  -scheme App \
+  -project "$IOS/Kesoku.xcodeproj" \
+  -scheme Kesoku \
   -configuration Release \
   -destination 'generic/platform=iOS' \
   -archivePath "$ARCHIVE" \

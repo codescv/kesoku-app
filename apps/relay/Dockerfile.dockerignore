@@ -8,7 +8,7 @@
 .git
 apps/relay/.local-media
 apps/client/android
-apps/client/ios
+apps/ios
 **/*.jks
 **/*.keystore
 **/keystore.properties
