@@ -9,6 +9,7 @@ watches:
   - apps/client/src/features/diary/DiaryPanel.tsx
   - apps/client/src/native/selection.ts
   - apps/client/src/features/segments/**
+  - apps/client/src/features/cards/**
   - apps/client/src/features/stream/**
   - apps/client/src/features/media/**
   - apps/client/src/lib/mediaCache.ts
@@ -39,6 +40,7 @@ watches:
 - Pressing `Ctrl+Enter` or `Escape` during active IME composition (`isComposing: true` / `keyCode === 229`) never dispatches a message or cancels active staged input prematurely.
 - All clipboard copy entrypoints (`NotesPanel`, `DiaryPanel`, `cardContext.copy`, `SelectionQuote`, `ImageInfoModal`) route through unified `copyText()` and fall back cleanly to hidden-textarea `execCommand('copy')` when `navigator.clipboard.writeText` is blocked.
 - Both desktop (`1280×800` Light) and mobile (`390×844` Dark) chat timelines render with zero horizontal overflow; mobile user bubbles align with the `14px` horizontal timeline gutter and fenced `.k-code > code` blocks preserve trailing right padding during horizontal scroll.
+- Structured cards (`Breakdown`, `MenuReview`, `OrderCard`, `DirectionCard`, `Translation`, `Grading`, `Matchup`, `PkmnGlossary`, `PkmnTypeChart`, `MoveWiki`, `PokemonDex`) and bilingual `LexCard` chrome use monochrome flat `<UiIcon />` glyphs with zero `Extended_Pictographic` emojis across `zh-CN`/`en`/`ja`.
 
 ## Source Anchors
 - `apps/client/src/features/session/MessageList.tsx`

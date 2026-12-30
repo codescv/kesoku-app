@@ -262,6 +262,101 @@ describe('PersonaStudio · Screen 15 roles', () => {
     await waitFor(() => expect(calls('persona.upsert')).toHaveLength(1));
     expect(calls('persona.upsert')[0]![1]).toMatchObject({ role_id: 'asuka', avatar_object: 'media/avatar/123e4567-e89b-12d3-a456-426614174000.png' });
   });
+
+  it('blocks same-frame double-clicks on role save, create, and delete with synchronous locks', async () => {
+    let resolveUpsert!: (v: unknown) => void;
+    let resolveDelete!: (v: unknown) => void;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'persona.upsert') {
+        return new Promise((res) => {
+          resolveUpsert = res;
+        });
+      }
+      if (type === 'persona.delete') {
+        return new Promise((res) => {
+          resolveDelete = res;
+        });
+      }
+      return defaultRpc(type, payload);
+    });
+
+    await openRoles();
+    fireEvent.change(screen.getByLabelText('一句话标签'), { target: { value: '防重连点测试' } });
+    const saveBtn = screen.getByTestId('persona-role-save-btn') as HTMLButtonElement;
+    // Two synchronous native clicks in the same tick before React flushes disabled state.
+    act(() => {
+      saveBtn.click();
+      saveBtn.click();
+    });
+    expect(calls('persona.upsert')).toHaveLength(1);
+    expect(saveBtn.disabled).toBe(true);
+    expect(saveBtn.getAttribute('aria-busy')).toBe('true');
+
+    await act(async () => {
+      resolveUpsert({
+        ok: true,
+        role: { ...ROLES[1]!, tagline: '防重连点测试' },
+      });
+    });
+    await waitFor(() => expect(saveBtn.getAttribute('aria-busy')).toBeNull());
+
+    // Create-new role same-frame double-click emits strictly 1 upsert (no duplicate roles).
+    fireEvent.click(screen.getByRole('button', { name: '新建角色' }));
+    fireEvent.change(screen.getByLabelText('角色名称'), { target: { value: '新伙伴 Rin' } });
+    const createBtn = screen.getByTestId('persona-role-save-btn') as HTMLButtonElement;
+    act(() => {
+      createBtn.click();
+      createBtn.click();
+    });
+    expect(calls('persona.upsert')).toHaveLength(2);
+    await act(async () => {
+      resolveUpsert({
+        ok: true,
+        role: { role_id: 'rin', display_name: '新伙伴 Rin', tagline: '', builtin: false, avatar_rev: 0 },
+      });
+    });
+    await waitFor(() => expect(useStore.getState().personas.some((r) => r.role_id === 'rin')).toBe(true));
+
+    // Delete confirmation same-frame double-click emits strictly 1 persona.delete.
+    fireEvent.click(screen.getByRole('button', { name: /私教 Nao/ }));
+    await waitFor(() => expect((screen.getByLabelText('角色名称') as HTMLInputElement).value).toBe('私教 Nao'));
+    fireEvent.click(screen.getByRole('button', { name: '删除角色' }));
+    const confirmDel = screen.getByTestId('persona-role-delete-confirm-btn') as HTMLButtonElement;
+    act(() => {
+      confirmDel.click();
+      confirmDel.click();
+    });
+    expect(calls('persona.delete')).toHaveLength(1);
+    expect(confirmDel.disabled).toBe(true);
+    expect(confirmDel.getAttribute('aria-busy')).toBe('true');
+    await act(async () => {
+      resolveDelete({ ok: true });
+    });
+    await waitFor(() => expect(useStore.getState().personas.some((r) => r.role_id === 'nao')).toBe(false));
+  });
+
+  it('preserves edits typed while persona.upsert is in flight', async () => {
+    let resolveUpsert!: (v: unknown) => void;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) =>
+      type === 'persona.upsert'
+        ? new Promise((res) => {
+            resolveUpsert = res;
+          })
+        : defaultRpc(type, payload),
+    );
+    await openRoles();
+    const tagline = screen.getByLabelText('一句话标签') as HTMLInputElement;
+    fireEvent.change(tagline, { target: { value: '第一版标签' } });
+    fireEvent.click(screen.getByTestId('persona-role-save-btn'));
+    expect(calls('persona.upsert')).toHaveLength(1);
+    // User continues typing while save is in flight.
+    fireEvent.change(tagline, { target: { value: '第二版未保存标签' } });
+    await act(async () => {
+      resolveUpsert({ ok: true, role: { ...ROLES[1]!, tagline: '第一版标签' } });
+    });
+    expect(tagline.value).toBe('第二版未保存标签');
+    expect((screen.getByTestId('persona-role-save-btn') as HTMLButtonElement).disabled).toBe(false);
+  });
 });
 
 describe('PersonaStudio · Screen 16 avatar restyle', () => {
@@ -341,6 +436,54 @@ describe('PersonaStudio · Screen 16 avatar restyle', () => {
     fireEvent.click(screen.getByRole('button', { name: '应用为角色头像' }));
     await waitFor(() => expect(calls('avatar.apply')).toHaveLength(1));
     expect(calls('avatar.apply')[0]![1]).toEqual({ job_id: 'job1', index: 3, target_type: 'role', target_id: 'asuka', register_reference: true });
+  });
+
+  it('blocks same-frame double-clicks on avatar.generate and avatar.apply', async () => {
+    let resolveGen!: (v: unknown) => void;
+    let resolveApply!: (v: unknown) => void;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'avatar.generate') {
+        return new Promise((res) => {
+          resolveGen = res;
+        });
+      }
+      if (type === 'avatar.apply') {
+        return new Promise((res) => {
+          resolveApply = res;
+        });
+      }
+      return defaultRpc(type, payload);
+    });
+    actions.setPersonas([{ ...ROLES[1]!, has_source_image: true }]);
+    await openRoles();
+    fireEvent.click(screen.getByRole('button', { name: 'AI 二次生成头像' }));
+    const go = screen.getByRole('button', { name: '生成 4 张候选' }) as HTMLButtonElement;
+    act(() => {
+      go.click();
+      go.click();
+    });
+    expect(calls('avatar.generate')).toHaveLength(1);
+    await act(async () => {
+      resolveGen({ job_id: 'job-lock', placeholders: ['lp1', 'lp2', 'lp3', 'lp4'], eta_ms: 20000 });
+    });
+    act(() => {
+      actions.setMedia('lp1', { status: 'ready', url: 'https://media.example/lp1.webp' });
+      actions.setMedia('lp2', { status: 'failed', reason: 'err' });
+      actions.setMedia('lp3', { status: 'ready', url: 'https://media.example/lp3.webp' });
+      actions.setMedia('lp4', { status: 'ready', url: 'https://media.example/lp4.webp' });
+    });
+    fireEvent.click(screen.getByRole('button', { name: '候选 #1' }));
+    const applyBtn = screen.getByRole('button', { name: '应用为角色头像' }) as HTMLButtonElement;
+    act(() => {
+      applyBtn.click();
+      applyBtn.click();
+    });
+    expect(calls('avatar.apply')).toHaveLength(1);
+    expect(applyBtn.disabled).toBe(true);
+    await act(async () => {
+      resolveApply({ ok: true, avatar_rev: 4 });
+    });
+    await waitFor(() => expect(document.querySelector('.ps-gen')).toBeNull());
   });
 });
 
@@ -467,6 +610,63 @@ describe('PersonaStudio · Screen 17 my profile', () => {
     expect(screen.getByRole('button', { name: '应用为我的头像' })).toBeTruthy();
     expect(screen.getByText('后续场景插画将保持同一张脸')).toBeTruthy();
     expectNoJargon();
+  });
+
+  it('blocks same-frame double-clicks on profile save and recovers cleanly on error', async () => {
+    let resolvePut!: (v: unknown) => void;
+    let rejectPut!: (e: unknown) => void;
+    let attempt = 0;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'user_profile.put') {
+        attempt += 1;
+        return new Promise((res, rej) => {
+          resolvePut = res;
+          rejectPut = rej;
+        });
+      }
+      return defaultRpc(type, payload);
+    });
+
+    useStore.setState({ profile: PROFILE });
+    render(<PersonaStudio onClose={() => {}} initialTab="me" />);
+    fireEvent.change(screen.getByLabelText('我的昵称'), { target: { value: '阿张' } });
+    const saveBtn = screen.getByTestId('persona-profile-save-btn') as HTMLButtonElement;
+    act(() => {
+      saveBtn.click();
+      saveBtn.click();
+    });
+    expect(calls('user_profile.put')).toHaveLength(1);
+    expect(saveBtn.disabled).toBe(true);
+    expect(saveBtn.getAttribute('aria-busy')).toBe('true');
+
+    // Recover lock on error so retry works cleanly.
+    await act(async () => {
+      rejectPut(new Error('network blip'));
+    });
+    await waitFor(() => expect(saveBtn.disabled).toBe(false));
+    expect(saveBtn.getAttribute('aria-busy')).toBeNull();
+
+    act(() => {
+      saveBtn.click();
+      saveBtn.click();
+    });
+    expect(attempt).toBe(2);
+    expect(calls('user_profile.put')).toHaveLength(2);
+    await act(async () => {
+      resolvePut({ ok: true, profile: { ...PROFILE, nickname: '阿张' } });
+    });
+    await waitFor(() => expect(useStore.getState().profile?.nickname).toBe('阿张'));
+
+    // Typing while user_profile.put is in flight preserves the newer edit instead of resetting draft to null.
+    const nick = screen.getByLabelText('我的昵称') as HTMLInputElement;
+    fireEvent.change(nick, { target: { value: '中间昵称' } });
+    fireEvent.click(saveBtn);
+    fireEvent.change(nick, { target: { value: '最终昵称' } });
+    await act(async () => {
+      resolvePut({ ok: true, profile: { ...PROFILE, nickname: '中间昵称' } });
+    });
+    expect(nick.value).toBe('最终昵称');
+    expect(saveBtn.disabled).toBe(false);
   });
 });
 

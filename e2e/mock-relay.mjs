@@ -38,6 +38,11 @@ const rpcStats = {
   rulesPin: 0,
   rulesRetire: 0,
   rulesRevive: 0,
+  personaUpsert: 0,
+  personaDelete: 0,
+  userProfilePut: 0,
+  memoryPut: 0,
+  memoryPin: 0,
 };
 
 function resetRpcStats() {
@@ -49,6 +54,11 @@ function resetRpcStats() {
   rpcStats.rulesPin = 0;
   rpcStats.rulesRetire = 0;
   rpcStats.rulesRevive = 0;
+  rpcStats.personaUpsert = 0;
+  rpcStats.personaDelete = 0;
+  rpcStats.userProfilePut = 0;
+  rpcStats.memoryPut = 0;
+  rpcStats.memoryPin = 0;
 }
 
 function makeId(prefix = 'evt') {
@@ -201,6 +211,67 @@ function buildTravelMessages() {
           {
             type: 'text',
             markdown: '推荐先在京都站南口逛一下，优先避开忌口食材并选择汤底清淡的荞麦面店。',
+          },
+          {
+            type: 'bilingual',
+            ja_plain: '食べちゃった',
+            ja: '食(た)べちゃった',
+            zh: '不小心全吃完了',
+            tokens: [
+              {
+                surface: '食べちゃった',
+                reading: 'たべちゃった',
+                pos: '动词',
+                gloss_zh: '吃完了',
+                textbook: '食べてしまった',
+                colloquial: '食べちゃった',
+              },
+            ],
+          },
+          {
+            type: 'card',
+            kind: 'menu_review',
+            data: {
+              title: '京都荞麦面菜单排雷',
+              items: [
+                { name_local: '温かい蕎麦', name_zh: '热汤荞麦面', verdict: 'pick', tags: ['清爽'], price: '¥980' },
+                { name_local: '生魚盛り', name_zh: '生鱼拼盘', verdict: 'hazard', tags: ['生食'] },
+              ],
+            },
+          },
+          {
+            type: 'card',
+            kind: 'direction_card',
+            data: { text_local: '京都駅南口までお願いします', note_zh: '请带我去京都站南口' },
+          },
+          {
+            type: 'card',
+            kind: 'translation',
+            data: {
+              source: '当店は現金のみです。',
+              target: '本店仅支持现金付款。',
+              breakdown: {
+                tokens: [{ surface: 'のみ', meaning: '仅限', textbook: 'だけ', colloquial: 'のみ' }],
+              },
+            },
+          },
+          {
+            type: 'card',
+            kind: 'breakdown',
+            data: {
+              source: '食べちゃった',
+              tokens: [{ surface: 'ちゃった', meaning: '完了', textbook: 'てしまった', colloquial: 'ちゃった' }],
+            },
+          },
+          {
+            type: 'card',
+            kind: 'pkmn_type_chart',
+            data: {
+              version: 'sv',
+              type: '冰',
+              offense: { x2: ['龙', '飞行'], x05: ['火', '水'], x0: ['钢'] },
+              defense: { x4: ['火'], x2: ['格斗'], x05: ['冰'], x025: [], x0: [] },
+            },
           },
         ],
       },
@@ -490,10 +561,25 @@ function createInitialFixtureState() {
     story_theater: 'confirm_only',
   };
 
+  const memoryFiles = {
+    'user/study.md': {
+      rel_path: 'user/study.md',
+      content: '---\ndescription: 学习记录\n---\n- 重点复习助词\n',
+      pinned: false,
+      tags: ['study'],
+    },
+  };
+
   return {
     personas,
+    personaDetails: {
+      default: { intro_md: '冷静可靠的日常搭档。', preferences_md: '回复简洁清晰。', voice_preset: null },
+      tutor: { intro_md: '结构化语言与数学练习导师。', preferences_md: '先给结论再拆解。', voice_preset: null },
+    },
+    profile: { nickname: 'E2E Tester', bio: '初始个人简介', profile_md: '初始个人简介', cameo_opt_in: true },
     sessions,
     proposals,
+    memoryFiles,
     workspaceFiles: {},
     policies: { ...defaultPolicies },
     defaultPolicies,
@@ -846,17 +932,73 @@ function handleWsConnection(socket, req) {
         return;
       case 'persona.get': {
         const target = state.personas.find((r) => r.role_id === p.role_id) ?? state.personas[0];
-        reply(msg, 'persona.get.result', {
-          ...(target ?? { role_id: String(p.role_id ?? 'assistant'), display_name: 'Kesoku Assistant', tagline: '', builtin: true }),
+        const det = (target && state.personaDetails[target.role_id]) || {
           intro_md: '冷静可靠的日常搭档。',
           preferences_md: '回复简洁清晰。',
           voice_preset: null,
+        };
+        reply(msg, 'persona.get.result', {
+          ...(target ?? { role_id: String(p.role_id ?? 'assistant'), display_name: 'Kesoku Assistant', tagline: '', builtin: true }),
+          ...det,
         });
         return;
       }
-      case 'user_profile.get':
-        reply(msg, 'user_profile.get.result', { nickname: 'E2E Tester', bio: '', cameo_opt_in: false });
+      case 'persona.upsert': {
+        rpcStats.personaUpsert += 1;
+        setTimeout(() => {
+          const rid = String(p.role_id || `role_${Date.now().toString(36)}`);
+          const existingIdx = state.personas.findIndex((r) => r.role_id === rid);
+          const prev = existingIdx >= 0 ? state.personas[existingIdx] : null;
+          const nextRole = {
+            role_id: rid,
+            display_name: String(p.display_name ?? prev?.display_name ?? rid),
+            tagline: String(p.tagline ?? prev?.tagline ?? ''),
+            builtin: prev ? prev.builtin : false,
+            avatar_rev: prev?.avatar_rev ?? 1,
+          };
+          if (existingIdx >= 0) state.personas[existingIdx] = nextRole;
+          else state.personas.push(nextRole);
+          state.personaDetails[rid] = {
+            intro_md: String(p.intro_md ?? ''),
+            preferences_md: String(p.preferences_md ?? ''),
+            voice_preset: p.voice_preset ?? null,
+          };
+          reply(msg, 'persona.upsert.result', { ok: true, role: nextRole });
+        }, 60);
         return;
+      }
+      case 'persona.delete': {
+        rpcStats.personaDelete += 1;
+        const rid = String(p.role_id ?? '');
+        setTimeout(() => {
+          const idx = state.personas.findIndex((r) => r.role_id === rid);
+          if (idx >= 0 && state.personas[idx].builtin) {
+            reply(msg, 'error', { code: 'PERSONA_BUILTIN', message: 'Cannot delete builtin role' });
+            return;
+          }
+          if (idx >= 0) state.personas.splice(idx, 1);
+          delete state.personaDetails[rid];
+          reply(msg, 'persona.delete.result', { ok: true });
+        }, 60);
+        return;
+      }
+      case 'user_profile.get':
+        reply(msg, 'user_profile.get.result', state.profile);
+        return;
+      case 'user_profile.put': {
+        rpcStats.userProfilePut += 1;
+        setTimeout(() => {
+          state.profile = {
+            ...state.profile,
+            nickname: String(p.nickname ?? state.profile.nickname),
+            profile_md: String(p.profile_md ?? state.profile.profile_md ?? ''),
+            bio: String(p.profile_md ?? state.profile.bio ?? ''),
+            cameo_opt_in: Boolean(p.cameo_opt_in ?? true),
+          };
+          reply(msg, 'user_profile.put.result', { ok: true, profile: state.profile });
+        }, 60);
+        return;
+      }
       case 'memory.proposal.list': {
         const list = Object.values(state.proposals).filter((pr) => pr.status === 'pending');
         reply(msg, 'memory.proposal.list.result', { proposals: list });
@@ -982,9 +1124,47 @@ function handleWsConnection(socket, req) {
           expires_at: Math.floor(Date.now() / 1000) + 900,
         });
         return;
-      case 'memory.list':
-        reply(msg, 'memory.list.result', { files: [] });
+      case 'memory.list': {
+        const list = Object.values(state.memoryFiles).map(({ rel_path, pinned, tags }) => ({ rel_path, pinned, tags }));
+        reply(msg, 'memory.list.result', { files: list });
         return;
+      }
+      case 'memory.get': {
+        const rel = String(p.rel_path ?? '');
+        const f = state.memoryFiles[rel];
+        if (!f) {
+          reply(msg, 'error', { code: 'NOT_FOUND', message: `Not found: ${rel}` });
+          return;
+        }
+        reply(msg, 'memory.get.result', { content: f.content, pinned: f.pinned });
+        return;
+      }
+      case 'memory.put': {
+        rpcStats.memoryPut += 1;
+        const rel = String(p.rel_path ?? '');
+        const content = String(p.content ?? '');
+        setTimeout(() => {
+          const prev = state.memoryFiles[rel];
+          state.memoryFiles[rel] = {
+            rel_path: rel,
+            content,
+            pinned: prev?.pinned ?? false,
+            tags: prev?.tags ?? [],
+          };
+          reply(msg, 'memory.put.result', { ok: true });
+        }, 60);
+        return;
+      }
+      case 'memory.pin': {
+        rpcStats.memoryPin += 1;
+        const rel = String(p.rel_path ?? '');
+        const pinned = Boolean(p.pinned);
+        setTimeout(() => {
+          if (state.memoryFiles[rel]) state.memoryFiles[rel].pinned = pinned;
+          reply(msg, 'memory.pin.result', { ok: true, pinned });
+        }, 60);
+        return;
+      }
       case 'workspace.list':
         reply(msg, 'workspace.list.result', { entries: [] });
         return;

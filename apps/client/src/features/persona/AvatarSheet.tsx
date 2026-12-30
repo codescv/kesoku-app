@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AvatarStylePreset, EngineToClientPayload } from '@kesoku/protocol';
 import { Sheet, UiIcon, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
@@ -46,12 +46,14 @@ function Candidate({
   placeholder,
   index,
   selected,
+  retryDisabled,
   onSelect,
   onRetry,
 }: {
   placeholder: string;
   index: number;
   selected: boolean;
+  retryDisabled?: boolean;
   onSelect: () => void;
   onRetry: () => void;
 }) {
@@ -61,7 +63,7 @@ function Candidate({
   if (status === 'failed') {
     return (
       <div className="ps-cand is-failed" data-testid="ps-cand">
-        <button type="button" className="ps-cand-retry" onClick={onRetry}>
+        <button type="button" className="ps-cand-retry" disabled={retryDisabled} onClick={onRetry}>
           {t('avatar.candFailedRetry')}
         </button>
         <span className="ps-cand-no">#{index + 1}</span>
@@ -142,11 +144,22 @@ export function AvatarSheet({
   const [uploading, setUploading] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [view, setView] = useState(0);
+  const [batchState, setBatchState] = useState<{ batches: Batch[]; view: number }>({ batches: [], view: 0 });
+  const { batches, view } = batchState;
   const [pick, setPick] = useState<{ job_id: string; index: number } | null>(null);
   const [registerRef, setRegisterRef] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const mountedRef = useRef(true);
+  const uploadingRef = useRef(false);
+  const requestingRef = useRef(false);
+  const applyingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const batch = batches[view] ?? null;
   const statuses = useStore((s) => (batch ? batch.placeholders.map((p) => s.media[p]?.status ?? 'pending').join(',') : ''));
@@ -171,25 +184,32 @@ export function AvatarSheet({
   }, [generating]);
 
   async function upload(file: File) {
+    if (uploadingRef.current || requestingRef.current || applyingRef.current) return;
+    uploadingRef.current = true;
     setUploading(true);
     try {
       const r = await kesoku.upload(file, 'avatar_source');
-      onSource({ object: r.object, preview: makePreviewUrl(file), at: Date.now() });
+      if (mountedRef.current) onSource({ object: r.object, preview: makePreviewUrl(file), at: Date.now() });
     } catch {
       actions.toast(t('avatar.sourceUploadFailed'), 'error');
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      if (mountedRef.current) setUploading(false);
     }
   }
 
   async function generate() {
     const freshNow = isFreshSource(source);
     const useExisting = !source && !!hasExistingSource;
-    if ((!freshNow && !useExisting) || requesting) {
-      if (!freshNow && !useExisting) actions.toast(source && hasExistingSource ? t('avatar.sourceExpiredChoose') : t('avatar.uploadSourceFirst'), 'error');
+    if ((!freshNow && !useExisting) || requestingRef.current || uploadingRef.current || applyingRef.current || generating) {
+      if (!freshNow && !useExisting && !requestingRef.current && !uploadingRef.current && !applyingRef.current && !generating) {
+        actions.toast(source && hasExistingSource ? t('avatar.sourceExpiredChoose') : t('avatar.uploadSourceFirst'), 'error');
+      }
       return;
     }
     const prompt_hint = sanitizePromptHint(hint, { trim: true, maxChars: promptHintMax });
+    const reqStyle = style;
+    requestingRef.current = true;
     setRequesting(true);
     try {
       const job = await kesoku.rpc<EngineToClientPayload<'avatar.job'>>(
@@ -199,33 +219,38 @@ export function AvatarSheet({
           target_id: target.id,
           // Fresh upload → send it; otherwise omit so the engine uses the existing original on disk.
           ...(freshNow ? { source_object: source.object } : {}),
-          style_preset: style,
+          style_preset: reqStyle,
           ...(prompt_hint ? { prompt_hint } : {}),
           count: 4,
         },
         { timeoutMs: 30_000 },
       );
-      const b: Batch = { job_id: job.job_id, placeholders: job.placeholders.slice(0, 4), eta_ms: job.eta_ms ?? 20_000, startedAt: Date.now(), style };
+      const b: Batch = { job_id: job.job_id, placeholders: job.placeholders.slice(0, 4), eta_ms: job.eta_ms ?? 20_000, startedAt: Date.now(), style: reqStyle };
       actions.addAvatarJob({ job_id: b.job_id, placeholders: b.placeholders, eta_ms: b.eta_ms, startedAt: b.startedAt });
-      setNow(Date.now());
-      const next = [...batches, b].slice(-MAX_BATCHES);
-      setBatches(next);
-      setView(next.length - 1);
+      if (mountedRef.current) {
+        setNow(Date.now());
+        setBatchState((prev) => {
+          const next = [...prev.batches, b].slice(-MAX_BATCHES);
+          return { batches: next, view: next.length - 1 };
+        });
+      }
     } catch (e) {
       const code = errorCode(e);
       if (code === 'RATE_LIMITED') actions.toast(t('avatar.rateLimited'), 'error');
       else if (code === 'AVATAR_SOURCE_INVALID') {
         actions.toast(freshNow ? t('avatar.sourceInvalidReupload') : t('avatar.defaultSourceUnavailable'), 'error');
-        onSource(null);
+        if (mountedRef.current) onSource(null);
       } else if (code === 'ENGINE_OFFLINE') actions.toast(t('avatar.engineOfflineGen'), 'error');
       else actions.toast(t('avatar.genRequestFailed'), 'error');
     } finally {
-      setRequesting(false);
+      requestingRef.current = false;
+      if (mountedRef.current) setRequesting(false);
     }
   }
 
   async function apply() {
-    if (!pick || !pickedReady || applying) return;
+    if (!pick || !pickedReady || applyingRef.current || requestingRef.current || uploadingRef.current) return;
+    applyingRef.current = true;
     setApplying(true);
     try {
       const res = await kesoku.rpc<EngineToClientPayload<'avatar.apply.result'>>(
@@ -235,11 +260,12 @@ export function AvatarSheet({
       );
       actions.toast(target.type === 'user' ? t('avatar.appliedUser') : t('avatar.appliedRole', { name: target.name }));
       onApplied?.(res?.avatar_rev);
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (e) {
       actions.toast(errorCode(e) === 'NOT_FOUND' ? t('avatar.candExpired') : t('avatar.applyFailed'), 'error');
     } finally {
-      setApplying(false);
+      applyingRef.current = false;
+      if (mountedRef.current) setApplying(false);
     }
   }
 
@@ -267,7 +293,7 @@ export function AvatarSheet({
                 )}
                 <span className="ps-gen-src-tag">{usingExisting ? t('avatar.currentSource') : t('avatar.sourceTag')}</span>
               </span>
-              <PickImageButton className="ps-link" onPick={(f) => void upload(f)} disabled={uploading} label={t('avatar.uploadSourceAria')}>
+              <PickImageButton className="ps-link" onPick={(f) => void upload(f)} disabled={uploading || requesting || applying} label={t('avatar.uploadSourceAria')}>
                 {uploading ? t('common.uploading') : source || usingExisting ? t('avatar.changeSource') : t('avatar.uploadSource')}
               </PickImageButton>
               {source && !fresh && hasExistingSource && (
@@ -309,7 +335,7 @@ export function AvatarSheet({
             />
             <span className="ps-count">{`${Array.from(hint).length}/${promptHintMax}`}</span>
           </label>
-          <button type="button" className="ps-btn ps-btn-pri ps-gen-go" disabled={!canGenerate || generating || uploading} onClick={() => void generate()}>
+          <button type="button" className="ps-btn ps-btn-pri ps-gen-go" disabled={!canGenerate || generating || uploading || applying} aria-busy={generating || undefined} onClick={() => void generate()}>
             {generating ? (
               <>
                 <span className="ps-ring" aria-hidden /> {progress}
@@ -330,7 +356,7 @@ export function AvatarSheet({
                 <UiIcon name="spark" size={16} /> {t('avatar.candidatesHeading')}
               </span>
               <span className="ps-pill-mini">{presetLabel(batch.style)}</span>
-              <button type="button" className="ps-link" disabled={!canGenerate || generating || uploading} onClick={() => void generate()}>
+              <button type="button" className="ps-link" disabled={!canGenerate || generating || uploading || applying} aria-busy={generating || undefined} onClick={() => void generate()}>
                 <UiIcon name="refresh" size={15} />
                 {t('avatar.regenerate')}
               </button>
@@ -342,6 +368,7 @@ export function AvatarSheet({
                   placeholder={ph}
                   index={i}
                   selected={pick?.job_id === batch.job_id && pick.index === i}
+                  retryDisabled={!canGenerate || generating || uploading || applying}
                   onSelect={() => setPick({ job_id: batch.job_id, index: i })}
                   onRetry={() => void generate()}
                 />
@@ -351,7 +378,7 @@ export function AvatarSheet({
             {batches.length > 1 && (
               <div className="ps-hist-strip" aria-label={t('avatar.historyBatchesAria')}>
                 {batches.map((b, i) => (
-                  <BatchThumb key={b.job_id} batch={b} n={i + 1} active={i === view} onClick={() => setView(i)} />
+                  <BatchThumb key={b.job_id} batch={b} n={i + 1} active={i === view} onClick={() => setBatchState((prev) => ({ ...prev, view: i }))} />
                 ))}
               </div>
             )}
@@ -372,7 +399,7 @@ export function AvatarSheet({
         <button type="button" className="ps-btn ps-btn-sec" onClick={onClose}>
           {t('common.cancel')}
         </button>
-        <button type="button" className="ps-btn ps-btn-pri" disabled={!pickedReady || applying} onClick={() => void apply()}>
+        <button type="button" className="ps-btn ps-btn-pri" disabled={!pickedReady || applying || requesting || uploading} aria-busy={applying || undefined} onClick={() => void apply()}>
           {applying ? t('avatar.applying') : applyLabel}
         </button>
       </div>

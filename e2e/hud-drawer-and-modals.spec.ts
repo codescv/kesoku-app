@@ -31,6 +31,30 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       await expect(mistakesTitle).toBeVisible();
       await expect(mistakesTitle.locator('[data-ui-icon="book"]')).toBeVisible();
       expect(await mistakesTitle.innerText()).not.toMatch(/[📘📕]/u);
+
+      // Verify desktop HUD sits strictly in-flow above .k-stage-scroll and first message clears HUD at scrollTop=0
+      const desktopHudClearance = await page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>('.k-stage-scroll');
+        const hud = document.querySelector<HTMLElement>('[data-testid="mode-hud-wrap"]');
+        const firstRow = document.querySelector<HTMLElement>('[data-msg-key="m_jp_u_1"]');
+        if (!scroller || !hud || !firstRow) return null;
+        const prevTop = scroller.scrollTop;
+        scroller.scrollTop = 0;
+        const sRect = scroller.getBoundingClientRect();
+        const hRect = hud.getBoundingClientRect();
+        const fRect = firstRow.getBoundingClientRect();
+        const scrollPadTop = parseFloat(getComputedStyle(scroller).scrollPaddingTop || '0');
+        scroller.scrollTop = prevTop;
+        return {
+          scrollerBelowHud: sRect.top >= hRect.bottom - 0.5,
+          firstRowClearance: fRect.top - hRect.bottom,
+          scrollPadTop,
+        };
+      });
+      expect(desktopHudClearance).not.toBeNull();
+      expect(desktopHudClearance!.scrollerBelowHud).toBe(true);
+      expect(desktopHudClearance!.firstRowClearance).toBeGreaterThanOrEqual(8);
+      expect(desktopHudClearance!.scrollPadTop).toBeGreaterThanOrEqual(10);
       await captureVibeScoutScreenshot(page, 'kesoku-jp-classroom-desktop-dark');
 
       // Toggle PolicyBadge popover and change memory policy
@@ -186,6 +210,36 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       expect(selectMetrics!.padRight).toBeGreaterThanOrEqual(30);
       expect(selectMetrics!.caretRightGap).toBeGreaterThanOrEqual(8);
       expect(selectMetrics!.caretInsideSelect).toBe(true);
+
+      // Verify MemoryPanel file pin, editor pin & save block same-frame double-clicks (strictly 1 RPC each)
+      const listPinBtn = page.locator('.k-col-right [data-testid="memory-file-pin-btn"]').first();
+      await expect(listPinBtn).toBeVisible();
+      await listPinBtn.evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(listPinBtn).toHaveAttribute('aria-pressed', 'true');
+      await page.locator('.k-col-right .k-memory-file-main', { hasText: 'user/study.md' }).click();
+      const editorPinBtn = page.locator('.k-col-right [data-testid="memory-editor-pin-btn"]');
+      await expect(editorPinBtn).toBeVisible();
+      await editorPinBtn.evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(editorPinBtn).toContainText('设为常驻');
+      await page.locator('.k-col-right .k-memory-mode').click();
+      const memText = page.locator('.k-col-right textarea.k-memory-text');
+      await memText.fill('---\ndescription: 学习记录\n---\n- 重点复习助词与敬语\n');
+      const memSaveBtn = page.locator('.k-col-right [data-testid="memory-save-btn"]');
+      await memSaveBtn.evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(memSaveBtn).not.toHaveAttribute('aria-busy', 'true');
+      await expect(memSaveBtn).toBeDisabled();
+      const memStats = await (await request.get(`${relayBase}/e2e/stats`)).json();
+      expect(memStats.memoryPin).toBe(2);
+      expect(memStats.memoryPut).toBe(1);
       await assertNoHorizontalOverflow(page, 'memory-dropdown-desktop-dark');
 
       // Verify Tools -> Workspace Files IME Escape guard (composing Escape must not dismiss new-file input).
@@ -262,6 +316,47 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       expect(voiceSelectMetrics!.padRight).toBeGreaterThanOrEqual(32);
       expect(voiceSelectMetrics!.caretRightGap).toBeGreaterThanOrEqual(8);
       expect(voiceSelectMetrics!.caretInsideSelect).toBe(true);
+
+      // Verify Persona Studio RolesPanel save & delete + ProfilePanel save block same-frame double-clicks
+      const taglineInput = page.getByLabel('一句话标签');
+      await taglineInput.fill('同步防重锁验证标签');
+      const roleSaveBtn = page.getByTestId('persona-role-save-btn');
+      await roleSaveBtn.evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(roleSaveBtn).not.toHaveAttribute('aria-busy', 'true');
+      await expect(roleSaveBtn).toBeDisabled();
+
+      // Switch to non-builtin role 'Study Coach' and double-click confirm delete -> strictly 1 persona.delete
+      await page.getByRole('button', { name: /Study Coach/ }).click();
+      await page.getByRole('button', { name: '删除角色' }).click();
+      const delConfirmBtn = page.getByTestId('persona-role-delete-confirm-btn');
+      await expect(delConfirmBtn).toBeVisible();
+      await delConfirmBtn.evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(delConfirmBtn).toHaveCount(0);
+
+      // Switch to "我的形象" tab and double-click Save Profile -> strictly 1 user_profile.put
+      await page.getByRole('radio', { name: '我的形象' }).click();
+      const nickInput = page.getByLabel('我的昵称');
+      await expect(nickInput).toBeVisible();
+      await nickInput.fill('E2E Guarded User');
+      const profSaveBtn = page.getByTestId('persona-profile-save-btn');
+      await profSaveBtn.evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(profSaveBtn).not.toHaveAttribute('aria-busy', 'true');
+      await expect(profSaveBtn).toBeDisabled();
+
+      const studioStats = await (await request.get(`${relayBase}/e2e/stats`)).json();
+      expect(studioStats.personaUpsert).toBe(1);
+      expect(studioStats.personaDelete).toBe(1);
+      expect(studioStats.userProfilePut).toBe(1);
+      await expect(page.locator('.k-toast.is-error')).toHaveCount(0);
       await assertNoHorizontalOverflow(page, 'persona-select-desktop-dark');
 
       errors.assertZeroErrors('hud-modal-desktop-dark');
@@ -292,6 +387,28 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       await drawer.locator('[data-session-id="sess-jp-classroom"] .k-srow-main').click();
       await expect(drawer).toHaveCount(0);
       await expect(page.getByTestId('mode-hud-wrap')).toBeVisible();
+
+      // Verify mobile floating HUD top clearance at scrollTop=0 and scroll-padding-top
+      const mobileHudClearance = await page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>('.k-stage-scroll');
+        const hud = document.querySelector<HTMLElement>('[data-testid="mode-hud-wrap"]');
+        const firstRow = document.querySelector<HTMLElement>('[data-msg-key="m_jp_u_1"]');
+        if (!scroller || !hud || !firstRow) return null;
+        const prevTop = scroller.scrollTop;
+        scroller.scrollTop = 0;
+        const hRect = hud.getBoundingClientRect();
+        const fRect = firstRow.getBoundingClientRect();
+        const scrollPadTop = parseFloat(getComputedStyle(scroller).scrollPaddingTop || '0');
+        scroller.scrollTop = prevTop;
+        return {
+          hudHeight: hRect.height,
+          firstRowClearance: fRect.top - hRect.bottom,
+          scrollPadTop,
+        };
+      });
+      expect(mobileHudClearance).not.toBeNull();
+      expect(mobileHudClearance!.firstRowClearance).toBeGreaterThanOrEqual(8);
+      expect(mobileHudClearance!.scrollPadTop).toBeGreaterThanOrEqual(mobileHudClearance!.hudHeight + 8);
 
       // Open Mistakes mobile Sheet via HUD chip
       await page.locator('.k-hud-mistakes').click();

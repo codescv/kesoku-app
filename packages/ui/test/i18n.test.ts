@@ -97,25 +97,13 @@ describe('i18n core', () => {
     expect(zh['shell.takenOverBanner']).not.toContain('App');
 
     const emojiRe = /\p{Extended_Pictographic}/u;
-    const chromeKeys: MessageKey[] = [
-      'client.engineOfflineRetry',
-      'client.engineOfflineNotSent',
-      'client.sendFailed',
-      'stream.thoughtTitle',
-      'panel.noDueMistakes',
-      'panel.rosterTitle',
-      'panel.rosterFusionBadge',
-      'panel.rosterTransformedBadge',
-      'panel.partyTitle',
-      'panel.dexTitle',
-      'panel.pinned',
-      'panel.dietary',
-    ];
+    const emojiOffenders: string[] = [];
     for (const locale of RESOLVED_LOCALES) {
-      for (const key of chromeKeys) {
-        expect(LOCALE_MESSAGES[locale][key], `${locale}.${key} should have no chrome emoji`).not.toMatch(emojiRe);
+      for (const [key, val] of Object.entries(LOCALE_MESSAGES[locale])) {
+        if (emojiRe.test(val)) emojiOffenders.push(`${locale}.${key}: ${val}`);
       }
     }
+    expect(emojiOffenders, 'UI locale dictionaries must contain zero chrome emojis').toEqual([]);
   });
 
   it('uses unified Rules terminology across all locales with zero legacy house-rule or snotes keys', () => {

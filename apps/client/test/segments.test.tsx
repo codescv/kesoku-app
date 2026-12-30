@@ -108,11 +108,15 @@ describe('<BilingualCard>', () => {
   it('tapping a word shows the bundled breakdown without a request', async () => {
     const explain = vi.fn();
     const onWord = vi.fn();
-    render(<BilingualCard seg={seg} resolveVoice={vi.fn()} explain={explain} onWord={onWord} />);
+    const { container } = render(<BilingualCard seg={seg} resolveVoice={vi.fn()} explain={explain} onWord={onWord} />);
     const words = screen.getAllByRole('button').filter((b) => b.classList.contains('k-word'));
     await act(async () => fireEvent.click(words[2]));
     expect(screen.getByText('热')).toBeTruthy();
-    expect(screen.getByText('🔥 口语约音')).toBeTruthy();
+    expect(screen.getByText('教科书体')).toBeTruthy();
+    expect(screen.getByText('口语约音')).toBeTruthy();
+    expect(container.querySelector('.k-lex-col.is-book [data-ui-icon="book"]')).toBeTruthy();
+    expect(container.querySelector('.k-lex-col.is-live [data-ui-icon="spark"]')).toBeTruthy();
+    expect(container.querySelector('.k-lex')?.textContent ?? '').not.toMatch(/\p{Extended_Pictographic}/u);
     expect(screen.getByText('あっちぃ')).toBeTruthy();
     expect(explain).not.toHaveBeenCalled();
     expect(onWord).toHaveBeenCalled();

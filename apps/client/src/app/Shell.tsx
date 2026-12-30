@@ -740,7 +740,7 @@ export function Shell() {
     const el = hudWrapRef.current;
     if (!el) return;
     const measure = () => {
-      const h = Math.round(el.getBoundingClientRect().height || el.offsetHeight || 0);
+      const h = Math.ceil(el.getBoundingClientRect().height || el.offsetHeight || 0);
       if (h > 0) setHudHeight((prev) => (prev === h ? prev : h));
     };
     measure();

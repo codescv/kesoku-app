@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { BilingualSegment, LexToken, LexWord } from '@kesoku/protocol';
-import { RubyText, VoicePill, resolveRubyParts, useT, type RubyPart } from '@kesoku/ui';
+import { RubyText, UiIcon, VoicePill, resolveRubyParts, useT, type RubyPart } from '@kesoku/ui';
 import { useStore } from '../../lib/store';
 import {
   cacheSentenceLex,
@@ -108,11 +108,17 @@ export function LexCard({ token, onClose }: { token: LexToken; onClose?: () => v
       {(textbook || colloquial) && (
         <div className="k-lex-dual">
           <div className="k-lex-col is-book">
-            <span className="k-lex-tag">{t('seg.textbook')}</span>
+            <span className="k-lex-tag">
+              <UiIcon name="book" size={13} />
+              <span>{t('seg.textbook')}</span>
+            </span>
             <span lang="ja">{textbook || '—'}</span>
           </div>
           <div className="k-lex-col is-live">
-            <span className="k-lex-tag">{t('seg.colloquial')}</span>
+            <span className="k-lex-tag">
+              <UiIcon name="spark" size={13} />
+              <span>{t('seg.colloquial')}</span>
+            </span>
             <span lang="ja">{colloquial || '—'}</span>
           </div>
         </div>

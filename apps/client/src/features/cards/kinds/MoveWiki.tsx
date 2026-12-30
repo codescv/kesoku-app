@@ -1,4 +1,4 @@
-import { useT, type MessageKey } from '@kesoku/ui';
+import { UiIcon, useT, type MessageKey } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell } from '../parts';
 import { GlossPill, TypeBadge, VersionBadge, labelled } from '../pokemon';
@@ -52,7 +52,10 @@ export function MoveWiki({ data, ctx }: CardProps<Dict>) {
   return (
     <CardShell kind="pkmn_move_wiki" className={`kc-pkmn kc-pkmn-${v}`}>
       <div className="kc-mv-head">
-        <b className="kc-mv-name">⚡ {zh || t('card.moveFallback')}</b>
+        <b className="kc-mv-name">
+          <UiIcon name="spark" size={16} className="kc-title-icon" />
+          <span>{zh || t('card.moveFallback')}</span>
+        </b>
         {type && <TypeBadge t={type} />}
         {spec && <span className="kc-mv-spec">{spec}</span>}
         <VersionBadge v={v} />
@@ -61,8 +64,18 @@ export function MoveWiki({ data, ctx }: CardProps<Dict>) {
       <div className="kc-chips">
         {pp !== null && <span className="kc-badge kc-badge-primary">PP {pp}</span>}
         {prio !== null && prio !== 0 && <span className="kc-badge kc-badge-primary">{t('card.movePriority', { n: prio > 0 ? `+${prio}` : prio })}</span>}
-        {cd !== null && <span className="kc-badge kc-badge-danger">{t('card.moveCooldown', { s: cd })}</span>}
-        {range && <span className="kc-badge kc-badge-accent">🎯 {range}</span>}
+        {cd !== null && (
+          <span className="kc-badge kc-badge-danger">
+            <UiIcon name="clock" size={13} />
+            <span>{t('card.moveCooldown', { s: cd })}</span>
+          </span>
+        )}
+        {range && (
+          <span className="kc-badge kc-badge-accent">
+            <UiIcon name="target" size={13} />
+            <span>{range}</span>
+          </span>
+        )}
         {plus && <span className="kc-badge kc-badge-warn">{t('card.movePlus', { text: plus })}</span>}
       </div>
       {description && <p className="kc-mv-desc">{description}</p>}

@@ -1,4 +1,4 @@
-import { useT } from '@kesoku/ui';
+import { UiIcon, useT } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, Ja, LineVoice, toLine } from '../parts';
 import { cardMedia, charDiff, obj, pick, strList, useImageUrl, type Dict } from '../util';
@@ -57,7 +57,12 @@ export function Grading({ data, ctx }: CardProps<Dict>) {
       <div className="kc-grade-top">
         <span className={'kc-grade-badge ' + (pass === false ? 'is-retry' : 'is-pass')}>{pass === false ? t('card.gradingRetry') : t('card.gradingPass')}</span>
         {label && <span className="kc-grade-label">{label}</span>}
-        {streak && <span className="kc-badge kc-badge-warn">{t('card.streak', { n: streak })}</span>}
+        {streak && (
+          <span className="kc-badge kc-badge-warn">
+            <UiIcon name="spark" size={13} />
+            <span>{t('card.streak', { n: streak })}</span>
+          </span>
+        )}
       </div>
       {(original || corrected) && (
         <div className="kc-grade-cmp">
@@ -81,7 +86,10 @@ export function Grading({ data, ctx }: CardProps<Dict>) {
       )}
       {upgrade && (
         <div className="kc-grade-up">
-          <div className="kc-grade-up-head">{t('card.nativeUpgrade')}</div>
+          <div className="kc-grade-up-head">
+            <UiIcon name="spark" size={14} />
+            <span>{t('card.nativeUpgrade')}</span>
+          </div>
           <div className="kc-line-main">
             <Ja text={upgrade.text} ruby={upgrade.ruby} rubyParts={upgrade.rubyParts} tokens={upgrade.tokens} className="kc-line-ja" interactive ctx={ctx} />
             <LineVoice voice={upgrade.voice} ctx={ctx} />

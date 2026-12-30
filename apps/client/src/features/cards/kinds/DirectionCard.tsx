@@ -1,4 +1,4 @@
-import { useT } from '@kesoku/ui';
+import { UiIcon, useT } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, PhotoTag } from '../parts';
 import { cardMedia, obj, photoNumber, pick, useImageUrl, type Dict } from '../util';
@@ -37,9 +37,13 @@ export function DirectionCard({ data, ctx }: CardProps<Dict>) {
       className="kc-showcard"
       head={
         <>
-          <span className="kc-badge kc-badge-ink">{t('card.directionTitle')}</span>
+          <span className="kc-badge kc-badge-ink">
+            <UiIcon name="location" size={14} />
+            <span>{t('card.directionTitle')}</span>
+          </span>
           <button type="button" className="kc-btn kc-btn-ink" onClick={() => ctx.openFullscreen(<DirectionCardBody data={data} ctx={ctx} fullscreen />)}>
-            {t('card.fullscreenShow')}
+            <UiIcon name="maximize" size={14} />
+            <span>{t('card.fullscreenShow')}</span>
           </button>
         </>
       }

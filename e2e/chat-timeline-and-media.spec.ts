@@ -111,6 +111,34 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
       expect(copyFallbackCalls).toContain('copy');
       await assertNoHorizontalOverflow(page, 'notes-clipboard-desktop-light');
 
+      // Verify structured cards (MenuReview, DirectionCard, Translation, Breakdown, TypeChart, Bilingual LexCard)
+      // render flat monochrome vector icons with zero chrome emojis and zero overflow on desktop light.
+      await page.locator('[data-session-id="sess-travel"] .k-srow-main').click();
+      await expect(page.locator('[data-card-kind="menu_review"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="menu_review"] [data-ui-icon="utensils"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="menu_review"] [data-ui-icon="alert"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="menu_review"] [data-ui-icon="receipt"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="direction_card"] [data-ui-icon="location"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="direction_card"] [data-ui-icon="maximize"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="translation"] [data-ui-icon="copy"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="translation"] [data-ui-icon="volume"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="breakdown"] [data-ui-icon="search"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="breakdown"] [data-ui-icon="book"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="breakdown"] [data-ui-icon="spark"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="pkmn_type_chart"] [data-ui-icon="shield"]')).toBeVisible();
+      await expect(page.locator('[data-card-kind="pkmn_type_chart"] [data-ui-icon="swords"]').first()).toBeVisible();
+      await expect(page.locator('[data-card-kind="pkmn_type_chart"] [data-ui-icon="alert"]')).toBeVisible();
+      // Tap word in bilingual card -> desktop inspector LexCard renders book/spark vector icons without emojis
+      await page.locator('.k-bi .k-word').first().click();
+      await expect(page.locator('.k-col-right .k-lex [data-ui-icon="book"]')).toBeVisible();
+      await expect(page.locator('.k-col-right .k-lex [data-ui-icon="spark"]')).toBeVisible();
+      const travelStageText = await page.locator('.k-stage').innerText();
+      expect(travelStageText).not.toMatch(/\p{Extended_Pictographic}/u);
+      const rightLexText = await page.locator('.k-col-right .k-lex').innerText();
+      expect(rightLexText).not.toMatch(/\p{Extended_Pictographic}/u);
+      await assertNoHorizontalOverflow(page, 'cards-desktop-light');
+      await captureVibeScoutScreenshot(page, 'kesoku-cards-desktop-light');
+
       errors.assertZeroErrors('chat-timeline-desktop');
     } finally {
       await context.close();
@@ -177,6 +205,19 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
 
       await assertNoHorizontalOverflow(page, 'chat-mobile-dark');
       await captureVibeScoutScreenshot(page, 'kesoku-chat-mobile-dark');
+
+      // Verify structured cards & inline bilingual LexCard on mobile dark (390x844) have zero emojis and zero overflow
+      await page.locator('.k-topbar .k-icon-btn').first().click();
+      const drawer = page.locator('.k-drawer[role="dialog"]');
+      await expect(drawer).toBeVisible();
+      await drawer.locator('[data-session-id="sess-travel"] .k-srow-main').click();
+      await expect(drawer).toHaveCount(0);
+      await expect(page.locator('[data-card-kind="menu_review"]')).toBeVisible();
+      await page.locator('.k-bi .k-word').first().click();
+      await expect(page.locator('.k-lex [data-ui-icon="book"]')).toBeVisible();
+      await expect(page.locator('.k-lex [data-ui-icon="spark"]')).toBeVisible();
+      expect(await page.locator('.k-stage').innerText()).not.toMatch(/\p{Extended_Pictographic}/u);
+      await assertNoHorizontalOverflow(page, 'cards-mobile-dark');
       errors.assertZeroErrors('chat-timeline-mobile-dark');
     } finally {
       await context.close();

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { LexToken } from '@kesoku/protocol';
-import { RubyText, Sheet, VoicePill, resolveRubyParts, useT, type RubyPart, type RubySpecInput } from '@kesoku/ui';
+import { RubyText, Sheet, UiIcon, VoicePill, resolveRubyParts, useT, type RubyPart, type RubySpecInput } from '@kesoku/ui';
 import { LexCard, explainLexCached, findToken, mergeTokens, toWordUnits, useSentenceLex } from '../segments/BilingualCard';
 import type { CardContext } from './types';
 import { bboxPosition, cardMedia, hasKana, isObj, num, photoRef, pick, toBBox, useImageUrl, type BBox, type Dict } from './util';
@@ -219,7 +219,8 @@ export function PhotoTag({
         }}
         aria-label={t('card.photoTagAria', { label })}
       >
-        {label} <span aria-hidden>🔍</span>
+        <span>{label}</span>
+        <UiIcon name="search" size={13} />
       </button>
       {open && <PhotoLocator n={n} bbox={b} label={label} data={data} ctx={ctx} onClose={() => setOpen(false)} />}
     </>

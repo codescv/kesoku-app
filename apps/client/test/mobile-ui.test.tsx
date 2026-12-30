@@ -194,7 +194,7 @@ describe('v0.1.21+ · version & mobile small-screen (< 768px) UI optimizations',
     });
 
     const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const h = this.dataset?.testid === 'mode-hud-wrap' ? (this.className.includes('is-collapsed') ? 0 : 52) : 0;
+      const h = this.dataset?.testid === 'mode-hud-wrap' ? (this.className.includes('is-collapsed') ? 0 : 51.3) : 0;
       return { width: 375, height: h, top: 0, left: 0, bottom: h, right: 375, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
     });
 
@@ -306,6 +306,8 @@ describe('v0.1.21+ · version & mobile small-screen (< 768px) UI optimizations',
     expect(globalCss).toContain('position: absolute;');
     expect(globalCss).toContain('transform: translate3d(0, -100%, 0);');
     expect(globalCss).not.toContain('max-height: 0;');
+    expect(globalCss).toContain('.k-stage.has-hud .k-stage-scroll');
+    expect(globalCss).toContain('scroll-padding-top: calc(var(--hud-offset, 46px) + 10px);');
     expect(globalCss).toContain('.k-stage.has-hud .k-stage-inner');
     expect(globalCss).toContain('padding-top: calc(var(--hud-offset, 46px) + 10px);');
     expect(globalCss).toContain('.k-assistant-meta');

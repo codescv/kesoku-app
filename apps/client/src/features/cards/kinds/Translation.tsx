@@ -229,13 +229,16 @@ export function Translation({ data, ctx }: CardProps<Dict>) {
       )}
       <div className="kc-actions">
         <button type="button" className="kc-btn" onClick={() => ctx.copy(target)} disabled={!target}>
-          {t('card.copyBtn')}
+          <UiIcon name="copy" size={15} />
+          <span>{t('card.copyBtn')}</span>
         </button>
         <button type="button" className="kc-btn kc-btn-primary" onClick={() => ctx.speak(target, speechLang(dstLang, target))} disabled={!target}>
-          {t('card.speakBtn')}
+          <UiIcon name="volume" size={15} />
+          <span>{t('card.speakBtn')}</span>
         </button>
         <button type="button" className="kc-btn" onClick={() => ctx.openFullscreen(<TranslationShow data={d} />)} disabled={!target}>
-          {t('card.fullscreenShow')}
+          <UiIcon name="maximize" size={15} />
+          <span>{t('card.fullscreenShow')}</span>
         </button>
         <button type="button" className="kc-btn" aria-expanded={hasBreakdown ? bdOpen : undefined} onClick={onBreakdown} disabled={!source}>
           {t('card.breakdownBtn')} {hasBreakdown && bdOpen ? '▴' : '▾'}

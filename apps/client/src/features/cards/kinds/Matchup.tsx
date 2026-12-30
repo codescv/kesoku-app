@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useT, type MessageKey } from '@kesoku/ui';
+import { UiIcon, useT, type MessageKey } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, Fold } from '../parts';
 import { GlossPill, MatchupRows, TypeBadge, VersionBadge, labelled, matchupOf } from '../pokemon';
@@ -38,7 +38,13 @@ export function Matchup({ data }: CardProps<Dict>) {
       className={`kc-pkmn kc-pkmn-${v}`}
       head={
         <>
-          <span className="kc-title">{t('card.matchupTitle')}{target ? ` · ${target}` : ''}</span>
+          <span className="kc-title">
+            <UiIcon name="swords" size={15} className="kc-title-icon" />
+            <span>
+              {t('card.matchupTitle')}
+              {target ? ` · ${target}` : ''}
+            </span>
+          </span>
           <VersionBadge v={v} />
         </>
       }
@@ -96,7 +102,10 @@ export function PkmnGlossary({ data, ctx }: CardProps<Dict>) {
       className={`kc-pkmn kc-pkmn-${v}`}
       head={
         <>
-          <span className="kc-title">📖 {title}</span>
+          <span className="kc-title">
+            <UiIcon name="book" size={15} className="kc-title-icon" />
+            <span>{title}</span>
+          </span>
           {cat && <span className="kc-badge kc-badge-tag">{catLabel}</span>}
           <VersionBadge v={v} />
         </>
@@ -146,7 +155,10 @@ export function PkmnTypeChart({ data }: CardProps<Dict>) {
       className={`kc-pkmn kc-pkmn-${v}`}
       head={
         <>
-          <span className="kc-title">{t('card.typeChartTitle')}</span>
+          <span className="kc-title">
+            <UiIcon name="shield" size={15} className="kc-title-icon" />
+            <span>{t('card.typeChartTitle')}</span>
+          </span>
           {typeName && <TypeBadge t={typeName} />}
           <VersionBadge v={v} />
         </>
@@ -155,19 +167,31 @@ export function PkmnTypeChart({ data }: CardProps<Dict>) {
       <div className="kc-mu">
         {offX2.length > 0 && (
           <div className="kc-mu-x2">
-            <b>{t('card.offense2x')}</b>: {offX2.join(' · ')}
+            <b className="kc-mu-tag">
+              <UiIcon name="swords" size={14} />
+              <span>{t('card.offense2x')}</span>
+            </b>
+            : {offX2.join(' · ')}
           </div>
         )}
         {(offX05.length > 0 || offX0.length > 0) && (
           <div className="kc-resist">
             {offX05.length > 0 && (
               <span className="kc-mu-row">
-                <b>⚔️ ½×</b> {offX05.join(' · ')}
+                <b className="kc-mu-tag">
+                  <UiIcon name="swords" size={13} />
+                  <span>½×</span>
+                </b>{' '}
+                {offX05.join(' · ')}
               </span>
             )}
             {offX0.length > 0 && (
               <span className="kc-mu-row">
-                <b>⚔️ 0×</b> {offX0.join(' · ')}
+                <b className="kc-mu-tag">
+                  <UiIcon name="swords" size={13} />
+                  <span>0×</span>
+                </b>{' '}
+                {offX0.join(' · ')}
               </span>
             )}
           </div>

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useLocale, useT } from '@kesoku/ui';
+import { UiIcon, useLocale, useT } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, PhotoTag } from '../parts';
 import { arr, isObj, obj, photoNumber, pick, strList, type Dict } from '../util';
@@ -71,7 +71,15 @@ export function MenuReview({ data, ctx }: CardProps<Dict>) {
   };
 
   return (
-    <CardShell kind="menu_review" head={<span className="kc-title">🍽️ {title}</span>}>
+    <CardShell
+      kind="menu_review"
+      head={
+        <span className="kc-title">
+          <UiIcon name="utensils" size={15} className="kc-title-icon" />
+          <span>{title}</span>
+        </span>
+      }
+    >
       <ul className="kc-dishes">
         {dishes.map((x) => {
           const n = qty[x.key] ?? 0;
@@ -90,7 +98,10 @@ export function MenuReview({ data, ctx }: CardProps<Dict>) {
                 />
                 <span className="kc-dish-body">
                   <span className="kc-dish-badges">
-                    <span className={`kc-badge kc-badge-${x.verdict === 'pick' ? 'ok' : x.verdict === 'hazard' ? 'danger' : 'neutral'}`}>{badge}</span>
+                    <span className={`kc-badge kc-badge-${x.verdict === 'pick' ? 'ok' : x.verdict === 'hazard' ? 'danger' : 'neutral'}`}>
+                      {x.verdict === 'hazard' && <UiIcon name="alert" size={13} />}
+                      <span>{badge}</span>
+                    </span>
                     {x.tags.map((tg) => (
                       <span key={tg} className={`kc-badge kc-badge-${x.verdict === 'hazard' ? 'danger-soft' : 'tag'}`}>
                         {tg}
@@ -129,7 +140,8 @@ export function MenuReview({ data, ctx }: CardProps<Dict>) {
         })}
       </ul>
       <button type="button" className="kc-cta" disabled={!chosen.length} onClick={send}>
-        {t('card.generateOrderCta', { count: chosen.length })}
+        <UiIcon name="receipt" size={17} />
+        <span>{t('card.generateOrderCta', { count: chosen.length })}</span>
       </button>
     </CardShell>
   );

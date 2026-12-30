@@ -330,13 +330,95 @@ describe('pkmn_matchup / lesson / grading', () => {
     }
   });
 
-  it('grading shows the verdict badge and diff highlight', () => {
-    const { container } = renderKind('grading', { verdict: 'retry', label: '助词误用', original: '雨が降るだと思います', corrected: '雨が降ると思います', upgrade: { ja: '雨降りそう' } });
+  it('grading shows the verdict badge and diff highlight with flat icons and zero chrome emojis', () => {
+    const { container } = renderKind('grading', {
+      verdict: 'retry',
+      label: '助词误用',
+      streak: 3,
+      original: '雨が降るだと思います',
+      corrected: '雨が降ると思います',
+      upgrade: { ja: '雨降りそう' },
+    });
     expect(screen.getByText('✗ 再试')).toBeTruthy();
     expect(container.querySelector('.kc-diff-del')?.textContent).toBe('だ');
-    expect(screen.getByText('🔥 母语者升级表达')).toBeTruthy();
+    expect(screen.getByText('母语者升级表达')).toBeTruthy();
+    expect(container.querySelectorAll('[data-ui-icon="spark"]')).toHaveLength(2);
+    expect(container.textContent ?? '').not.toMatch(/\p{Extended_Pictographic}/u);
     renderKind('grading', { pass: true, original: 'ok' });
     expect(screen.getByText('✓ 通过')).toBeTruthy();
+  });
+
+  it('structured cards render monochrome flat SVG icons with zero chrome emojis', () => {
+    const emojiRe = /\p{Extended_Pictographic}/u;
+    const cases: Array<{ kind: string; data: Record<string, unknown>; icons: string[] }> = [
+      {
+        kind: 'breakdown',
+        data: {
+          source: '食べちゃった',
+          tokens: [{ surface: 'ちゃった', meaning: '完了', textbook: 'てしまった', colloquial: 'ちゃった' }],
+        },
+        icons: ['search', 'book', 'spark'],
+      },
+      {
+        kind: 'translation',
+        data: { source: '現金のみです', target: '仅限现金' },
+        icons: ['copy', 'volume', 'maximize'],
+      },
+      {
+        kind: 'menu_review',
+        data: {
+          title: '居酒屋菜单',
+          items: [
+            { name_local: '焼き鳥', name_zh: '烤鸡串', verdict: 'pick', photo_index: 1, bbox: [0.1, 0.1, 0.2, 0.2] },
+            { name_local: 'クリーム煮', name_zh: '奶油炖菜', verdict: 'hazard' },
+          ],
+        },
+        icons: ['utensils', 'alert', 'search', 'receipt'],
+      },
+      {
+        kind: 'order_card',
+        data: ORDER,
+        icons: ['receipt', 'maximize', 'alert', 'search'],
+      },
+      {
+        kind: 'direction_card',
+        data: { text_local: '浅草寺へ行きたいです', note_zh: '我想去浅草寺' },
+        icons: ['location', 'maximize'],
+      },
+      {
+        kind: 'pkmn_matchup',
+        data: { target_name: '超级快龙', picks: [{ name: '甲贺忍蛙', tier: 'best' }] },
+        icons: ['swords'],
+      },
+      {
+        kind: 'pkmn_glossary',
+        data: { title: '多重鳞片', category: 'ability', summary: '满 HP 减伤' },
+        icons: ['book'],
+      },
+      {
+        kind: 'pkmn_type_chart',
+        data: { type: '冰', offense: { x2: ['龙'], x05: ['火'], x0: ['钢'] }, defense: { x4: ['冰'] } },
+        icons: ['shield', 'swords', 'alert'],
+      },
+      {
+        kind: 'pkmn_move_wiki',
+        data: { version: 'za', name: { zh: '神速' }, cd_s: 6, range: '近距突进' },
+        icons: ['spark', 'clock', 'target'],
+      },
+      {
+        kind: 'pokemon_dex',
+        data: { ...DEX_BASE, version: 'sv' },
+        icons: ['alert'],
+      },
+    ];
+    for (const c of cases) {
+      const { container, unmount } = renderKind(c.kind, c.data);
+      for (const icon of c.icons) {
+        expect(container.querySelector(`[data-ui-icon="${icon}"]`), `${c.kind} missing icon ${icon}`).toBeTruthy();
+      }
+      expect(container.textContent ?? '', `${c.kind} leaked chrome emoji`).not.toMatch(emojiRe);
+      unmount();
+    }
   });
 
   it('pkmn_glossary and pkmn_type_chart render dedicated cards', () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MODE_IDS, type EngineToClientPayload, type MemoryFile, type MemoryPolicy } from '@kesoku/protocol';
 import { fileIconName, getPolicyBadge, modeMeta, t, UiIcon, useLocale, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
@@ -75,7 +75,35 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
   const [open, setOpen] = useState<{ rel_path: string; content: string; pinned: boolean; dirty: boolean } | null>(null);
   const [newPath, setNewPath] = useState('');
   const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [pinningKeys, setPinningKeys] = useState<Record<string, boolean>>({});
+  const [batchBusy, setBatchBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const roleRef = useRef(role);
+  roleRef.current = role;
+  const prevRoleRef = useRef(role);
+  const loadSeqRef = useRef(0);
+  const openSeqRef = useRef(0);
+  const savingRef = useRef(false);
+  const pinningKeysRef = useRef<Set<string>>(new Set());
+  const batchBusyRef = useRef(false);
   const pending = useMemo(() => Object.values(proposalsAll).filter((p) => (p.status ?? 'pending') === 'pending'), [proposalsAll]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Close open file editor and invalidate in-flight memory.get reads when switching roles.
+  useEffect(() => {
+    if (prevRoleRef.current === role) return;
+    prevRoleRef.current = role;
+    openSeqRef.current += 1;
+    setOpen(null);
+    setEditing(false);
+  }, [role]);
 
   useEffect(() => {
     if (sessionRole) setRole(sessionRole);
@@ -86,43 +114,98 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
   }, [personas, role, sessionRole, defaultRole]);
 
   const load = useCallback(() => {
+    const seq = ++loadSeqRef.current;
     setFiles(null);
     kesoku
       .rpc<EngineToClientPayload<'memory.list.result'>>('memory.list', { role })
-      .then((r) => setFiles([...r.files].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.rel_path.localeCompare(b.rel_path))))
-      .catch(() => setFiles([]));
+      .then((r) => {
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
+        setFiles([...r.files].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.rel_path.localeCompare(b.rel_path)));
+      })
+      .catch(() => {
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
+        setFiles([]);
+      });
   }, [role]);
   useEffect(load, [load]);
 
   async function openFile(rel_path: string) {
+    const seq = ++openSeqRef.current;
+    const targetRole = role;
     try {
-      const r = await kesoku.rpc<EngineToClientPayload<'memory.get.result'>>('memory.get', { role, rel_path });
+      const r = await kesoku.rpc<EngineToClientPayload<'memory.get.result'>>('memory.get', { role: targetRole, rel_path });
+      if (!mountedRef.current || openSeqRef.current !== seq || roleRef.current !== targetRole) return;
       setOpen({ rel_path, content: r.content, pinned: r.pinned, dirty: false });
       setEditing(!r.content.trim());
     } catch {
-      actions.toast(tr('memory.readFailed'), 'error');
+      if (mountedRef.current && openSeqRef.current === seq && roleRef.current === targetRole) {
+        actions.toast(tr('memory.readFailed'), 'error');
+      }
     }
   }
   async function saveFile() {
-    if (!open) return;
+    if (!open || !open.dirty || savingRef.current) return;
+    const targetRole = role;
+    const targetPath = open.rel_path;
+    const targetContent = open.content;
+    savingRef.current = true;
+    setSaving(true);
     try {
-      await kesoku.rpc('memory.put', { role, rel_path: open.rel_path, content: open.content });
-      setOpen({ ...open, dirty: false });
+      await kesoku.rpc('memory.put', { role: targetRole, rel_path: targetPath, content: targetContent });
+      if (mountedRef.current && roleRef.current === targetRole) {
+        setOpen((cur) => (cur && cur.rel_path === targetPath && cur.content === targetContent ? { ...cur, dirty: false } : cur));
+      }
       actions.toast(tr('common.saved'));
-      load();
+      if (mountedRef.current && roleRef.current === targetRole) load();
     } catch {
       actions.toast(tr('common.saveFailed'), 'error');
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   }
   async function togglePin(f: { rel_path: string; pinned: boolean }) {
+    const targetRole = role;
+    const targetPath = f.rel_path;
+    const nextPinned = !f.pinned;
+    const pinKey = `${targetRole}\0${targetPath}`;
+    if (pinningKeysRef.current.has(pinKey)) return;
+    pinningKeysRef.current.add(pinKey);
+    setPinningKeys((m) => ({ ...m, [pinKey]: true }));
     try {
-      await kesoku.rpc('memory.pin', { role, rel_path: f.rel_path, pinned: !f.pinned });
-      if (open?.rel_path === f.rel_path) setOpen({ ...open, pinned: !f.pinned });
-      load();
+      await kesoku.rpc('memory.pin', { role: targetRole, rel_path: targetPath, pinned: nextPinned });
+      if (mountedRef.current && roleRef.current === targetRole) {
+        setOpen((cur) => (cur && cur.rel_path === targetPath ? { ...cur, pinned: nextPinned } : cur));
+        load();
+      }
     } catch {
       actions.toast(tr('memory.pinFailed'), 'error');
+    } finally {
+      pinningKeysRef.current.delete(pinKey);
+      if (mountedRef.current) {
+        setPinningKeys((m) => {
+          if (!m[pinKey]) return m;
+          const next = { ...m };
+          delete next[pinKey];
+          return next;
+        });
+      }
     }
   }
+  async function resolveAll(action: 'confirm' | 'dismiss') {
+    if (batchBusyRef.current || pending.length === 0) return;
+    const targets = pending.map((p) => p.proposal_id);
+    batchBusyRef.current = true;
+    setBatchBusy(true);
+    try {
+      await Promise.allSettled(targets.map((id) => kesoku.resolveProposal(id, action)));
+    } finally {
+      batchBusyRef.current = false;
+      if (mountedRef.current) setBatchBusy(false);
+    }
+  }
+
+  const openPinBusy = open ? Boolean(pinningKeys[`${role}\0${open.rel_path}`]) : false;
 
   const roles = personas.length ? personas.map((p) => ({ id: p.role_id, name: p.display_name || p.role_id })) : [{ id: role, name: role }];
 
@@ -181,10 +264,10 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
           <b>{tr('memory.pendingCount', { count: pending.length })}</b>
           {pending.length > 1 && (
             <span className="k-memory-batch">
-              <button type="button" className="k-btn k-btn-sm k-btn-ghost" onClick={() => pending.forEach((p) => void kesoku.resolveProposal(p.proposal_id, 'dismiss').catch(() => {}))}>
+              <button type="button" className="k-btn k-btn-sm k-btn-ghost" disabled={batchBusy} aria-busy={batchBusy || undefined} onClick={() => void resolveAll('dismiss')}>
                 {tr('memory.dismissAll')}
               </button>
-              <button type="button" className="k-btn k-btn-sm k-btn-primary" onClick={() => pending.forEach((p) => void kesoku.resolveProposal(p.proposal_id, 'confirm').catch(() => {}))}>
+              <button type="button" className="k-btn k-btn-sm k-btn-primary" disabled={batchBusy} aria-busy={batchBusy || undefined} onClick={() => void resolveAll('confirm')}>
                 {tr('memory.confirmAll')}
               </button>
             </span>
@@ -200,7 +283,14 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
               <UiIcon name="arrow-left" size={20} />
             </button>
             <b className="k-memory-path">{open.rel_path}</b>
-            <button type="button" className={'k-pill k-pill-sm ' + (open.pinned ? 'k-pill-warn' : 'k-pill-neutral')} onClick={() => void togglePin(open)}>
+            <button
+              type="button"
+              className={'k-pill k-pill-sm ' + (open.pinned ? 'k-pill-warn' : 'k-pill-neutral')}
+              data-testid="memory-editor-pin-btn"
+              disabled={openPinBusy}
+              aria-busy={openPinBusy || undefined}
+              onClick={() => void togglePin(open)}
+            >
               <UiIcon name="pin" size={13} /> {open.pinned ? tr('memory.pinned') : tr('memory.setPinned')}
             </button>
             <button type="button" className="k-btn k-btn-sm k-btn-ghost k-memory-mode" aria-pressed={editing} onClick={() => setEditing((v) => !v)}>
@@ -208,20 +298,29 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
             </button>
           </div>
           {editing ? (
-            <textarea className="k-memory-text" value={open.content} spellCheck={false} onChange={(e) => setOpen({ ...open, content: e.target.value, dirty: true })} aria-label={tr('memory.contentAria')} />
+            <textarea className="k-memory-text" value={open.content} spellCheck={false} onChange={(e) => setOpen((cur) => (cur ? { ...cur, content: e.target.value, dirty: true } : cur))} aria-label={tr('memory.contentAria')} />
           ) : (
             <MemoryPreview content={open.content} />
           )}
           <div className="k-memory-editor-actions">
-            <button type="button" className="k-btn k-btn-primary" disabled={!open.dirty} onClick={() => void saveFile()}>
-              <UiIcon name="save" size={18} /> {tr('common.save')}
+            <button
+              type="button"
+              className="k-btn k-btn-primary"
+              data-testid="memory-save-btn"
+              disabled={!open.dirty || saving}
+              aria-busy={saving || undefined}
+              onClick={() => void saveFile()}
+            >
+              <UiIcon name="save" size={18} /> {saving ? tr('common.saving') : tr('common.save')}
             </button>
           </div>
         </section>
       ) : (
         <section className="k-memory-files">
           {files === null && <div className="k-empty">{tr('common.loading')}</div>}
-          {files?.map((f) => (
+          {files?.map((f) => {
+            const filePinBusy = Boolean(pinningKeys[`${role}\0${f.rel_path}`]);
+            return (
             <div key={f.rel_path} className="k-memory-file">
               <button type="button" className="k-memory-file-main" onClick={() => void openFile(f.rel_path)}>
                 <UiIcon name={fileIconName(f.rel_path)} size={18} className="k-memory-file-icon" />
@@ -233,17 +332,29 @@ export function MemoryPanel({ embedded }: { embedded?: boolean }) {
                   </span>
                 ))}
               </button>
-              <button type="button" className="k-btn k-btn-sm k-btn-ghost" onClick={() => void togglePin(f)} aria-label={f.pinned ? tr('memory.unpinAria') : tr('memory.setPinned')} aria-pressed={f.pinned}>
+              <button
+                type="button"
+                className="k-btn k-btn-sm k-btn-ghost"
+                data-testid="memory-file-pin-btn"
+                data-path={f.rel_path}
+                disabled={filePinBusy}
+                aria-busy={filePinBusy || undefined}
+                onClick={() => void togglePin(f)}
+                aria-label={f.pinned ? tr('memory.unpinAria') : tr('memory.setPinned')}
+                aria-pressed={f.pinned}
+              >
                 <UiIcon name="pin" size={18} styleVariant={f.pinned ? 'duotone' : 'line'} className={f.pinned ? 'is-pinned' : undefined} />
               </button>
             </div>
-          ))}
+            );
+          })}
           <form
             className="k-memory-new"
             onSubmit={(e) => {
               e.preventDefault();
               const p = newPath.trim();
               if (!validMemoryPath(p)) return actions.toast(tr('memory.invalidPath'), 'error');
+              openSeqRef.current += 1;
               setOpen({ rel_path: p, content: '', pinned: false, dirty: true });
               setEditing(true);
               setNewPath('');

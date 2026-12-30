@@ -102,7 +102,7 @@ describe('<UiIcon>', () => {
       'qr', 'globe', 'smartphone', 'laptop', 'link', 'shield',
       'policy-full', 'policy-confirm', 'policy-isolated',
       'chevron-up', 'eye', 'eye-off', 'maximize', 'log',
-      'bag', 'coins', 'swords', 'wrench',
+      'bag', 'coins', 'swords', 'wrench', 'utensils',
     ];
     for (const name of required) expect(UI_ICON_NAMES).toContain(name);
     for (const name of UI_ICON_NAMES) {

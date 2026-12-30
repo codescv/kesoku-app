@@ -897,6 +897,20 @@ const UI_GLYPHS = {
     tint: <path d="M14.8 6.4a4.5 4.5 0 0 0 2.8 6.2L9.2 21a2.1 2.1 0 0 1-3-3l8.4-8.4a4.5 4.5 0 0 0 .2-3.2Z" />,
     ink: <path d="M14.8 6.4a4.5 4.5 0 0 0 6 5.6l-1.5-1.5-2.3 1-1 2.3 1.5 1.5a4.5 4.5 0 0 1-5.5-.6L6.6 20a2.1 2.1 0 0 1-3-3l5.3-5.4a4.5 4.5 0 0 1 5.9-5.2Z" />,
   },
+  utensils: {
+    tint: (
+      <>
+        <path d="M5.5 4v4.5a3 3 0 0 0 6 0V4Z" />
+        <path d="M17.5 4c-2 1.2-3 3.4-3 6.2V13h3Z" />
+      </>
+    ),
+    ink: (
+      <>
+        <path d="M5.5 4v4.5a3 3 0 0 0 6 0V4M8.5 4v16" />
+        <path d="M17.5 20V4c-2 1.2-3 3.4-3 6.2V13h3" />
+      </>
+    ),
+  },
 } satisfies Record<string, Glyph>;
 
 export type UiIconName = keyof typeof UI_GLYPHS;

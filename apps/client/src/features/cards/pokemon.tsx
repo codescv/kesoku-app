@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { useLocale, useT } from '@kesoku/ui';
+import { UiIcon, useLocale, useT } from '@kesoku/ui';
 import { Fold } from './parts';
 import type { CardContext, GlossaryEntry } from './types';
 import { arr, strList, typeColor, VERSION_LABEL, type Dict, type GameVersion } from './util';
@@ -36,8 +36,6 @@ export function matchupOf(v: unknown): Matchup {
   };
 }
 
-const ICE_ICON: Record<string, string> = { 冰: '❄️', ice: '❄️', 火: '🔥', fire: '🔥', 水: '💧', water: '💧', 电: '⚡', electric: '⚡', 岩石: '🪨', rock: '🪨', 草: '🌿', grass: '🌿', 地面: '⛰️', ground: '⛰️', 格斗: '🥊', fighting: '🥊', 妖精: '✨', fairy: '✨', 龙: '🐉', dragon: '🐉' };
-
 /** Weakness capsules: full-width 4× capsule, 2× row, then (optionally folded) resistances. */
 export function MatchupRows({ m, foldResist }: { m: Matchup; foldResist: boolean }) {
   const t = useT();
@@ -65,7 +63,8 @@ export function MatchupRows({ m, foldResist }: { m: Matchup; foldResist: boolean
     <div className="kc-mu">
       {m.x4.length > 0 && (
         <div className="kc-mu-x4" role="note">
-          <span aria-hidden>{ICE_ICON[m.x4[0]] ?? '⚠️'}</span> {t('card.weak4x', { list: m.x4.join(' · ') })}
+          <UiIcon name="alert" size={18} />
+          <span>{t('card.weak4x', { list: m.x4.join(' · ') })}</span>
         </div>
       )}
       {m.x2.length > 0 && (

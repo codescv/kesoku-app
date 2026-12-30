@@ -1,4 +1,4 @@
-import { useT } from '@kesoku/ui';
+import { UiIcon, useT } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, Ja } from '../parts';
 import { arr, isObj, obj, pick, strList, type Dict } from '../util';
@@ -32,8 +32,18 @@ export function BreakdownBody({ data }: { data: Dict }) {
                 {meaning && <span className="kc-bd-meaning">{meaning}</span>}
                 {(tb || coll) && (
                   <span className="kc-bd-forms">
-                    {tb && <span className="kc-badge kc-badge-primary">📘 {tb}</span>}
-                    {coll && <span className="kc-badge kc-badge-warn">🔥 {coll}</span>}
+                    {tb && (
+                      <span className="kc-badge kc-badge-primary">
+                        <UiIcon name="book" size={13} />
+                        <span>{tb}</span>
+                      </span>
+                    )}
+                    {coll && (
+                      <span className="kc-badge kc-badge-warn">
+                        <UiIcon name="spark" size={13} />
+                        <span>{coll}</span>
+                      </span>
+                    )}
                   </span>
                 )}
               </div>
@@ -66,7 +76,15 @@ export function Breakdown({ data }: CardProps<Dict>) {
   const d = obj(data);
   const source = pick(d, 'source', 'sentence', 'ja');
   return (
-    <CardShell kind="breakdown" head={<span className="kc-title kc-title-accent">{t('card.breakdownTitle')}</span>}>
+    <CardShell
+      kind="breakdown"
+      head={
+        <span className="kc-title kc-title-accent">
+          <UiIcon name="search" size={15} />
+          <span>{t('card.breakdownTitle')}</span>
+        </span>
+      }
+    >
       {source && (
         <div className="kc-bd-source">
           <Ja text={source} ruby={d.source_ruby ?? d.ruby} rubyParts={d.ruby_parts} />

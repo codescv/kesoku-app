@@ -1,4 +1,4 @@
-import { useT } from '@kesoku/ui';
+import { UiIcon, useT } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, PhotoTag } from '../parts';
 import { arr, isObj, num, obj, photoNumber, pick, type Dict } from '../util';
@@ -23,8 +23,8 @@ export function OrderCardBody({ data, ctx, fullscreen }: CardProps<Dict> & { ful
           {headline && <div className="kc-show-headline">{headline}</div>}
           {banner && (
             <div className="kc-show-allergy">
-              <span aria-hidden>⚠️ </span>
-              {banner}
+              <UiIcon name="alert" size={20} className="kc-show-allergy-ico" />
+              <span>{banner}</span>
             </div>
           )}
           {bannerZh && (
@@ -82,9 +82,13 @@ export function OrderCard({ data, ctx }: CardProps<Dict>) {
       className="kc-showcard"
       head={
         <>
-          <span className="kc-badge kc-badge-ink">{t('card.orderTitle')}</span>
+          <span className="kc-badge kc-badge-ink">
+            <UiIcon name="receipt" size={14} />
+            <span>{t('card.orderTitle')}</span>
+          </span>
           <button type="button" className="kc-btn kc-btn-ink" onClick={() => ctx.openFullscreen(<OrderCardBody data={data} ctx={ctx} fullscreen />)}>
-            {t('card.fullscreenShow')}
+            <UiIcon name="maximize" size={14} />
+            <span>{t('card.fullscreenShow')}</span>
           </button>
         </>
       }

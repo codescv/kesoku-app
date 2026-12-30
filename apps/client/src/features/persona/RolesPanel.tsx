@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineToClientPayload, PersonaDetail, PersonaSummary } from '@kesoku/protocol';
 import { Avatar, Pill, Skeleton, UiIcon, VoicePill, t as tGlobal, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
@@ -96,9 +96,22 @@ export function RolesPanel({
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [staged, setStaged] = useState<{ object: string; preview: string | null } | null>(null);
   const [genOpen, setGenOpen] = useState(false);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+  const deletingRef = useRef(false);
+  const uploadingRef = useRef(false);
+  const selRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Default selection: the current session's role, else the first role.
   const sel = selected ?? (roles.some((r) => r.role_id === currentRole) ? currentRole : roles[0]?.role_id ?? null);
+  selRef.current = sel;
   const isNew = sel === NEW;
   const summary = isNew ? null : roles.find((r) => r.role_id === sel) ?? null;
   const detail = sel && !isNew ? details[sel] : undefined;
@@ -171,92 +184,125 @@ export function RolesPanel({
   }
 
   async function save() {
-    if (!draft || hasErrors || saving) return;
+    if (!draft || !sel || hasErrors || (!dirty && !isNew) || savingRef.current || deletingRef.current || uploadingRef.current) return;
+    const targetSel = sel;
+    const wasNew = isNew;
+    const snapDraft = draft;
+    const snapStaged = staged;
+    const snapSourceNew = sources[NEW];
+    savingRef.current = true;
     setSaving(true);
     const payload: Record<string, unknown> = {
-      display_name: draft.display_name.trim(),
-      tagline: draft.tagline.trim(),
-      intro_md: draft.intro_md,
-      preferences_md: draft.preferences_md,
-      voice_preset: draft.voice_preset ?? null,
+      display_name: snapDraft.display_name.trim(),
+      tagline: snapDraft.tagline.trim(),
+      intro_md: snapDraft.intro_md,
+      preferences_md: snapDraft.preferences_md,
+      voice_preset: snapDraft.voice_preset ?? null,
     };
-    if (!isNew) payload.role_id = sel;
-    else if (draft.role_id) payload.role_id = draft.role_id;
-    if (isNew && staged) payload.avatar_object = staged.object;
+    if (!wasNew) payload.role_id = targetSel;
+    else if (snapDraft.role_id) payload.role_id = snapDraft.role_id;
+    if (wasNew && snapStaged) payload.avatar_object = snapStaged.object;
     try {
       const res = await kesoku.rpc<EngineToClientPayload<'persona.upsert.result'>>('persona.upsert', payload);
       const role = res.role;
       actions.setPersonas([role]);
-      setDetails((m) => ({
-        ...m,
-        [role.role_id]: { ...role, intro_md: draft.intro_md, preferences_md: draft.preferences_md, readonly_notes: m[role.role_id]?.readonly_notes },
-      }));
-      setDrafts((m) => {
-        const n = { ...m };
-        delete n[sel!];
-        delete n[role.role_id];
-        return n;
-      });
-      if (isNew) {
-        if (staged && sources[NEW]) setSource(`role:${role.role_id}`, sources[NEW]);
-        setStaged(null);
-        setSelected(role.role_id);
+      if (mountedRef.current) {
+        setDetails((m) => ({
+          ...m,
+          [role.role_id]: { ...role, intro_md: snapDraft.intro_md, preferences_md: snapDraft.preferences_md, readonly_notes: m[role.role_id]?.readonly_notes },
+        }));
+        setDrafts((m) => {
+          const n = { ...m };
+          if (wasNew) {
+            const curNew = n[NEW];
+            delete n[NEW];
+            if (curNew && !sameDraft(curNew, snapDraft)) {
+              n[role.role_id] = { ...curNew, role_id: role.role_id };
+            } else {
+              delete n[role.role_id];
+            }
+          } else {
+            if (!n[targetSel] || sameDraft(n[targetSel], snapDraft)) delete n[targetSel];
+            if (role.role_id !== targetSel && (!n[role.role_id] || sameDraft(n[role.role_id], snapDraft))) {
+              delete n[role.role_id];
+            }
+          }
+          return n;
+        });
+        if (wasNew) {
+          if (snapStaged && snapSourceNew) setSource(`role:${role.role_id}`, snapSourceNew);
+          setStaged(null);
+          if (selRef.current === NEW) setSelected(role.role_id);
+        }
       }
-      actions.toast(isNew ? t('persona.createdRole', { name: role.display_name }) : t('persona.savedRole'));
+      actions.toast(wasNew ? t('persona.createdRole', { name: role.display_name }) : t('persona.savedRole'));
     } catch (e) {
       const code = errorCode(e);
       actions.toast(code === 'BAD_REQUEST' ? t('persona.saveBadRequest') : code === 'ENGINE_OFFLINE' ? t('common.engineOfflineUnsaved') : t('common.saveFailedRetry'), 'error');
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   }
 
   async function doDelete() {
-    if (!summary || summary.builtin || deleting) return;
+    const targetSummary = summary;
+    if (!targetSummary || targetSummary.builtin || deletingRef.current || savingRef.current || uploadingRef.current) return;
+    deletingRef.current = true;
     setDeleting(true);
     try {
-      await kesoku.rpc('persona.delete', { role_id: summary.role_id });
-      actions.setPersonas([], [summary.role_id]);
-      setConfirmDelete(false);
-      setSelected(null);
-      actions.toast(t('persona.deletedRole', { name: summary.display_name }));
+      await kesoku.rpc('persona.delete', { role_id: targetSummary.role_id });
+      actions.setPersonas([], [targetSummary.role_id]);
+      if (mountedRef.current) {
+        setConfirmDelete(false);
+        if (selRef.current === targetSummary.role_id) setSelected(null);
+      }
+      actions.toast(t('persona.deletedRole', { name: targetSummary.display_name }));
     } catch (e) {
       actions.toast(errorCode(e) === 'PERSONA_BUILTIN' ? t('persona.builtinCannotDelete') : t('common.deleteFailedRetry'), 'error');
     } finally {
-      setDeleting(false);
+      deletingRef.current = false;
+      if (mountedRef.current) setDeleting(false);
     }
   }
 
   async function uploadAvatar(file: File) {
     setCropFile(null);
-    if (!draft) return;
+    if (!draft || uploadingRef.current || savingRef.current || deletingRef.current) return;
+    const targetSel = sel;
+    const wasNew = isNew;
+    const snapDetail = detail;
+    uploadingRef.current = true;
     setUploading(true);
     try {
       const up = await kesoku.upload(file, 'avatar_source');
-      const preview = makePreviewUrl(file);
-      if (isNew) {
-        setStaged({ object: up.object, preview });
-        setSource(NEW, { object: up.object, preview, at: Date.now() });
+      if (wasNew) {
+        if (mountedRef.current && selRef.current === NEW) {
+          const preview = makePreviewUrl(file);
+          setStaged({ object: up.object, preview });
+          setSource(NEW, { object: up.object, preview, at: Date.now() });
+        }
         return;
       }
-      if (!detail || !sel) return;
+      if (!snapDetail || !targetSel) return;
       // Commit the avatar against the saved persona (unsaved field edits stay in the draft).
       const res = await kesoku.rpc<EngineToClientPayload<'persona.upsert.result'>>('persona.upsert', {
-        role_id: sel,
-        display_name: detail.display_name,
-        tagline: detail.tagline ?? '',
-        intro_md: detail.intro_md ?? '',
-        preferences_md: detail.preferences_md ?? '',
-        voice_preset: detail.voice_preset ?? null,
+        role_id: targetSel,
+        display_name: snapDetail.display_name,
+        tagline: snapDetail.tagline ?? '',
+        intro_md: snapDetail.intro_md ?? '',
+        preferences_md: snapDetail.preferences_md ?? '',
+        voice_preset: snapDetail.voice_preset ?? null,
         avatar_object: up.object,
       });
       actions.setPersonas([res.role]);
-      setSource(`role:${sel}`, { object: up.object, preview, at: Date.now() });
+      if (mountedRef.current) setSource(`role:${targetSel}`, { object: up.object, preview: makePreviewUrl(file), at: Date.now() });
       actions.toast(t('persona.avatarUpdated'));
     } catch {
       actions.toast(t('persona.avatarUploadFailed'), 'error');
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      if (mountedRef.current) setUploading(false);
     }
   }
 
@@ -302,7 +348,7 @@ export function RolesPanel({
         {draft && (
           <>
             <section className="ps-card ps-avatar-card">
-              <BigAvatar role={summary} staged={staged?.preview ?? null} name={name} />
+              <BigAvatar role={summary} staged={isNew ? staged?.preview ?? null : null} name={name} />
               <div className="ps-avatar-main">
                 <div className="ps-row">
                   <span className="ps-title">{isNew ? t('persona.newRoleAvatar') : t('persona.roleAvatar')}</span>
@@ -311,7 +357,7 @@ export function RolesPanel({
                       <UiIcon name="spark" size={13} /> {t('persona.aiBadge')}
                     </Pill>}
                   {summary && !summary.builtin && (
-                    <button type="button" className="ps-link ps-danger" onClick={() => setConfirmDelete(true)} disabled={confirmDelete}>
+                    <button type="button" className="ps-link ps-danger" onClick={() => setConfirmDelete(true)} disabled={confirmDelete || saving || deleting || uploading}>
                       {t('persona.deleteRole')}
                     </button>
                   )}
@@ -320,14 +366,14 @@ export function RolesPanel({
                   <button
                     type="button"
                     className="ps-btn-sm ps-btn-sm-pri"
-                    disabled={isNew}
+                    disabled={isNew || saving || deleting || uploading}
                     title={isNew ? t('persona.saveBeforeGen') : undefined}
                     onClick={() => setGenOpen(true)}
                   >
                     <UiIcon name="spark" size={16} />
                     {t('persona.aiGenAvatar')}
                   </button>
-                  <PickImageButton className="ps-btn-sm" onPick={setCropFile} disabled={uploading} label={t('persona.uploadRoleAvatarAria')}>
+                  <PickImageButton className="ps-btn-sm" onPick={setCropFile} disabled={uploading || saving || deleting} label={t('persona.uploadRoleAvatarAria')}>
                     {uploading ? t('common.uploading') : t('persona.uploadImage')}
                   </PickImageButton>
                 </div>
@@ -341,10 +387,17 @@ export function RolesPanel({
                   {t('persona.confirmDeleteRoleBody', { name: summary.display_name })}
                 </span>
                 <div className="ps-row">
-                  <button type="button" className="ps-btn-sm" onClick={() => setConfirmDelete(false)}>
+                  <button type="button" className="ps-btn-sm" disabled={deleting} onClick={() => setConfirmDelete(false)}>
                     {t('common.cancel')}
                   </button>
-                  <button type="button" className="ps-btn-sm ps-btn-sm-danger" disabled={deleting} onClick={() => void doDelete()}>
+                  <button
+                    type="button"
+                    className="ps-btn-sm ps-btn-sm-danger"
+                    data-testid="persona-role-delete-confirm-btn"
+                    disabled={deleting || saving || uploading}
+                    aria-busy={deleting || undefined}
+                    onClick={() => void doDelete()}
+                  >
                     {deleting ? t('common.deleting') : t('persona.confirmDeleteBtn')}
                   </button>
                 </div>
@@ -517,10 +570,17 @@ export function RolesPanel({
 
       {draft && (
         <div className="ps-dock">
-          <button type="button" className="ps-btn ps-btn-sec" disabled={!dirty || saving} onClick={reset}>
+          <button type="button" className="ps-btn ps-btn-sec" disabled={!dirty || saving || deleting || uploading} onClick={reset}>
             {t('persona.resetChanges')}
           </button>
-          <button type="button" className="ps-btn ps-btn-pri" disabled={hasErrors || saving || (!dirty && !isNew)} onClick={() => void save()}>
+          <button
+            type="button"
+            className="ps-btn ps-btn-pri"
+            data-testid="persona-role-save-btn"
+            disabled={hasErrors || saving || deleting || uploading || (!dirty && !isNew)}
+            aria-busy={saving || undefined}
+            onClick={() => void save()}
+          >
             {saving ? t('common.saving') : (
               <>
                 <UiIcon name="check" size={18} />

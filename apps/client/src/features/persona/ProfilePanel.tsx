@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EngineToClientPayload, UserProfile } from '@kesoku/protocol';
 import { Avatar, Skeleton, UiIcon, useT } from '@kesoku/ui';
 import { kesoku } from '../../lib/client';
@@ -40,6 +40,16 @@ export function ProfilePanel({
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [genOpen, setGenOpen] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+  const uploadingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (profile || loadFailed) return;
@@ -97,42 +107,53 @@ export function ProfilePanel({
   const patch = (p: Partial<ProfileDraft>) => setDraft({ ...d, ...p });
 
   async function save() {
-    if (hasErrors || saving) return;
+    if (!dirty || hasErrors || savingRef.current || uploadingRef.current) return;
+    const snapRawNickname = d.nickname;
+    const snapNickname = d.nickname.trim();
+    const snapProfileMd = d.profile_md;
+    savingRef.current = true;
     setSaving(true);
     try {
       const res = await kesoku.rpc<EngineToClientPayload<'user_profile.put.result'>>('user_profile.put', {
-        nickname: d.nickname.trim(),
-        profile_md: d.profile_md,
+        nickname: snapNickname,
+        profile_md: snapProfileMd,
         cameo_opt_in: true,
       });
       if (res?.profile) actions.setProfile(res.profile);
-      setDraft(null);
+      if (mountedRef.current) {
+        setDraft((cur) => (cur && cur.nickname === snapRawNickname && cur.profile_md === snapProfileMd ? null : cur));
+      }
       actions.toast(t('persona.profileSaved'));
     } catch (e) {
       actions.toast(errorCode(e) === 'ENGINE_OFFLINE' ? t('common.engineOfflineUnsaved') : t('common.saveFailedRetry'), 'error');
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   }
 
   async function uploadPhoto(file: File) {
     setCropFile(null);
+    if (uploadingRef.current || savingRef.current) return;
+    const snapBase = base;
+    uploadingRef.current = true;
     setUploading(true);
     try {
       const up = await kesoku.upload(file, 'avatar_source');
       const res = await kesoku.rpc<EngineToClientPayload<'user_profile.put.result'>>('user_profile.put', {
-        nickname: base.nickname,
-        profile_md: base.profile_md,
+        nickname: snapBase.nickname,
+        profile_md: snapBase.profile_md,
         cameo_opt_in: true,
         avatar_object: up.object,
       });
       if (res?.profile) actions.setProfile(res.profile);
-      setSource(USER_KEY, { object: up.object, preview: makePreviewUrl(file), at: Date.now() });
+      if (mountedRef.current) setSource(USER_KEY, { object: up.object, preview: makePreviewUrl(file), at: Date.now() });
       actions.toast(t('persona.avatarUpdated'));
     } catch {
       actions.toast(t('persona.photoUploadFailed'), 'error');
     } finally {
-      setUploading(false);
+      uploadingRef.current = false;
+      if (mountedRef.current) setUploading(false);
     }
   }
 
@@ -148,15 +169,15 @@ export function ProfilePanel({
               <span className="ps-title">{t('persona.myAvatarTitle')}</span>
             </div>
             {hasAi && (
-              <button type="button" className="ps-ai-badge" onClick={() => setGenOpen(true)}>
+              <button type="button" className="ps-ai-badge" disabled={saving || uploading} onClick={() => setGenOpen(true)}>
                 <UiIcon name="spark" size={14} /> {t('persona.aiGeneratedRegen')}
               </button>
             )}
             <div className="ps-row ps-actions">
-              <PickImageButton className="ps-btn-sm" onPick={setCropFile} disabled={uploading} label={t('persona.uploadPhotoAria')}>
+              <PickImageButton className="ps-btn-sm" onPick={setCropFile} disabled={uploading || saving} label={t('persona.uploadPhotoAria')}>
                 {uploading ? t('common.uploading') : t('persona.uploadPhoto')}
               </PickImageButton>
-              <button type="button" className="ps-btn-sm ps-btn-sm-pri" onClick={() => setGenOpen(true)}>
+              <button type="button" className="ps-btn-sm ps-btn-sm-pri" disabled={saving || uploading} onClick={() => setGenOpen(true)}>
                 <UiIcon name="spark" size={16} />
                 {t('persona.aiStylize')}
               </button>
@@ -204,10 +225,17 @@ export function ProfilePanel({
       </div>
 
       <div className="ps-dock">
-        <button type="button" className="ps-btn ps-btn-sec" disabled={!dirty || saving} onClick={() => setDraft(null)}>
+        <button type="button" className="ps-btn ps-btn-sec" disabled={!dirty || saving || uploading} onClick={() => setDraft(null)}>
           {t('persona.resetChanges')}
         </button>
-        <button type="button" className="ps-btn ps-btn-pri" disabled={!dirty || hasErrors || saving} onClick={() => void save()}>
+        <button
+          type="button"
+          className="ps-btn ps-btn-pri"
+          data-testid="persona-profile-save-btn"
+          disabled={!dirty || hasErrors || saving || uploading}
+          aria-busy={saving || undefined}
+          onClick={() => void save()}
+        >
           {saving ? t('common.saving') : (
             <>
               <UiIcon name="check" size={18} />
