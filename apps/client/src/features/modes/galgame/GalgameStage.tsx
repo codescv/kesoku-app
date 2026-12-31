@@ -590,6 +590,10 @@ function Speech({
     }
   }
 
+  const hasRuby = useMemo(
+    () => units.some((u) => (Array.isArray(u.parts) && u.parts.length > 0 ? u.parts.some((sub) => !!sub.rt) : Boolean(u.rt))),
+    [units],
+  );
   const zhContent = useMemo(() => (seg.zh ? renderLinesWithBreaks(seg.zh) : ''), [seg.zh]);
   return (
     <div
@@ -608,7 +612,7 @@ function Speech({
           {showVoice && <SpeechVoice seg={seg} ctx={ctx} />}
         </div>
       )}
-      <div className="gg-line">
+      <div className={'gg-line' + (hasRuby ? ' has-ruby' : '')}>
         <RubyText parts={units} onPartClick={onPart} activeIndex={active} />
       </div>
       {zhContent && <div className="gg-zh">{zhContent}</div>}

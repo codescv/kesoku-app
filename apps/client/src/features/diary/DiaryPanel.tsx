@@ -122,6 +122,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [copiedState, setCopiedState] = useState<{ id: string; seq: number } | null>(null);
 
   // Unsaved-edits navigation guard (no window.confirm)
   const [pendingAction, setPendingAction] = useState<PendingNavAction | null>(null);
@@ -149,6 +150,8 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
   const dayLoadFailedRef = useRef(false);
   const indexLoadFailedRef = useRef(false);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copySeqRef = useRef(0);
 
   useEffect(() => {
     selectedDateRef.current = selectedDate;
@@ -169,6 +172,10 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
       if (savedTimerRef.current) {
         clearTimeout(savedTimerRef.current);
         savedTimerRef.current = null;
+      }
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
       }
     };
   }, []);
@@ -196,6 +203,15 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
       clearTimeout(midnightTimer);
     };
   }, [todayKey]);
+
+  const clearCopied = useCallback((bumpSeq = false) => {
+    if (bumpSeq) copySeqRef.current += 1;
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+    setCopiedState(null);
+  }, []);
 
   const flashSaved = useCallback(() => {
     if (!mountedRef.current) return;
@@ -327,6 +343,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
       setEditingId(null);
       setEditingBody('');
       setConfirmDeleteId(null);
+      clearCopied(true);
       setSearch('');
       remoteShaRef.current = { known: false, sha256: null };
 
@@ -377,7 +394,7 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
         if (mountedRef.current && seq === loadSeqRef.current) setLoading(false);
       }
     },
-    [applyReadDocument],
+    [applyReadDocument, clearCopied],
   );
 
   const loadAllHistory = useCallback(
@@ -630,22 +647,35 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
           setEditingId(null);
           setEditingBody('');
         }
+        clearCopied(true);
         setPendingAction((prev) => (prev?.kind === 'edit' && prev.entry?.id === id ? null : prev));
         actions.toast(tGlobal('diary.deleted'));
       }
     },
-    [activeRelPath, dayTitle, editingId, items, loadError, loading, persistDay, readOnlyTruncated, selectedDate],
+    [activeRelPath, clearCopied, dayTitle, editingId, items, loadError, loading, persistDay, readOnlyTruncated, selectedDate],
   );
 
-  const handleCopy = useCallback(async (body: string) => {
-    if (!body) return;
-    try {
-      await copyText(body);
-      actions.toast(tGlobal('common.copiedClipboard'));
-    } catch {
-      actions.toast(tGlobal('common.copyFailed'), 'error');
-    }
-  }, []);
+  const handleCopy = useCallback(
+    async (id: string, body: string) => {
+      if (!body) return;
+      const seq = ++copySeqRef.current;
+      try {
+        await copyText(body);
+        if (!mountedRef.current || seq !== copySeqRef.current) return;
+        setCopiedState({ id, seq });
+        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = setTimeout(() => {
+          copiedTimerRef.current = null;
+          if (mountedRef.current) setCopiedState(null);
+        }, 1800);
+      } catch {
+        if (!mountedRef.current || seq !== copySeqRef.current) return;
+        clearCopied(false);
+        actions.toast(tGlobal('common.copyFailed'), 'error');
+      }
+    },
+    [clearCopied],
+  );
 
   const handleSaveRaw = useCallback(async (): Promise<boolean> => {
     if (savingRef.current || loading || loadError || readOnlyTruncated) return false;
@@ -1356,13 +1386,15 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
                               </button>
                               <button
                                 type="button"
-                                className="k-diary-act"
-                                aria-label={tr('common.copy')}
-                                title={tr('common.copy')}
+                                className={'k-diary-act' + (copiedState?.id === item.id ? ' is-copied' : '')}
+                                data-testid="diary-copy-btn"
+                                aria-label={copiedState?.id === item.id ? tr('common.copied') : tr('common.copy')}
+                                title={copiedState?.id === item.id ? tr('common.copied') : tr('common.copy')}
+                                data-copied={copiedState?.id === item.id ? 'true' : undefined}
                                 disabled={!item.body}
-                                onClick={() => void handleCopy(item.body)}
+                                onClick={() => void handleCopy(item.id, item.body)}
                               >
-                                <UiIcon name="copy" size={15} />
+                                <UiIcon name={copiedState?.id === item.id ? 'check' : 'copy'} size={15} />
                               </button>
                               <button
                                 type="button"
@@ -1442,6 +1474,9 @@ export function DiaryPanel({ onClose }: { onClose?: () => void }) {
           </>
         )}
       </div>
+      <span className="k-sr-only" role="status" aria-live="polite">
+        {copiedState ? `${tr('common.copiedClipboard')}${copiedState.seq % 2 ? '\u200B' : ''}` : ''}
+      </span>
     </div>
   );
 }

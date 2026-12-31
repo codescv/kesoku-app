@@ -578,7 +578,8 @@
   color: var(--ink);
 }
 
-.k-diary-act.is-on {
+.k-diary-act.is-on,
+.k-diary-act.is-copied {
   color: var(--ok);
   background: var(--ok-soft);
 }

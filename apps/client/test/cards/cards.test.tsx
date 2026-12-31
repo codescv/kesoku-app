@@ -93,11 +93,22 @@ describe('translation', () => {
     expect(ctx.speak).toHaveBeenCalledWith('本店仅支持现金付款。', 'zh-CN');
   });
 
-  it('renders ruby on the source and copy / breakdown actions', () => {
+  it('renders ruby on the source and copy / breakdown actions with inline copied feedback', async () => {
     const { ctx, container } = renderKind('translation', data);
     expect(container.querySelector('rt')?.textContent).toBe('とうてん');
-    fireEvent.click(screen.getByRole('button', { name: /复制/ }));
-    expect(ctx.copy).toHaveBeenCalledWith('本店仅支持现金付款。');
+    const copyBtn = screen.getByTestId('tr-copy-btn');
+    fireEvent.click(copyBtn);
+    expect(ctx.copy).toHaveBeenCalledWith('本店仅支持现金付款。', { silent: true });
+    await vi.waitFor(() => expect(copyBtn.getAttribute('data-copied')).toBe('true'));
+    expect(copyBtn.querySelector('[data-ui-icon="check"]')).toBeTruthy();
+    expect(copyBtn.textContent).toContain('已复制');
+
+    // Failed retry clears stale copied state immediately.
+    vi.mocked(ctx.copy).mockResolvedValueOnce(false);
+    fireEvent.click(copyBtn);
+    await vi.waitFor(() => expect(copyBtn.getAttribute('data-copied')).toBeNull());
+    expect(copyBtn.querySelector('[data-ui-icon="copy"]')).toBeTruthy();
+
     fireEvent.click(screen.getByRole('button', { name: /语法拆解/ }));
     expect(ctx.sendText).toHaveBeenCalledWith('语法拆解：当店は現金のみご利用いただけます。');
   });
@@ -307,19 +318,23 @@ describe('pkmn_matchup / lesson / grading', () => {
       const ctx = makeCardContext('s1', 'm1', 'chat');
 
       // Empty string is a no-op with no false-positive toast.
-      ctx.copy('');
+      expect(await ctx.copy('')).toBe(false);
       expect(writeText).not.toHaveBeenCalled();
       expect(useStore.getState().toasts).toHaveLength(0);
 
-      ctx.copy('回退复制测试');
-      await vi.waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
+      expect(await ctx.copy('静默复制测试', { silent: true })).toBe(true);
+      expect(execCommand).toHaveBeenCalledWith('copy');
+      expect(writeText).toHaveBeenCalledWith('静默复制测试');
+      expect(useStore.getState().toasts).toHaveLength(0);
+
+      expect(await ctx.copy('回退复制测试')).toBe(true);
       expect(writeText).toHaveBeenCalledWith('回退复制测试');
       await vi.waitFor(() => expect(useStore.getState().toasts.some((t) => t.text === '已复制' && t.tone !== 'error')).toBe(true));
 
       // When both Clipboard API and execCommand fail, surface error toast.
       useStore.setState(initialState(), true);
       execCommand.mockReturnValueOnce(false);
-      ctx.copy('失败复制测试');
+      expect(await ctx.copy('失败复制测试', { silent: true })).toBe(false);
       await vi.waitFor(() => expect(useStore.getState().toasts.some((t) => t.text === '复制失败' && t.tone === 'error')).toBe(true));
     } finally {
       useStore.setState(initialState(), true);

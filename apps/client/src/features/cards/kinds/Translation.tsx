@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { UiIcon, useT } from '@kesoku/ui';
 import type { CardProps } from '../types';
 import { CardShell, Ja } from '../parts';
@@ -92,9 +92,53 @@ export function Translation({ data, ctx }: CardProps<Dict>) {
   const variants = extractVariants(d);
   const hasBreakdown = isObj(d.breakdown) || Array.isArray(d.breakdown);
   const [bdOpen, setBdOpen] = useState(false);
+  const [copiedState, setCopiedState] = useState<{ key: string; seq: number } | null>(null);
+  const mountedRef = useRef(true);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copySeqRef = useRef(0);
   const dstLang = pick(d, 'target_lang', 'dst_lang');
   const { srcIsJa, dstIsJa } = jaSides(d, source, target);
   const tag = pick(d, 'tag', 'context', 'scene');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const clearCopied = () => {
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+    setCopiedState(null);
+  };
+
+  const handleCopy = async (key: string, text: string) => {
+    if (!text) return;
+    const seq = ++copySeqRef.current;
+    try {
+      const ok = await ctx.copy(text, { silent: true });
+      if (!mountedRef.current || seq !== copySeqRef.current) return;
+      if (ok === false) {
+        clearCopied();
+        return;
+      }
+      setCopiedState({ key, seq });
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        if (mountedRef.current) setCopiedState(null);
+      }, 1800);
+    } catch {
+      if (mountedRef.current && seq === copySeqRef.current) clearCopied();
+    }
+  };
 
   const onBreakdown = () => {
     if (hasBreakdown) setBdOpen((o) => !o);
@@ -117,7 +161,7 @@ export function Translation({ data, ctx }: CardProps<Dict>) {
         </div>
       )}
       {target && (
-        <div className="kc-tr-target">
+        <div className={'kc-tr-target' + (dstIsJa ? ' is-ja' : '')}>
           <Ja
             text={target}
             ruby={d.target_ruby}
@@ -168,12 +212,14 @@ export function Translation({ data, ctx }: CardProps<Dict>) {
                     <div className="kc-tr-variant-acts">
                       <button
                         type="button"
-                        className="kc-icon-btn"
-                        aria-label={t('card.copyVariantAria', { label: vName })}
-                        title={t('card.copyBtn')}
-                        onClick={() => ctx.copy(v.target)}
+                        className={'kc-icon-btn' + (copiedState?.key === `v-${i}` ? ' is-copied' : '')}
+                        data-testid="tr-variant-copy-btn"
+                        aria-label={copiedState?.key === `v-${i}` ? t('common.copied') : t('card.copyVariantAria', { label: vName })}
+                        title={copiedState?.key === `v-${i}` ? t('common.copied') : t('card.copyBtn')}
+                        data-copied={copiedState?.key === `v-${i}` ? 'true' : undefined}
+                        onClick={() => void handleCopy(`v-${i}`, v.target)}
                       >
-                        <UiIcon name="copy" size={14} />
+                        <UiIcon name={copiedState?.key === `v-${i}` ? 'check' : 'copy'} size={14} />
                       </button>
                       <button
                         type="button"
@@ -228,9 +274,16 @@ export function Translation({ data, ctx }: CardProps<Dict>) {
         </div>
       )}
       <div className="kc-actions">
-        <button type="button" className="kc-btn" onClick={() => ctx.copy(target)} disabled={!target}>
-          <UiIcon name="copy" size={15} />
-          <span>{t('card.copyBtn')}</span>
+        <button
+          type="button"
+          className={'kc-btn' + (copiedState?.key === 'main' ? ' is-copied' : '')}
+          data-testid="tr-copy-btn"
+          data-copied={copiedState?.key === 'main' ? 'true' : undefined}
+          onClick={() => void handleCopy('main', target)}
+          disabled={!target}
+        >
+          <UiIcon name={copiedState?.key === 'main' ? 'check' : 'copy'} size={15} />
+          <span>{copiedState?.key === 'main' ? t('common.copied') : t('card.copyBtn')}</span>
         </button>
         <button type="button" className="kc-btn kc-btn-primary" onClick={() => ctx.speak(target, speechLang(dstLang, target))} disabled={!target}>
           <UiIcon name="volume" size={15} />
@@ -249,6 +302,9 @@ export function Translation({ data, ctx }: CardProps<Dict>) {
           <BreakdownBody data={Array.isArray(d.breakdown) ? { tokens: d.breakdown } : obj(d.breakdown)} />
         </div>
       )}
+      <span className="k-sr-only" role="status" aria-live="polite">
+        {copiedState ? `${t('common.copiedClipboard')}${copiedState.seq % 2 ? '\u200B' : ''}` : ''}
+      </span>
     </CardShell>
   );
 }

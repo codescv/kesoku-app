@@ -81,7 +81,8 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
       await assertNoHorizontalOverflow(page, 'chat-desktop-after-send');
 
       // Restricted embedded iframe clipboard fallback: when navigator.clipboard.writeText rejects,
-      // NotesPanel copy must fall back to document.execCommand('copy') and show success toast.
+      // NotesPanel copy must fall back to document.execCommand('copy') and show inline button copied state
+      // without floating an overlay toast over the chat timeline.
       await page.getByTestId('inspector-tab-notes').click();
       await expect(page.getByTestId('notes-panel')).toBeVisible();
       await page.locator('.k-notes-input').fill('受限环境剪贴板兜底验证');
@@ -102,9 +103,12 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
           return orig ? orig(cmd) : false;
         }) as typeof document.execCommand;
       });
-      await page.locator('[data-testid="note-card"] button[aria-label="复制"]').click();
-      await expect(page.locator('.k-toast', { hasText: '已复制到剪贴板' })).toBeVisible();
-      await expect(page.locator('.k-toast.is-err', { hasText: '复制失败' })).toHaveCount(0);
+      const noteCopyBtn = page.locator('[data-testid="note-card"]').getByTestId('note-copy-btn');
+      await noteCopyBtn.click();
+      await expect(noteCopyBtn).toHaveAttribute('data-copied', 'true');
+      await expect(noteCopyBtn.locator('[data-ui-icon="check"]')).toBeVisible();
+      await expect(page.locator('.k-toast', { hasText: '已复制到剪贴板' })).toHaveCount(0);
+      await expect(page.locator('.k-toast.is-error', { hasText: '复制失败' })).toHaveCount(0);
       const copyFallbackCalls = await page.evaluate(
         () => (window as unknown as { __execCopyCalls?: string[] }).__execCopyCalls ?? [],
       );
@@ -128,16 +132,88 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
       await expect(page.locator('[data-card-kind="pkmn_type_chart"] [data-ui-icon="shield"]')).toBeVisible();
       await expect(page.locator('[data-card-kind="pkmn_type_chart"] [data-ui-icon="swords"]').first()).toBeVisible();
       await expect(page.locator('[data-card-kind="pkmn_type_chart"] [data-ui-icon="alert"]')).toBeVisible();
-      // Tap word in bilingual card -> desktop inspector LexCard renders book/spark vector icons without emojis
-      await page.locator('.k-bi .k-word').first().click();
+      // Tap word in bilingual card -> desktop inspector LexCard renders book/spark vector icons without emojis,
+      // and the active ruby word selection box fully encloses its <rt> furigana with clear breathing room.
+      const firstRubyWord = page.locator('.k-bi .k-word.has-ruby').first();
+      await firstRubyWord.click();
+      await expect(firstRubyWord).toHaveClass(/is-active/);
       await expect(page.locator('.k-col-right .k-lex [data-ui-icon="book"]')).toBeVisible();
       await expect(page.locator('.k-col-right .k-lex [data-ui-icon="spark"]')).toBeVisible();
+      const furiganaMetrics = await firstRubyWord.evaluate((word) => {
+        const rt = word.querySelector('rt');
+        const ruby = word.querySelector('ruby');
+        const bi = word.closest('.k-bi');
+        if (!rt || !ruby || !bi) return null;
+        const w = word.getBoundingClientRect();
+        const r = rt.getBoundingClientRect();
+        const c = bi.getBoundingClientRect();
+        const baseRange = document.createRange();
+        const baseText = Array.from(ruby.childNodes).find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+        let baseBottomGap = 0;
+        if (baseText) {
+          baseRange.selectNodeContents(baseText);
+          baseBottomGap = w.bottom - baseRange.getBoundingClientRect().bottom;
+        }
+        return {
+          topGap: r.top - w.top,
+          baseBottomGap,
+          insideCardTop: w.top - c.top,
+          wordHeight: w.height,
+          rtHeight: r.height,
+        };
+      });
+      expect(furiganaMetrics).not.toBeNull();
+      expect(furiganaMetrics!.topGap).toBeGreaterThanOrEqual(2);
+      expect(furiganaMetrics!.baseBottomGap).toBeGreaterThanOrEqual(2);
+      expect(furiganaMetrics!.insideCardTop).toBeGreaterThanOrEqual(0);
+
       const travelStageText = await page.locator('.k-stage').innerText();
       expect(travelStageText).not.toMatch(/\p{Extended_Pictographic}/u);
       const rightLexText = await page.locator('.k-col-right .k-lex').innerText();
       expect(rightLexText).not.toMatch(/\p{Extended_Pictographic}/u);
       await assertNoHorizontalOverflow(page, 'cards-desktop-light');
       await captureVibeScoutScreenshot(page, 'kesoku-cards-desktop-light');
+
+      // Copy button on Translation card uses inline copied state without floating a toast over DirectionCard,
+      // and keeps green copied styling even while hovered on desktop.
+      const trCopyBtn = page.locator('[data-card-kind="translation"]').getByTestId('tr-copy-btn');
+      await trCopyBtn.click();
+      await expect(trCopyBtn).toHaveAttribute('data-copied', 'true');
+      await expect(trCopyBtn.locator('[data-ui-icon="check"]')).toBeVisible();
+      await expect(page.locator('.k-toast')).toHaveCount(0);
+
+      // Ruby word inside Translation card also encloses <rt> with clear breathing room.
+      const trRubyWord = page.locator('[data-card-kind="translation"] .k-word.has-ruby').first();
+      await trRubyWord.click();
+      await expect(trRubyWord).toHaveClass(/is-active/);
+      const trRubyGap = await trRubyWord.evaluate((word) => {
+        const rt = word.querySelector('rt');
+        return rt ? rt.getBoundingClientRect().top - word.getBoundingClientRect().top : -1;
+      });
+      expect(trRubyGap).toBeGreaterThanOrEqual(2);
+
+      // Even when a global floating toast IS active (e.g. model change), it stays in the desktop bottom-right
+      // corner and never overlaps DirectionCard main text or the center chat column.
+      await page.locator('.k-model-capsule').click();
+      await page.locator('.k-sheet .k-model-cell:not(:disabled)').last().click();
+      await expect(page.locator('.k-toast').first()).toBeVisible();
+      const toastOverlap = await page.evaluate(() => {
+        const toast = document.querySelector<HTMLElement>('.k-toast');
+        const dir = document.querySelector<HTMLElement>('[data-card-kind="direction_card"]');
+        const stage = document.querySelector<HTMLElement>('.k-col-center');
+        if (!toast || !dir || !stage) return null;
+        const t = toast.getBoundingClientRect();
+        const d = dir.getBoundingClientRect();
+        const s = stage.getBoundingClientRect();
+        const intersects = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        return {
+          overlapsDirectionCard: intersects(t, d),
+          overlapsCenterCol: intersects(t, s),
+        };
+      });
+      expect(toastOverlap).not.toBeNull();
+      expect(toastOverlap!.overlapsDirectionCard).toBe(false);
+      expect(toastOverlap!.overlapsCenterCol).toBe(false);
 
       errors.assertZeroErrors('chat-timeline-desktop');
     } finally {
@@ -213,11 +289,48 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
       await drawer.locator('[data-session-id="sess-travel"] .k-srow-main').click();
       await expect(drawer).toHaveCount(0);
       await expect(page.locator('[data-card-kind="menu_review"]')).toBeVisible();
-      await page.locator('.k-bi .k-word').first().click();
+      const mobileRubyWord = page.locator('.k-bi .k-word.has-ruby').first();
+      await mobileRubyWord.click();
+      await expect(mobileRubyWord).toHaveClass(/is-active/);
+      const mobileFurigana = await mobileRubyWord.evaluate((word) => {
+        const rt = word.querySelector('rt');
+        if (!rt) return null;
+        return { topGap: rt.getBoundingClientRect().top - word.getBoundingClientRect().top };
+      });
+      expect(mobileFurigana).not.toBeNull();
+      expect(mobileFurigana!.topGap).toBeGreaterThanOrEqual(2);
       await expect(page.locator('.k-lex [data-ui-icon="book"]')).toBeVisible();
       await expect(page.locator('.k-lex [data-ui-icon="spark"]')).toBeVisible();
       expect(await page.locator('.k-stage').innerText()).not.toMatch(/\p{Extended_Pictographic}/u);
       await assertNoHorizontalOverflow(page, 'cards-mobile-dark');
+      await captureVibeScoutScreenshot(page, 'kesoku-cards-mobile-dark');
+
+      // Mobile toast anchors below TopBar/ModeHud and never overlaps a DirectionCard positioned at the bottom.
+      await page.locator('[data-card-kind="direction_card"]').scrollIntoViewIfNeeded();
+      await page.locator('.k-model-capsule').click();
+      await page.locator('.k-sheet .k-model-cell:not(:disabled)').last().click();
+      await expect(page.locator('.k-toast').first()).toBeVisible();
+      const mobileToastMetrics = await page.evaluate(() => {
+        const toast = document.querySelector<HTMLElement>('.k-toast');
+        const topbar = document.querySelector<HTMLElement>('.k-topbar');
+        const hud = document.querySelector<HTMLElement>('[data-testid="mode-hud-wrap"]');
+        const dir = document.querySelector<HTMLElement>('[data-card-kind="direction_card"] .kc-show-headline');
+        if (!toast || !topbar || !dir) return null;
+        const t = toast.getBoundingClientRect();
+        const tb = topbar.getBoundingClientRect();
+        const d = dir.getBoundingClientRect();
+        const hudVisible = hud && !hud.classList.contains('is-collapsed') ? hud.getBoundingClientRect() : null;
+        const intersects = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        return {
+          belowTopBar: t.top >= tb.bottom,
+          overlapsVisibleHud: hudVisible ? intersects(t, hudVisible) : false,
+          overlapsDirectionHeadline: intersects(t, d),
+        };
+      });
+      expect(mobileToastMetrics).not.toBeNull();
+      expect(mobileToastMetrics!.belowTopBar).toBe(true);
+      expect(mobileToastMetrics!.overlapsVisibleHud).toBe(false);
+      expect(mobileToastMetrics!.overlapsDirectionHeadline).toBe(false);
       errors.assertZeroErrors('chat-timeline-mobile-dark');
     } finally {
       await context.close();

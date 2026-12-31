@@ -357,10 +357,15 @@ describe('NotesPanel interactions', () => {
     await waitFor(() => expect(screen.getByText(/买手冲咖啡豆/)).toBeTruthy());
     expect(disk).toContain('买手冲咖啡豆');
 
-    // Copy card body
-    fireEvent.click(screen.getAllByRole('button', { name: '复制' })[0]!);
+    // Copy card body switches button inline to copied state without pushing an overlay toast
+    useStore.setState({ toasts: [] });
+    const copyBtn = screen.getAllByRole('button', { name: '复制' })[0]!;
+    fireEvent.click(copyBtn);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('**置顶采购**：买手冲咖啡豆'));
-    expect(useStore.getState().toasts.some((t) => t.text === '已复制到剪贴板')).toBe(true);
+    await waitFor(() => expect(copyBtn.getAttribute('data-copied')).toBe('true'));
+    expect(copyBtn.querySelector('[data-ui-icon="check"]')).toBeTruthy();
+    expect(copyBtn.getAttribute('aria-label')).toBe('已复制');
+    expect(useStore.getState().toasts.some((t) => t.text === '已复制到剪贴板')).toBe(false);
 
     // Unpin the first card
     fireEvent.click(screen.getByRole('button', { name: '取消置顶' }));
@@ -771,17 +776,22 @@ describe('NotesPanel interactions', () => {
       expect(container.querySelector('.k-notes-hint')?.textContent ?? '').not.toContain('$AWD');
       expect(container.querySelector('.k-notes-hint')?.textContent ?? '').toContain('工作区 notes.md');
 
-      // Restricted clipboard writeText rejection falls back to execCommand('copy') and shows success toast.
-      fireEvent.click(within(screen.getByTestId('note-card')).getByRole('button', { name: '复制' }));
+      // Restricted clipboard writeText rejection falls back to execCommand('copy') and shows inline copied state without overlay toast.
+      const copyBtn = within(screen.getByTestId('note-card')).getByRole('button', { name: '复制' });
+      fireEvent.click(copyBtn);
       await waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
       expect(writeText).toHaveBeenCalledWith('测试便签复制兜底内容');
-      expect(useStore.getState().toasts.some((t) => t.text === '已复制到剪贴板' && t.tone !== 'error')).toBe(true);
+      await waitFor(() => expect(copyBtn.getAttribute('data-copied')).toBe('true'));
+      expect(copyBtn.querySelector('[data-ui-icon="check"]')).toBeTruthy();
+      expect(useStore.getState().toasts.some((t) => t.text === '已复制到剪贴板')).toBe(false);
 
-      // When both clipboard API and execCommand fail, surface error toast.
+      // When both clipboard API and execCommand fail, clear copied state and surface error toast.
       useStore.setState(initialState(), true);
       execCommand.mockReturnValueOnce(false);
-      fireEvent.click(within(screen.getByTestId('note-card')).getByRole('button', { name: '复制' }));
+      fireEvent.click(copyBtn);
       await waitFor(() => expect(useStore.getState().toasts.some((t) => t.text === '复制失败' && t.tone === 'error')).toBe(true));
+      expect(copyBtn.getAttribute('data-copied')).toBeNull();
+      expect(copyBtn.querySelector('[data-ui-icon="copy"]')).toBeTruthy();
     } finally {
       if (origClipboard) Object.defineProperty(navigator, 'clipboard', origClipboard);
       else Reflect.deleteProperty(navigator, 'clipboard');

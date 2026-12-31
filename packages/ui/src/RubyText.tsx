@@ -52,16 +52,22 @@ export function RubyText({ parts, className, style, onPartClick, activeIndex }: 
     <span lang="ja" className={['k-ruby', className].filter(Boolean).join(' ')} style={style}>
       {parts.map((p, i) => {
         const inner = renderPartInner(p, i);
-        const hasSubRuby = Array.isArray(p.parts) && p.parts.some((sub) => !!sub.rt);
+        const hasParts = Array.isArray(p.parts) && p.parts.length > 0;
+        const hasRuby = hasParts ? p.parts!.some((sub) => !!sub.rt) : Boolean(p.rt);
         const isClickable =
-          p.clickable !== undefined ? p.clickable : Boolean(p.rt || hasSubRuby || WORD_CHAR_RE.test(p.base));
+          p.clickable !== undefined ? p.clickable : Boolean(hasRuby || WORD_CHAR_RE.test(p.base));
         if (!onPartClick || !isClickable) return <Fragment key={i}>{inner}</Fragment>;
         return (
           <span
             key={i}
             role="button"
             tabIndex={0}
-            className={'k-word' + (p.phrase ? ' k-word-phrase' : '') + (activeIndex === i ? ' is-active' : '')}
+            className={
+              'k-word' +
+              (p.phrase ? ' k-word-phrase' : '') +
+              (hasRuby ? ' has-ruby' : '') +
+              (activeIndex === i ? ' is-active' : '')
+            }
             onClick={(e) => {
               e.stopPropagation();
               onPartClick(p, i);

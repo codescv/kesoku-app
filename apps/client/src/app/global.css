@@ -173,7 +173,7 @@ h1, h2, h3, strong, b { font-weight: 800; }
 .k-bi-head { display: flex; align-items: center; gap: 8px; min-height: 8px; }
 .k-bi-speaker { font-weight: 800; font-size: calc(14px * var(--fs-scale)); color: var(--primary-strong); background: var(--primary-soft); border: 1.5px solid var(--primary-border); padding: 2px 10px; border-radius: 8px; }
 .k-bi-spacer { flex: 1; }
-.k-bi-ja { font-size: var(--fs-ja); font-weight: 800; line-height: 2.05; margin: 3px 0 4px; letter-spacing: 0.01em; }
+.k-bi-ja { font-size: var(--fs-ja); font-weight: 800; line-height: 2.25; margin: 4px 0 5px; letter-spacing: 0.01em; }
 .k-bi-zh { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 0 0; border-top: 1px dashed var(--line); color: var(--ink-2); font-weight: 600; font-size: calc(16px * var(--fs-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.6; }
 .k-bi-zh.is-open { white-space: normal; opacity: 1; color: var(--ink); }
 .k-bi-zh:not(.is-open) br { display: none; }
@@ -659,10 +659,15 @@ h1, h2, h3, strong, b { font-weight: 800; }
 .k-imgview-tool, .k-imgview-close { width: 42px; height: 42px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(20, 22, 28, 0.68); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: #fff; display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; transition: background 140ms ease, border-color 140ms ease; }
 .k-imgview-tool:hover, .k-imgview-close:hover { background: rgba(30, 34, 44, 0.88); border-color: rgba(255, 255, 255, 0.36); }
 .k-imgview-reset { position: absolute; bottom: calc(20px + var(--safe-b)); left: 50%; transform: translateX(-50%); z-index: 2; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.24); background: rgba(20, 22, 28, 0.72); backdrop-filter: blur(10px); color: #fff; font-size: 13.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.k-toasts { position: fixed; left: 50%; bottom: calc(96px + var(--safe-b)); transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
-.k-toast { display: inline-flex; align-items: center; gap: 7px; padding: 10px 16px; border-radius: 14px; background: var(--ink); color: var(--bg); font-weight: 800; font-size: 14px; box-shadow: var(--shadow-lg); max-width: 88vw; }
+.k-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; pointer-events: none; }
+.k-toasts { position: fixed; left: var(--k-toast-left, 50%); top: calc(var(--k-toast-top, 62px) + var(--safe-t)); transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
+.k-toast { display: inline-flex; align-items: center; gap: 7px; padding: 10px 16px; border-radius: 14px; background: var(--ink); color: var(--bg); font-weight: 800; font-size: 14px; box-shadow: var(--shadow-lg); max-width: var(--k-toast-max-w, 88vw); }
 .k-toast .k-icon { flex-shrink: 0; }
 .k-toast.is-error { background: var(--danger); color: #fff; }
+@media (min-width: 1024px) {
+  .k-toasts { top: auto; left: auto; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); transform: none; align-items: flex-end; }
+  .k-toast { max-width: min(328px, calc(100vw - 32px)); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .k-caret-blink, .k-drawer, .k-drawer-root .k-scrim, .k-composer-btn.is-recording, .k-stt-dot, .k-stt-bars > i { animation: none; transition: none; }
@@ -1109,6 +1114,7 @@ html, body, #root { width: 100%; max-width: 100vw; overflow-x: hidden; }
 .k-note-act { width: 30px; height: 30px; border-radius: 8px; border: 0; background: transparent; color: var(--ink-2); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
 .k-note-act:hover { background: var(--subcard, var(--bg-elev)); color: var(--ink); }
 .k-note-act.is-on { color: var(--accent); background: var(--accent-soft); }
+.k-note-act.is-copied { color: var(--ok); background: var(--ok-soft); }
 .k-note-act.is-danger:hover { background: var(--danger-soft); color: var(--danger); }
 
 .k-note-body { font-size: 15px; line-height: 1.55; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }

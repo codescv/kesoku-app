@@ -127,8 +127,11 @@ describe('translation card Japanese furigana + tap-a-word (v0.3.7 Item 7)', () =
     expect(items[0]!.querySelector('.kc-tr-variant-note')?.textContent).toBe('对熟人或朋友用');
 
     // Copy, Speak, and Fullscreen Show actions target the variant.
-    fireEvent.click(screen.getByRole('button', { name: '复制「更口语」译文' }));
-    expect(ctx.copy).toHaveBeenCalledWith('もう食べ終わったよ！');
+    const variantCopyBtn = screen.getByRole('button', { name: '复制「更口语」译文' });
+    fireEvent.click(variantCopyBtn);
+    expect(ctx.copy).toHaveBeenCalledWith('もう食べ終わったよ！', { silent: true });
+    await waitFor(() => expect(variantCopyBtn.getAttribute('data-copied')).toBe('true'));
+    expect(variantCopyBtn.querySelector('[data-ui-icon="check"]')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '朗读「更口语」译文' }));
     expect(ctx.speak).toHaveBeenCalledWith('もう食べ終わったよ！', 'ja-JP');
     fireEvent.click(screen.getByRole('button', { name: '全屏出示「更口语」译文' }));

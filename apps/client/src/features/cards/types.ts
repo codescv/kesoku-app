@@ -94,7 +94,7 @@ export interface CardContext {
   openShop?: () => void;
   /** Native / browser TTS — only call from a user tap. */
   speak: (text: string, lang: string) => void;
-  copy: (text: string) => void;
+  copy: (text: string, opts?: { silent?: boolean }) => void | Promise<boolean>;
   toast: (msg: string) => void;
   /** Tap-a-word AI breakdown (`lexical.explain`); interactive Japanese lines are plain text without it. */
   explain?: (text: string, token: string, offset?: number) => Promise<LexToken | null>;

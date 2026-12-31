@@ -101,9 +101,28 @@ describe('<RubyText>', () => {
     expect(container.textContent).toContain('<img src=x onerror=1>');
     expect(container.firstElementChild?.getAttribute('lang')).toBe('ja');
   });
-  it('makes parts tappable when onPartClick is set', () => {
+  it('makes parts tappable when onPartClick is set and marks ruby-bearing words with has-ruby', () => {
     const onPart = vi.fn();
-    render(<RubyText parts={[{ base: '今日', rt: 'きょう' }, { base: 'は' }]} onPartClick={onPart} />);
+    const { container } = render(
+      <RubyText
+        parts={[
+          { base: '今日', rt: 'きょう' },
+          { base: 'は' },
+          { base: '食べちゃった', phrase: true, parts: [{ base: '食', rt: 'た' }, { base: 'べちゃった' }] },
+          { base: 'かな', rt: 'ignored', parts: [{ base: 'かな' }] },
+        ]}
+        onPartClick={onPart}
+        activeIndex={2}
+      />,
+    );
+    const words = container.querySelectorAll('.k-word');
+    expect(words).toHaveLength(4);
+    expect(words[0]!.classList.contains('has-ruby')).toBe(true);
+    expect(words[1]!.classList.contains('has-ruby')).toBe(false);
+    expect(words[2]!.classList.contains('has-ruby')).toBe(true);
+    expect(words[2]!.classList.contains('k-word-phrase')).toBe(true);
+    expect(words[2]!.classList.contains('is-active')).toBe(true);
+    expect(words[3]!.classList.contains('has-ruby')).toBe(false);
     fireEvent.click(screen.getAllByRole('button')[1]);
     expect(onPart).toHaveBeenCalledWith({ base: 'は' }, 1);
   });

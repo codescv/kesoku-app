@@ -249,6 +249,7 @@ function buildTravelMessages() {
             kind: 'translation',
             data: {
               source: '当店は現金のみです。',
+              source_ruby: '当店(とうてん)は現金(げんきん)のみです。',
               target: '本店仅支持现金付款。',
               breakdown: {
                 tokens: [{ surface: 'のみ', meaning: '仅限', textbook: 'だけ', colloquial: 'のみ' }],

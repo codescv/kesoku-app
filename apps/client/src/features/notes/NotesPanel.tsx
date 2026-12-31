@@ -225,6 +225,7 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
   const [search, setSearch] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState('');
+  const [copiedState, setCopiedState] = useState<{ id: string; seq: number } | null>(null);
 
   // Calm inline unsaved-edits guard (zero window.confirm)
   const [pendingAction, setPendingAction] = useState<PendingNavAction | null>(null);
@@ -238,6 +239,8 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
   const rawContentRef = useRef('');
   const remoteShaRef = useRef<{ known: boolean; sha256: string | null }>({ known: false, sha256: null });
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copySeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -247,7 +250,20 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
         clearTimeout(savedTimerRef.current);
         savedTimerRef.current = null;
       }
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
     };
+  }, []);
+
+  const clearCopied = useCallback((bumpSeq = false) => {
+    if (bumpSeq) copySeqRef.current += 1;
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+    setCopiedState(null);
   }, []);
 
   const flashSaved = useCallback(() => {
@@ -271,6 +287,7 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
     setEditingId(null);
     setEditingBody('');
     setPendingAction(null);
+    clearCopied(true);
     try {
       const res = await kesoku.rpc<Partial<WorkspaceReadResult>>('workspace.read', { rel_path: 'notes.md' });
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
@@ -312,7 +329,7 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
         setLoading(false);
       }
     }
-  }, []);
+  }, [clearCopied]);
 
   useEffect(() => {
     void loadNotes();
@@ -403,11 +420,12 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
           setEditingId(null);
           setEditingBody('');
         }
+        clearCopied(true);
         setPendingAction((prev) => (editingId === id || (prev?.kind === 'edit' && prev.item?.id === id) ? null : prev));
         actions.toast(tGlobal('notes.deleted'));
       }
     },
-    [editingId, items, persistNotes],
+    [clearCopied, editingId, items, persistNotes],
   );
 
   const handleSaveCardEdit = useCallback(
@@ -433,15 +451,27 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
     [editingBody, items, persistNotes],
   );
 
-  const handleCopy = useCallback(async (body: string) => {
-    if (!body) return;
-    try {
-      await copyText(body);
-      actions.toast(tGlobal('common.copiedClipboard'));
-    } catch {
-      actions.toast(tGlobal('common.copyFailed'), 'error');
-    }
-  }, []);
+  const handleCopy = useCallback(
+    async (id: string, body: string) => {
+      if (!body) return;
+      const seq = ++copySeqRef.current;
+      try {
+        await copyText(body);
+        if (!mountedRef.current || seq !== copySeqRef.current) return;
+        setCopiedState({ id, seq });
+        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = setTimeout(() => {
+          copiedTimerRef.current = null;
+          if (mountedRef.current) setCopiedState(null);
+        }, 1800);
+      } catch {
+        if (!mountedRef.current || seq !== copySeqRef.current) return;
+        clearCopied(false);
+        actions.toast(tGlobal('common.copyFailed'), 'error');
+      }
+    },
+    [clearCopied],
+  );
 
   const handleSaveRaw = useCallback(async (): Promise<boolean> => {
     if (savingRef.current || loadingRef.current || loadErrorRef.current || readOnlyTruncatedRef.current) {
@@ -845,6 +875,7 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
               <div className={'k-notes-list' + (!embedded ? ' k-notes-grid' : '')} role="list">
                 {filteredItems.map((item) => {
                   const isEditing = editingId === item.id;
+                  const isCopied = copiedState?.id === item.id;
                   return (
                     <article
                       key={item.id}
@@ -884,13 +915,15 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
                           </button>
                           <button
                             type="button"
-                            className="k-note-act"
-                            aria-label={t('common.copy')}
-                            title={t('common.copy')}
+                            className={'k-note-act' + (isCopied ? ' is-copied' : '')}
+                            data-testid="note-copy-btn"
+                            aria-label={isCopied ? t('common.copied') : t('common.copy')}
+                            title={isCopied ? t('common.copied') : t('common.copy')}
+                            data-copied={isCopied ? 'true' : undefined}
                             disabled={!item.body}
-                            onClick={() => void handleCopy(item.body)}
+                            onClick={() => void handleCopy(item.id, item.body)}
                           >
-                            <UiIcon name="copy" size={15} />
+                            <UiIcon name={isCopied ? 'check' : 'copy'} size={15} />
                           </button>
                           <button
                             type="button"
@@ -970,6 +1003,9 @@ export function NotesPanel({ embedded, onClose }: { embedded?: boolean; onClose?
           </>
         )}
       </div>
+      <span className="k-sr-only" role="status" aria-live="polite">
+        {copiedState ? `${t('common.copiedClipboard')}${copiedState.seq % 2 ? '\u200B' : ''}` : ''}
+      </span>
     </div>
   );
 }

@@ -207,7 +207,11 @@ export function ImageInfoModal({ target, onClose }: ImageInfoModalProps) {
         setCopied(false);
       }, 2000);
     } catch {
-      /* clipboard blocked */
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+      setCopied(false);
     }
   };
 
@@ -526,6 +530,7 @@ export function ImageInfoModal({ target, onClose }: ImageInfoModalProps) {
                         type="button"
                         className="ki-copy-btn"
                         data-testid="img-info-copy"
+                        data-copied={copied ? 'true' : undefined}
                         onClick={() => void handleCopy()}
                       >
                         <UiIcon name={copied ? 'check' : 'copy'} size={14} />

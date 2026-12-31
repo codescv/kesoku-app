@@ -153,8 +153,9 @@
 
 /* ---------- translation / breakdown ---------- */
 .kc-translation { border: 2px solid color-mix(in srgb, var(--m-translator) 55%, var(--line)); }
-.kc-tr-source { font-size: var(--fs-ja); font-weight: 800; line-height: 1.9; padding-bottom: 8px; border-bottom: 1.5px solid var(--line); }
+.kc-tr-source { font-size: var(--fs-ja); font-weight: 800; line-height: 2.2; padding-bottom: 8px; border-bottom: 1.5px solid var(--line); }
 .kc-tr-target { font-size: calc(24px * var(--fs-scale)); font-weight: 900; line-height: 1.4; }
+.kc-tr-target.is-ja { line-height: 2; }
 .kc-tr-back { font-size: calc(14px * var(--fs-scale)); font-weight: 700; color: var(--ink-2); }
 .kc-tr-regions { margin: 0; padding-left: 18px; font-size: calc(15px * var(--fs-scale)); }
 .kc-tr-notes { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -173,13 +174,21 @@
 }
 .kc-icon-btn:hover { border-color: color-mix(in srgb, var(--m-translator) 55%, var(--line)); color: var(--ink); }
 .kc-icon-btn:active { transform: scale(0.95); }
-.kc-tr-variant-target { font-size: calc(18px * var(--fs-scale)); font-weight: 800; line-height: 1.8; }
+.kc-btn.is-copied,
+.kc-btn.is-copied:hover:not(:disabled),
+.kc-icon-btn.is-copied,
+.kc-icon-btn.is-copied:hover {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+.kc-tr-variant-target { font-size: calc(18px * var(--fs-scale)); font-weight: 800; line-height: 2.15; }
 .kc-tr-variant-back { font-size: var(--fs-meta); font-weight: 700; color: var(--ink-2); }
 .kc-tr-variant-note { font-size: calc(12px * var(--fs-scale)); font-weight: 600; color: var(--ink-2); opacity: 0.88; }
 .kc-tr-bd { padding: 8px 10px; border-radius: 12px; background: var(--accent-soft); border: 1.5px solid var(--accent-border); }
 
 .kc-bd { display: flex; flex-direction: column; gap: 8px; }
-.kc-bd-source { font-size: var(--fs-ja); font-weight: 800; line-height: 1.9; }
+.kc-bd-source { font-size: var(--fs-ja); font-weight: 800; line-height: 2.2; }
 .kc-bd-tokens { display: flex; flex-direction: column; gap: 6px; }
 .kc-bd-token { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
 .kc-bd-surface { font-family: var(--font-ja); font-size: calc(18px * var(--fs-scale)); font-weight: 900; }
@@ -199,7 +208,7 @@
 .kc-step-n { font-size: 18px; }
 .kc-line { display: flex; flex-direction: column; gap: 3px; }
 .kc-line-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.kc-line-ja { font-size: var(--fs-ja); font-weight: 800; line-height: 1.85; }
+.kc-line-ja { font-size: var(--fs-ja); font-weight: 800; line-height: 2.15; }
 .kc-line-zh { font-size: calc(14px * var(--fs-scale)); font-weight: 700; color: var(--ink-2); }
 .kc-gram-point { font-family: var(--font-ja); font-size: var(--fs-ja); font-weight: 900; }
 .kc-gram-explain { font-size: calc(15px * var(--fs-scale)); font-weight: 600; }

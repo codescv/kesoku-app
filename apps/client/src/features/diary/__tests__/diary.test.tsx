@@ -780,15 +780,20 @@ describe('DiaryPanel interactions & edge-case guards', () => {
       expect(container.querySelector('.k-diary-hint')?.textContent ?? '').not.toContain('$AWD');
       expect(container.querySelector('.k-diary-hint')?.textContent ?? '').toContain(`工作区 ${todayPath}`);
 
-      fireEvent.click(screen.getByRole('button', { name: '复制' }));
+      const copyBtn = screen.getByRole('button', { name: '复制' });
+      fireEvent.click(copyBtn);
       await waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
       expect(writeText).toHaveBeenCalledWith('测试日记复制兜底内容');
-      expect(useStore.getState().toasts.some((t) => t.text === '已复制到剪贴板' && t.tone !== 'error')).toBe(true);
+      await waitFor(() => expect(copyBtn.getAttribute('data-copied')).toBe('true'));
+      expect(copyBtn.querySelector('[data-ui-icon="check"]')).toBeTruthy();
+      expect(useStore.getState().toasts.some((t) => t.text === '已复制到剪贴板')).toBe(false);
 
       useStore.setState(initialState(), true);
       execCommand.mockReturnValueOnce(false);
-      fireEvent.click(screen.getByRole('button', { name: '复制' }));
+      fireEvent.click(copyBtn);
       await waitFor(() => expect(useStore.getState().toasts.some((t) => t.text === '复制失败' && t.tone === 'error')).toBe(true));
+      expect(copyBtn.getAttribute('data-copied')).toBeNull();
+      expect(copyBtn.querySelector('[data-ui-icon="copy"]')).toBeTruthy();
     } finally {
       if (origClipboard) Object.defineProperty(navigator, 'clipboard', origClipboard);
       else Reflect.deleteProperty(navigator, 'clipboard');

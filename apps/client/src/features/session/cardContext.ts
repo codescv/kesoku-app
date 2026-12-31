@@ -40,11 +40,17 @@ export function makeCardContext(sessionId: string, messageId: string, modeId: st
       }
       speak({ text, lang }).catch(() => actions.toast(t('tts.unsupported'), 'error'));
     },
-    copy: (text) => {
-      if (!text) return;
-      void copyText(text).then(
-        () => actions.toast(t('common.copied')),
-        () => actions.toast(t('common.copyFailed'), 'error'),
+    copy: (text, opts) => {
+      if (!text) return Promise.resolve(false);
+      return copyText(text).then(
+        () => {
+          if (!opts?.silent) actions.toast(t('common.copied'));
+          return true;
+        },
+        () => {
+          actions.toast(t('common.copyFailed'), 'error');
+          return false;
+        },
       );
     },
     toast: (msg) => actions.toast(msg),

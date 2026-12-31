@@ -670,10 +670,18 @@ function Overlays({ sessionId, modeId }: { sessionId: string | null; modeId: Mod
   );
 }
 
-function Toasts() {
+function Toasts({ topOffset, leftOffset, maxWidth }: { topOffset: number; leftOffset: string; maxWidth: string }) {
   const toasts = useStore((s) => s.toasts);
   return (
-    <div className="k-toasts" aria-live="polite">
+    <div
+      className="k-toasts"
+      aria-live="polite"
+      style={{
+        ['--k-toast-top' as string]: `${topOffset}px`,
+        ['--k-toast-left' as string]: leftOffset,
+        ['--k-toast-max-w' as string]: maxWidth,
+      }}
+    >
       {toasts.map((t) => (
         <div key={t.id} className={'k-toast' + (t.tone === 'error' ? ' is-error' : '')}>
           {t.tone === 'error' && <UiIcon name="alert" size={15} styleVariant="line" />}
@@ -953,6 +961,19 @@ export function Shell() {
   );
 
   const hasActiveOverlay = Boolean(panelSheet || ui.houseRulesModal || ui.shopModal || hasOverlay);
+  const topBarH = !desktop && !tablet ? 50 : 54;
+  const hudVisiblyCollapsed = !desktop && !tablet && hudCollapsed;
+  const toastTop =
+    ui.screen === 'chat'
+      ? galStage
+        ? topBarH + 46
+        : showHud && !hudVisiblyCollapsed
+          ? topBarH + hudHeight + 8
+          : topBarH + 8
+      : topBarH + 8;
+  const tabletSidebarOpen = tablet && !desktop && !leftCollapsed;
+  const toastLeft = tabletSidebarOpen ? 'calc(50% + 140px)' : '50%';
+  const toastMaxW = tabletSidebarOpen ? 'min(88vw, calc(100vw - 304px))' : '88vw';
 
   return (
     <div ref={shellRef} className={'k-shell' + (desktop ? ' is-desktop' : tablet ? ' is-tablet' : ' is-mobile') + (meta.dark && modeId !== 'chat' ? ' is-mode-dark' : '')} data-mode={modeId}>
@@ -1024,7 +1045,7 @@ export function Shell() {
         />
       )}
       <Overlays sessionId={sid} modeId={modeId} />
-      <Toasts />
+      <Toasts topOffset={toastTop} leftOffset={toastLeft} maxWidth={toastMaxW} />
     </div>
   );
 }

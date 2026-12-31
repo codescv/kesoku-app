@@ -287,6 +287,7 @@
 .gg-speech-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .gg-speech-name { color: color-mix(in srgb, var(--m-galgame) 40%, #fff); font-size: 14px; font-weight: 900; }
 .gg-line { font-family: var(--font-ja); font-size: var(--fs-ja); font-weight: 800; line-height: 1.58; color: #fff; display: block; overflow-wrap: anywhere; }
+.gg-line.has-ruby { line-height: 2.1; padding-top: 2px; }
 .gg-line rt { color: rgba(255, 255, 255, 0.85); }
 .gg-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.12em; background: #fff; animation: gg-blink 1s steps(2) infinite; }
 @keyframes gg-blink { 50% { opacity: 0; } }
@@ -1003,6 +1004,7 @@
   :root[data-platform='web'] .gg-choice { min-height: 44px; font-size: var(--fs-body); }
   :root[data-platform='web'] .gg-choice-sub { font-size: calc(13px * var(--fs-scale)); }
   :root[data-platform='web'] .gg-line { font-size: calc(var(--fs-ja) + 1px); line-height: 1.65; }
+  :root[data-platform='web'] .gg-line.has-ruby { line-height: 2.1; }
   :root[data-platform='web'] .gg-box-body { font-size: var(--fs-body); }
   :root[data-platform='web'] .gg-narration { font-size: var(--fs-body); line-height: 1.6; }
   :root[data-platform='web'] .gg-zh { font-size: calc(var(--fs-body) - 1px); line-height: 1.45; }

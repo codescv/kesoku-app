@@ -25,7 +25,8 @@ watches:
 
 ## Selectors (`data-testid` & DOM)
 - Timeline & math: `data-testid="msg-time"`, `.k-stage-scroll`, `.k-row-user`, `.k-row-assistant`, `.k-math-inline .katex`, `.k-math-block .katex`, `.k-math-fallback`.
-- Media & lightbox: `data-testid="media-info-btn"`, `data-testid="imgview-frame"`, `data-testid="imgview-close-btn"`, `data-testid="imgview-info-btn"`, `data-testid="imgview-reset-zoom"`.
+- Media & lightbox: `data-testid="media-info-btn"`, `data-testid="imgview-frame"`, `data-testid="imgview-close-btn"`, `data-testid="imgview-info-btn"`, `data-testid="imgview-reset-zoom"`, `data-testid="img-info-copy"`.
+- Copy controls & furigana selection: `data-testid="note-copy-btn"`, `data-testid="diary-copy-btn"`, `data-testid="tr-copy-btn"`, `data-testid="tr-variant-copy-btn"`, `.k-word.has-ruby.is-active`.
 - Composer & staged state: `data-testid="composer-pick"`, `data-testid="composer-pick-chip"`, `data-testid="composer-quote"`, `data-testid="composer-stt-bar"`, `data-testid="composer-recording-bar"`, `.k-composer-input`, `.k-composer-send`.
 
 ## Shortcuts
@@ -38,7 +39,8 @@ watches:
 - Ready image segments load cleanly from same-origin `/local-media/...` with `naturalWidth > 0`, while pending media entries (`media.pending`) never downgrade into `.k-media-failed`.
 - Visible timeline text contains zero raw protocol envelope keys (`reply_to`, `session_id`, `client_msg_id`) or template leaks (`[object Object]`, `undefined`, `NaN`).
 - Pressing `Ctrl+Enter` or `Escape` during active IME composition (`isComposing: true` / `keyCode === 229`) never dispatches a message or cancels active staged input prematurely.
-- All clipboard copy entrypoints (`NotesPanel`, `DiaryPanel`, `cardContext.copy`, `SelectionQuote`, `ImageInfoModal`) route through unified `copyText()` and fall back cleanly to hidden-textarea `execCommand('copy')` when `navigator.clipboard.writeText` is blocked.
+- All clipboard copy entrypoints (`NotesPanel`, `DiaryPanel`, `cardContext.copy`, `SelectionQuote`, `ImageInfoModal`) route through unified `copyText()` and fall back cleanly to hidden-textarea `execCommand('copy')` when `navigator.clipboard.writeText` is blocked; persistent button copy controls (`NotesPanel`, `DiaryPanel`, `Translation`, `ImageInfoModal`) confirm success inline via button state (`data-copied="true"`, `check` icon) without floating overlay toasts over bottom chat cards, while global `.k-toasts` anchor bottom-right on desktop (`>= 1024px`) and centered below TopBar/ModeHud/Galgame HUD on mobile/tablet so `DirectionCard` main text is never obscured.
+- Interactive Japanese words containing `<ruby>/<rt>` furigana carry `.k-word.has-ruby` with top/bottom padding and border spacing so `<rt>` furigana sits cleanly inside the active selection box (`rt.top > word.top`) across light/dark themes and desktop/mobile viewports.
 - Both desktop (`1280×800` Light) and mobile (`390×844` Dark) chat timelines render with zero horizontal overflow; mobile user bubbles align with the `14px` horizontal timeline gutter and fenced `.k-code > code` blocks preserve trailing right padding during horizontal scroll.
 - Structured cards (`Breakdown`, `MenuReview`, `OrderCard`, `DirectionCard`, `Translation`, `Grading`, `Matchup`, `PkmnGlossary`, `PkmnTypeChart`, `MoveWiki`, `PokemonDex`) and bilingual `LexCard` chrome use monochrome flat `<UiIcon />` glyphs with zero `Extended_Pictographic` emojis across `zh-CN`/`en`/`ja`.
 
