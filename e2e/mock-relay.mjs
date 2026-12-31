@@ -43,6 +43,9 @@ const rpcStats = {
   userProfilePut: 0,
   memoryPut: 0,
   memoryPin: 0,
+  workspaceWrite: 0,
+  workspaceMkdir: 0,
+  workspaceDelete: 0,
 };
 
 function resetRpcStats() {
@@ -59,6 +62,9 @@ function resetRpcStats() {
   rpcStats.userProfilePut = 0;
   rpcStats.memoryPut = 0;
   rpcStats.memoryPin = 0;
+  rpcStats.workspaceWrite = 0;
+  rpcStats.workspaceMkdir = 0;
+  rpcStats.workspaceDelete = 0;
 }
 
 function makeId(prefix = 'evt') {
@@ -581,7 +587,14 @@ function createInitialFixtureState() {
     sessions,
     proposals,
     memoryFiles,
-    workspaceFiles: {},
+    workspaceDirs: new Set(['slow_dir', 'fast_dir']),
+    workspaceFiles: {
+      'slow_dir/inside-slow.txt': 'CONTENT_FROM_SLOW_DIR\n',
+      'fast_dir/inside-fast.txt': 'CONTENT_FROM_FAST_DIR\n',
+      'slow.txt': 'CONTENT_FROM_SLOW_FILE\n',
+      'fast.txt': 'CONTENT_FROM_FAST_FILE\n',
+      'doomed.txt': 'DOOMED_FILE_CONTENT\n',
+    },
     policies: { ...defaultPolicies },
     defaultPolicies,
     defaultLlm: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true },
@@ -1166,39 +1179,148 @@ function handleWsConnection(socket, req) {
         }, 60);
         return;
       }
-      case 'workspace.list':
-        reply(msg, 'workspace.list.result', { entries: [] });
+      case 'workspace.list': {
+        const relDir = String(p.rel_path ?? '').replace(/^\/+|\/+$/g, '');
+        const delayMs = relDir === 'slow_dir' ? 220 : 15;
+        setTimeout(() => {
+          const prefix = relDir ? `${relDir}/` : '';
+          const dirs = new Set();
+          const files = [];
+          for (const d of state.workspaceDirs) {
+            if (prefix) {
+              if (!d.startsWith(prefix)) continue;
+              const rest = d.slice(prefix.length);
+              if (rest && !rest.includes('/')) dirs.add(rest);
+            } else if (d && !d.includes('/')) {
+              dirs.add(d);
+            }
+          }
+          for (const [fpath, content] of Object.entries(state.workspaceFiles)) {
+            if (prefix && !fpath.startsWith(prefix)) continue;
+            const rest = prefix ? fpath.slice(prefix.length) : fpath;
+            if (!rest) continue;
+            const slash = rest.indexOf('/');
+            if (slash >= 0) {
+              dirs.add(rest.slice(0, slash));
+            } else {
+              files.push({
+                name: rest,
+                rel_path: fpath,
+                kind: 'file',
+                size: Buffer.byteLength(content, 'utf8'),
+                updated_at: BASE_TS,
+              });
+            }
+          }
+          const dirEntries = [...dirs].sort().map((name) => ({
+            name,
+            rel_path: prefix ? `${prefix}${name}` : name,
+            kind: 'dir',
+            size: 0,
+            updated_at: BASE_TS,
+          }));
+          files.sort((a, b) => a.name.localeCompare(b.name));
+          reply(msg, 'workspace.list.result', { rel_path: relDir, entries: [...dirEntries, ...files] });
+        }, delayMs);
         return;
+      }
       case 'workspace.read': {
-        const rel = String(p.rel_path ?? '');
-        if (!(rel in state.workspaceFiles)) {
-          reply(msg, 'error', { code: 'NOT_FOUND', message: `Not found: ${rel}` });
-          return;
-        }
-        const content = state.workspaceFiles[rel];
-        const sha256 = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
-        reply(msg, 'workspace.read.result', {
-          rel_path: rel,
-          name: rel.split('/').pop() || rel,
-          kind: 'text',
-          size: Buffer.byteLength(content, 'utf8'),
-          sha256,
-          content,
-          writable: true,
-        });
+        const rel = String(p.rel_path ?? '').replace(/^\/+|\/+$/g, '');
+        const delayMs = rel === 'slow.txt' ? 220 : 15;
+        setTimeout(() => {
+          if (!(rel in state.workspaceFiles)) {
+            reply(msg, 'error', { code: 'NOT_FOUND', message: `Not found: ${rel}` });
+            return;
+          }
+          const content = state.workspaceFiles[rel];
+          const sha256 = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+          reply(msg, 'workspace.read.result', {
+            rel_path: rel,
+            name: rel.split('/').pop() || rel,
+            kind: 'text',
+            size: Buffer.byteLength(content, 'utf8'),
+            updated_at: BASE_TS,
+            mime: rel.endsWith('.md') ? 'text/markdown' : 'text/plain',
+            sha256,
+            content,
+            writable: true,
+          });
+        }, delayMs);
         return;
       }
       case 'workspace.write': {
-        const rel = String(p.path ?? p.rel_path ?? '');
-        const content = String(p.content ?? '');
-        state.workspaceFiles[rel] = content;
-        const sha256 = crypto.createHash('sha256').update(content, 'utf8').digest('hex');
-        reply(msg, 'workspace.write.result', {
-          rel_path: rel,
-          path: rel,
-          bytes_written: Buffer.byteLength(content, 'utf8'),
-          sha256,
-        });
+        rpcStats.workspaceWrite += 1;
+        const rel = String(p.path ?? p.rel_path ?? '').replace(/^\/+|\/+$/g, '');
+        const content =
+          typeof p.base64 === 'string'
+            ? Buffer.from(p.base64, 'base64').toString('utf8')
+            : String(p.content ?? '');
+        const overwrite = p.overwrite !== false;
+        const append = Boolean(p.append);
+        setTimeout(() => {
+          if (!overwrite && !append && (rel in state.workspaceFiles || state.workspaceDirs.has(rel))) {
+            reply(msg, 'error', { code: 'ALREADY_EXISTS', message: `File already exists: ${rel}` });
+            return;
+          }
+          state.workspaceFiles[rel] = append ? `${state.workspaceFiles[rel] ?? ''}${content}` : content;
+          const nextContent = state.workspaceFiles[rel];
+          const sha256 = crypto.createHash('sha256').update(nextContent, 'utf8').digest('hex');
+          reply(msg, 'workspace.write.result', {
+            rel_path: rel,
+            path: rel,
+            name: rel.split('/').pop() || rel,
+            size: Buffer.byteLength(nextContent, 'utf8'),
+            bytes_written: Buffer.byteLength(nextContent, 'utf8'),
+            sha256,
+          });
+        }, 60);
+        return;
+      }
+      case 'workspace.mkdir': {
+        rpcStats.workspaceMkdir += 1;
+        const rel = String(p.path ?? '').replace(/^\/+|\/+$/g, '');
+        setTimeout(() => {
+          if (!rel || state.workspaceDirs.has(rel) || rel in state.workspaceFiles) {
+            reply(msg, 'error', { code: 'ALREADY_EXISTS', message: `Directory already exists: ${rel}` });
+            return;
+          }
+          state.workspaceDirs.add(rel);
+          reply(msg, 'workspace.mkdir.result', {
+            path: rel,
+            name: rel.split('/').pop() || rel,
+            kind: 'dir',
+          });
+        }, 60);
+        return;
+      }
+      case 'workspace.delete': {
+        rpcStats.workspaceDelete += 1;
+        const rel = String(p.path ?? '').replace(/^\/+|\/+$/g, '');
+        setTimeout(() => {
+          let existed = false;
+          if (rel in state.workspaceFiles) {
+            delete state.workspaceFiles[rel];
+            existed = true;
+          }
+          if (state.workspaceDirs.has(rel)) {
+            state.workspaceDirs.delete(rel);
+            existed = true;
+          }
+          const prefix = `${rel}/`;
+          for (const key of Object.keys(state.workspaceFiles)) {
+            if (key.startsWith(prefix)) {
+              delete state.workspaceFiles[key];
+              existed = true;
+            }
+          }
+          for (const d of [...state.workspaceDirs]) {
+            if (d.startsWith(prefix)) {
+              state.workspaceDirs.delete(d);
+              existed = true;
+            }
+          }
+          reply(msg, 'workspace.delete.result', { path: rel, deleted: existed });
+        }, 60);
         return;
       }
       default:

@@ -393,3 +393,547 @@ describe('FileBrowser · CRUD', () => {
     expect(validEntryName(' ok.md ')).toBe('ok.md');
   });
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('FileBrowser · double-submit locks & stale navigation guards', () => {
+  it('blocks same-frame double-click on row confirm delete and sends strictly 1 workspace.delete RPC', async () => {
+    const delDef = deferred<{ path: string; deleted: boolean }>();
+    let delCount = 0;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.delete') {
+        delCount += 1;
+        if (delCount === 1) return delDef.promise;
+        return Promise.resolve({ path: payload.path, deleted: false });
+      }
+      return defaultRpc(type, payload);
+    });
+
+    await renderRoot();
+    fireEvent.click(screen.getByRole('button', { name: '删除 cover.png' }));
+    const confirmBtn = screen.getByTestId('fb-delete-confirm-btn') as HTMLButtonElement;
+    // Same-frame rapid double-click before React flushes disabled={busy}
+    confirmBtn.click();
+    confirmBtn.click();
+
+    expect(calls('workspace.delete')).toHaveLength(1);
+    await waitFor(() => {
+      expect(confirmBtn.disabled).toBe(true);
+      expect(confirmBtn.getAttribute('aria-busy')).toBe('true');
+    });
+
+    delDef.resolve({ path: 'cover.png', deleted: true });
+    await waitFor(() => expect(screen.queryByTestId('fb-delete-confirm-btn')).toBeNull());
+    expect(calls('workspace.delete')).toHaveLength(1);
+    expect(useStore.getState().toasts.some((t) => t.tone === 'error')).toBe(false);
+    expect(useStore.getState().toasts.some((t) => t.text.includes('cover.png'))).toBe(true);
+  });
+
+  it('blocks same-frame double-click on viewer confirm delete', async () => {
+    const delDef = deferred<{ path: string; deleted: boolean }>();
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.delete') return delDef.promise;
+      return defaultRpc(type, payload);
+    });
+
+    await renderRoot();
+    fireEvent.click(screen.getByText('README.md'));
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    const confirmBtn = screen.getByTestId('fb-delete-confirm-btn') as HTMLButtonElement;
+    confirmBtn.click();
+    confirmBtn.click();
+
+    expect(calls('workspace.delete')).toHaveLength(1);
+    delDef.resolve({ path: 'README.md', deleted: true });
+    await waitFor(() => expect(screen.queryByTestId('fb-viewer')).toBeNull());
+    expect(calls('workspace.delete')).toHaveLength(1);
+    expect(useStore.getState().toasts.some((t) => t.tone === 'error')).toBe(false);
+  });
+
+  it('blocks same-frame double-submit on create file and create folder', async () => {
+    const writeDef = deferred<{ path: string; name: string; size: number }>();
+    const mkdirDef = deferred<{ path: string; name: string; kind: string }>();
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.write') return writeDef.promise;
+      if (type === 'workspace.mkdir') return mkdirDef.promise;
+      return defaultRpc(type, payload);
+    });
+
+    await renderRoot();
+    fireEvent.click(screen.getByRole('button', { name: '新建文件' }));
+    fireEvent.change(screen.getByLabelText('新文件名称，如 notes.md'), { target: { value: 'once.md' } });
+    const createBtn = screen.getByTestId('fb-create-submit') as HTMLButtonElement;
+    createBtn.click();
+    createBtn.click();
+
+    expect(calls('workspace.write')).toHaveLength(1);
+    await waitFor(() => {
+      expect(createBtn.disabled).toBe(true);
+      expect(createBtn.getAttribute('aria-busy')).toBe('true');
+    });
+    writeDef.resolve({ path: 'once.md', name: 'once.md', size: 0 });
+    await waitFor(() => expect(screen.queryByTestId('fb-create-submit')).toBeNull());
+    expect(calls('workspace.write')).toHaveLength(1);
+    expect(useStore.getState().toasts.some((t) => t.tone === 'error')).toBe(false);
+
+    // Also verify create folder same-frame double-click
+    fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
+    fireEvent.change(screen.getByLabelText('新文件夹名称'), { target: { value: 'folder-once' } });
+    const mkdirBtn = screen.getByTestId('fb-create-submit') as HTMLButtonElement;
+    mkdirBtn.click();
+    mkdirBtn.click();
+    expect(calls('workspace.mkdir')).toHaveLength(1);
+    mkdirDef.resolve({ path: 'folder-once', name: 'folder-once', kind: 'dir' });
+    await waitFor(() => expect(screen.queryByTestId('fb-create-submit')).toBeNull());
+    expect(calls('workspace.mkdir')).toHaveLength(1);
+  });
+
+  it('blocks same-frame double-click on save edit', async () => {
+    const writeDef = deferred<{ path: string; name: string; size: number }>();
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.write') return writeDef.promise;
+      return defaultRpc(type, payload);
+    });
+
+    await renderRoot();
+    fireEvent.click(screen.getByText('README.md'));
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    const editor = document.querySelector('textarea.fb-editor') as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: '# Saved once' } });
+    const saveBtn = screen.getByTestId('fb-save-btn') as HTMLButtonElement;
+    saveBtn.click();
+    saveBtn.click();
+
+    expect(calls('workspace.write')).toHaveLength(1);
+    await waitFor(() => {
+      expect(saveBtn.disabled).toBe(true);
+      expect(saveBtn.getAttribute('aria-busy')).toBe('true');
+    });
+    writeDef.resolve({ path: 'README.md', name: 'README.md', size: 12 });
+    await waitFor(() => expect(document.querySelector('textarea.fb-editor')).toBeNull());
+    expect(calls('workspace.write')).toHaveLength(1);
+  });
+
+  it('discards stale slow directory responses (slow_dir -> fast_dir and slow_dir -> root crumb)', async () => {
+    const rootEntries = [
+      { name: 'slow_dir', rel_path: 'slow_dir', kind: 'dir', size: 0, updated_at: 100 },
+      { name: 'fast_dir', rel_path: 'fast_dir', kind: 'dir', size: 0, updated_at: 100 },
+    ];
+    let slowDirDef = deferred<{ rel_path: string; entries: typeof rootEntries }>();
+    let rootCalls = 0;
+
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.list') {
+        if (payload.rel_path === 'slow_dir') return slowDirDef.promise;
+        if (payload.rel_path === 'fast_dir') {
+          return Promise.resolve({
+            rel_path: 'fast_dir',
+            entries: [{ name: 'inside-fast.txt', rel_path: 'fast_dir/inside-fast.txt', kind: 'file', size: 10, updated_at: 100 }],
+          });
+        }
+        rootCalls += 1;
+        return Promise.resolve({ rel_path: '', entries: rootEntries });
+      }
+      return defaultRpc(type, payload);
+    });
+
+    render(<FileBrowser onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('slow_dir')).toBeTruthy());
+
+    // Case 1: Same-frame click slow_dir then fast_dir -> fast_dir resolves first, slow_dir resolves later and must be ignored
+    const slowBtn = screen.getByText('slow_dir').closest('button') as HTMLButtonElement;
+    const fastBtn = screen.getByText('fast_dir').closest('button') as HTMLButtonElement;
+    slowBtn.click();
+    fastBtn.click();
+
+    await waitFor(() => expect(screen.getByText('inside-fast.txt')).toBeTruthy());
+    slowDirDef.resolve({
+      rel_path: 'slow_dir',
+      entries: [{ name: 'inside-slow.txt', rel_path: 'slow_dir/inside-slow.txt', kind: 'file', size: 10, updated_at: 100 }],
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('inside-fast.txt')).toBeTruthy();
+    expect(screen.queryByText('inside-slow.txt')).toBeNull();
+    expect(screen.getByRole('button', { name: 'fast_dir' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'slow_dir' })).toBeNull();
+
+    // Case 2: Return to root, click slow_dir, immediately click 根目录 breadcrumb -> slow_dir rejects late without error toast
+    fireEvent.click(screen.getByRole('button', { name: '根目录' }));
+    await waitFor(() => expect(screen.getByText('slow_dir')).toBeTruthy());
+    slowDirDef = deferred();
+    fireEvent.click(screen.getByText('slow_dir'));
+    fireEvent.click(screen.getByRole('button', { name: '根目录' }));
+    await waitFor(() => expect(rootCalls).toBeGreaterThanOrEqual(3));
+    await waitFor(() => expect(screen.getByText('fast_dir')).toBeTruthy());
+
+    slowDirDef.reject(new Error('network timeout'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('fast_dir')).toBeTruthy();
+    expect(useStore.getState().toasts.some((t) => t.tone === 'error')).toBe(false);
+  });
+
+  it('discards stale slow file read responses (slow.txt -> fast.txt and slow.txt -> root crumb)', async () => {
+    const rootEntries = [
+      { name: 'slow.txt', rel_path: 'slow.txt', kind: 'file', size: 22, updated_at: 100 },
+      { name: 'fast.txt', rel_path: 'fast.txt', kind: 'file', size: 22, updated_at: 100 },
+    ];
+    let slowFileDef = deferred<Record<string, unknown>>();
+
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.list') {
+        return Promise.resolve({ rel_path: '', entries: rootEntries });
+      }
+      if (type === 'workspace.read') {
+        if (payload.rel_path === 'slow.txt') return slowFileDef.promise;
+        return Promise.resolve({
+          rel_path: 'fast.txt',
+          name: 'fast.txt',
+          kind: 'text',
+          size: 22,
+          updated_at: 100,
+          mime: 'text/plain',
+          content: 'CONTENT_FROM_FAST_FILE',
+          writable: true,
+        });
+      }
+      return defaultRpc(type, payload);
+    });
+
+    render(<FileBrowser onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('slow.txt')).toBeTruthy());
+
+    // Case 1: Same-frame click slow.txt then fast.txt -> fast.txt wins, late slow.txt must not overwrite
+    const slowBtn = screen.getByText('slow.txt').closest('button') as HTMLButtonElement;
+    const fastBtn = screen.getByText('fast.txt').closest('button') as HTMLButtonElement;
+    slowBtn.click();
+    fastBtn.click();
+
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+    expect(screen.getByTestId('fb-viewer').textContent).toContain('CONTENT_FROM_FAST_FILE');
+
+    slowFileDef.resolve({
+      rel_path: 'slow.txt',
+      name: 'slow.txt',
+      kind: 'text',
+      size: 22,
+      updated_at: 100,
+      mime: 'text/plain',
+      content: 'CONTENT_FROM_SLOW_FILE',
+      writable: true,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId('fb-viewer').textContent).toContain('CONTENT_FROM_FAST_FILE');
+    expect(screen.getByTestId('fb-viewer').textContent).not.toContain('CONTENT_FROM_SLOW_FILE');
+
+    // Case 2: Return to root, click slow.txt, immediately click 根目录 breadcrumb -> late slow.txt must NOT open viewer
+    fireEvent.click(screen.getByRole('button', { name: '根目录' }));
+    await waitFor(() => expect(screen.getByText('slow.txt')).toBeTruthy());
+    slowFileDef = deferred();
+    fireEvent.click(screen.getByText('slow.txt'));
+    fireEvent.click(screen.getByRole('button', { name: '根目录' }));
+    await waitFor(() => expect(screen.getByText('fast.txt')).toBeTruthy());
+
+    slowFileDef.resolve({
+      rel_path: 'slow.txt',
+      name: 'slow.txt',
+      kind: 'text',
+      size: 22,
+      updated_at: 100,
+      mime: 'text/plain',
+      content: 'CONTENT_FROM_SLOW_FILE',
+      writable: true,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId('fb-viewer')).toBeNull();
+    expect(screen.getByText('fast.txt')).toBeTruthy();
+  });
+
+  it('invalidates in-flight readFile refresh when clicking Back to list and ignores post-unmount responses', async () => {
+    const refreshDef = deferred<Record<string, unknown>>();
+    let readCount = 0;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.read') {
+        readCount += 1;
+        if (readCount === 2) return refreshDef.promise;
+      }
+      return defaultRpc(type, payload);
+    });
+
+    const { unmount } = render(<FileBrowser onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('README.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('README.md'));
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回列表' }));
+    expect(screen.queryByTestId('fb-viewer')).toBeNull();
+    expect(screen.getByText('README.md')).toBeTruthy();
+
+    refreshDef.resolve({
+      rel_path: 'README.md',
+      name: 'README.md',
+      kind: 'text',
+      size: 12,
+      updated_at: 100,
+      mime: 'text/markdown',
+      content: '# Stale refresh',
+      writable: true,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId('fb-viewer')).toBeNull();
+
+    // Unmount during slow dir read must not emit error toast
+    const lateFailDef = deferred<Record<string, unknown>>();
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.list' && payload.rel_path === 'notes') return lateFailDef.promise;
+      return defaultRpc(type, payload);
+    });
+    fireEvent.click(screen.getByText('notes'));
+    unmount();
+    lateFailDef.reject(new Error('aborted after unmount'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useStore.getState().toasts.some((t) => t.tone === 'error')).toBe(false);
+  });
+
+  it('blocks same-frame double-click on Download (both RPC and already-loaded text fast path) and exposes aria-busy', async () => {
+    const dlDef = deferred<Record<string, unknown>>();
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.download') return dlDef.promise;
+      return defaultRpc(type, payload);
+    });
+
+    await renderRoot();
+    const rowDlBtn = screen.getByRole('button', { name: '下载 cover.png' }) as HTMLButtonElement;
+    rowDlBtn.click();
+    rowDlBtn.click();
+
+    expect(calls('workspace.download')).toHaveLength(1);
+    await waitFor(() => {
+      expect(rowDlBtn.disabled).toBe(true);
+      expect(rowDlBtn.getAttribute('aria-busy')).toBe('true');
+    });
+    dlDef.resolve({ path: 'cover.png', name: 'cover.png', size: 3, mime_type: 'image/png', base64: btoa('PNG') });
+    await waitFor(() => expect(rowDlBtn.disabled).toBe(false));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+    // Fast path: already-loaded text file same-frame double-click -> strictly 1 download
+    createObjectURL.mockClear();
+    fireEvent.click(screen.getByText('README.md'));
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+    const viewerDlBtn = screen.getByRole('button', { name: '下载' }) as HTMLButtonElement;
+    viewerDlBtn.click();
+    viewerDlBtn.click();
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(calls('workspace.download')).toHaveLength(1);
+  });
+
+  it('blocks concurrent upload triggers while busyRef is locked', async () => {
+    const writeDef = deferred<Record<string, unknown>>();
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.write') return writeDef.promise;
+      return defaultRpc(type, payload);
+    });
+
+    await renderRoot();
+    const input = screen.getByTestId('fb-upload-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['a'], 'a.txt')] } });
+    fireEvent.change(input, { target: { files: [new File(['b'], 'b.txt')] } });
+
+    await waitFor(() => expect(calls('workspace.write')).toHaveLength(1));
+    expect(calls('workspace.write')[0]![1]).toMatchObject({ path: 'a.txt' });
+    writeDef.resolve({ path: 'a.txt', name: 'a.txt', size: 1 });
+    await waitFor(() => expect(calls('workspace.list').length).toBeGreaterThanOrEqual(2));
+    expect(calls('workspace.write')).toHaveLength(1);
+  });
+
+  it('keeps loading state active when an older fast dir resolves before a newer slow dir', async () => {
+    const rootEntries = [
+      { name: 'fast_dir', rel_path: 'fast_dir', kind: 'dir', size: 0, updated_at: 100 },
+      { name: 'slow_dir', rel_path: 'slow_dir', kind: 'dir', size: 0, updated_at: 100 },
+    ];
+    const fastDef = deferred<Record<string, unknown>>();
+    const slowDef = deferred<Record<string, unknown>>();
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.list') {
+        if (payload.rel_path === 'fast_dir') return fastDef.promise;
+        if (payload.rel_path === 'slow_dir') return slowDef.promise;
+        return Promise.resolve({ rel_path: '', entries: rootEntries });
+      }
+      return defaultRpc(type, payload);
+    });
+
+    render(<FileBrowser onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('fast_dir')).toBeTruthy());
+
+    const fastBtn = screen.getByText('fast_dir').closest('button') as HTMLButtonElement;
+    const slowBtn = screen.getByText('slow_dir').closest('button') as HTMLButtonElement;
+    fastBtn.click();
+    slowBtn.click();
+
+    fastDef.resolve({
+      rel_path: 'fast_dir',
+      entries: [{ name: 'inside-fast.txt', rel_path: 'fast_dir/inside-fast.txt', kind: 'file', size: 1, updated_at: 100 }],
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('载入中…')).toBeTruthy();
+    expect(screen.queryByText('inside-fast.txt')).toBeNull();
+
+    slowDef.resolve({
+      rel_path: 'slow_dir',
+      entries: [{ name: 'inside-slow.txt', rel_path: 'slow_dir/inside-slow.txt', kind: 'file', size: 1, updated_at: 100 }],
+    });
+    await waitFor(() => expect(screen.getByText('inside-slow.txt')).toBeTruthy());
+  });
+
+  it('guards cross-navigation delete: never aborts pending breadcrumb nav, and refreshes ghost row after Back', async () => {
+    // Sub-case A: deleting open file inside notes/ while navigating to 根目录 must NOT abort 根目录
+    const delDefA = deferred<{ path: string; deleted: boolean }>();
+    const rootAfterNavDef = deferred<Record<string, unknown>>();
+    let listRootCount = 0;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.delete') return delDefA.promise;
+      if (type === 'workspace.list' && !payload.rel_path) {
+        listRootCount += 1;
+        if (listRootCount === 2) return rootAfterNavDef.promise;
+      }
+      return defaultRpc(type, payload);
+    });
+
+    const { unmount } = render(<FileBrowser onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('notes')).toBeTruthy());
+    fireEvent.click(screen.getByText('notes'));
+    await waitFor(() => expect(screen.getByText('a.txt')).toBeTruthy());
+    fireEvent.click(screen.getByText('a.txt'));
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    fireEvent.click(screen.getByTestId('fb-delete-confirm-btn'));
+    // User clicks 根目录 while workspace.delete is still in flight
+    fireEvent.click(screen.getByRole('button', { name: '根目录' }));
+    delDefA.resolve({ path: 'notes/a.txt', deleted: true });
+    await new Promise((r) => setTimeout(r, 20));
+    // Must NOT have started a fresh workspace.list('notes') that would cancel rootAfterNavDef
+    expect(calls('workspace.list').filter((c) => c[1].rel_path === 'notes')).toHaveLength(1);
+    rootAfterNavDef.resolve({ rel_path: '', entries: ROOT });
+    await waitFor(() => expect(screen.getByText('README.md')).toBeTruthy());
+    unmount();
+
+    // Sub-case B: deleting open README.md from viewer then clicking Back before delete resolves refreshes Root list
+    m.rpc.mockReset();
+    const delDefB = deferred<{ path: string; deleted: boolean }>();
+    let deletedReadme = false;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.delete') {
+        return delDefB.promise.then((res) => {
+          deletedReadme = true;
+          return res;
+        });
+      }
+      if (type === 'workspace.list' && !payload.rel_path) {
+        return Promise.resolve({
+          rel_path: '',
+          entries: deletedReadme ? ROOT.filter((e) => e.name !== 'README.md') : ROOT,
+        });
+      }
+      return defaultRpc(type, payload);
+    });
+
+    render(<FileBrowser onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('README.md')).toBeTruthy());
+    fireEvent.click(screen.getByText('README.md'));
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    fireEvent.click(screen.getByTestId('fb-delete-confirm-btn'));
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(screen.queryByTestId('fb-viewer')).toBeNull();
+
+    delDefB.resolve({ path: 'README.md', deleted: true });
+    await waitFor(() => expect(screen.queryByText('README.md')).toBeNull());
+    expect(screen.getByText('cover.png')).toBeTruthy();
+  });
+
+  it('blocks viewer Edit while a Refresh readFile is in flight so stale refresh never wipes edits', async () => {
+    const refreshDef = deferred<Record<string, unknown>>();
+    let readCount = 0;
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.read') {
+        readCount += 1;
+        if (readCount === 2) return refreshDef.promise;
+      }
+      return defaultRpc(type, payload);
+    });
+
+    await renderRoot();
+    fireEvent.click(screen.getByText('README.md'));
+    await waitFor(() => expect(screen.getByTestId('fb-viewer')).toBeTruthy());
+
+    const refreshBtn = screen.getByRole('button', { name: '刷新' }) as HTMLButtonElement;
+    const editBtn = screen.getByRole('button', { name: '编辑' }) as HTMLButtonElement;
+    refreshBtn.click();
+    editBtn.click();
+    expect(document.querySelector('textarea.fb-editor')).toBeNull();
+    await waitFor(() => expect(editBtn.disabled).toBe(true));
+
+    refreshDef.resolve({
+      rel_path: 'README.md',
+      name: 'README.md',
+      kind: 'text',
+      size: 12,
+      updated_at: 100,
+      mime: 'text/markdown',
+      content: '# Fresh',
+      writable: true,
+    });
+    await waitFor(() => expect(editBtn.disabled).toBe(false));
+  });
+
+  it('resets MediaPreview failure state when switching to a fresh media file', async () => {
+    const mediaEntries = [
+      { name: 'broken.png', rel_path: 'broken.png', kind: 'file', size: 100, updated_at: 100 },
+      { name: 'fresh.png', rel_path: 'fresh.png', kind: 'file', size: 100, updated_at: 100 },
+    ];
+    m.rpc.mockImplementation((type: string, payload: Record<string, unknown>) => {
+      if (type === 'workspace.list') return Promise.resolve({ rel_path: '', entries: mediaEntries });
+      if (type === 'workspace.read') {
+        return Promise.resolve({
+          rel_path: payload.rel_path,
+          name: payload.rel_path,
+          kind: 'media',
+          size: 100,
+          updated_at: 100,
+          mime: 'image/png',
+          ref: payload.rel_path,
+          writable: false,
+        });
+      }
+      if (type === 'media.hydrate' && payload.ref === 'broken.png') {
+        return Promise.reject(new Error('hydrate failed'));
+      }
+      return defaultRpc(type, payload);
+    });
+    useStore.setState({
+      media: {
+        'ref:fresh.png': { status: 'ready', url: 'https://media.example/fresh.png', expires_at: Date.now() / 1000 + 600 },
+      },
+    });
+
+    render(<FileBrowser onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText('broken.png')).toBeTruthy());
+    fireEvent.click(screen.getByText('broken.png'));
+    await waitFor(() => expect(screen.getByText('媒体预览暂不可用')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: '返回列表' }));
+    fireEvent.click(screen.getByText('fresh.png'));
+    await waitFor(() => expect(screen.getByAltText('fresh.png')).toBeTruthy());
+  });
+});

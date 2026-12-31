@@ -609,4 +609,153 @@ test.describe('HUD, Mobile Drawer, Sheet Panels & Safe Modal Guards', () => {
       }
     }
   });
+
+  test('@hud-drawer-and-modals guards FileBrowser double-submit locks and stale directory/file reads across desktop light & mobile dark', async ({
+    browser,
+    request,
+  }) => {
+    const relayBase = (process.env.KESOKU_RELAY_DEV || 'http://127.0.0.1:4178').replace(/\/$/, '');
+    for (const run of [
+      { viewport: 'desktop' as const, colorScheme: 'light' as const, label: 'filebrowser-desktop-light' },
+      { viewport: 'mobile' as const, colorScheme: 'dark' as const, label: 'filebrowser-mobile-dark' },
+    ]) {
+      await request.post(`${relayBase}/e2e/stats/reset`);
+      const { context, page, errors } = await openKesokuPage(browser, {
+        viewport: run.viewport,
+        colorScheme: run.colorScheme,
+      });
+
+      try {
+        if (run.viewport === 'mobile') {
+          await page.locator('.k-topbar .k-icon-btn').first().click();
+          const drawer = page.locator('.k-drawer[role="dialog"]');
+          await expect(drawer).toBeVisible();
+          await drawer.getByTestId('sidebar-tools-btn').click();
+        } else {
+          await page.getByTestId('sidebar-tools-btn').click();
+        }
+        await expect(page.getByTestId('tools-panel')).toBeVisible();
+        await page.getByTestId('tool-tile-files').click();
+        await expect(page.getByTestId('file-browser')).toBeVisible();
+        await expect(page.locator('.k-fb-row', { hasText: 'doomed.txt' })).toBeVisible();
+        await assertNoHorizontalOverflow(page, `${run.label}-initial`);
+        await captureVibeScoutScreenshot(page, `kesoku-${run.label}`);
+
+        // 1. Same-frame double-click on Confirm Delete -> strictly 1 workspace.delete RPC and zero error toast
+        await page.getByRole('button', { name: '删除 doomed.txt' }).click();
+        const delConfirmBtn = page.getByTestId('fb-delete-confirm-btn');
+        await expect(delConfirmBtn).toBeVisible();
+        await delConfirmBtn.evaluate((btn: HTMLButtonElement) => {
+          btn.click();
+          btn.click();
+        });
+        await expect(page.locator('.k-fb-row', { hasText: 'doomed.txt' })).toHaveCount(0);
+        await page.waitForTimeout(120);
+        await expect(page.locator('.k-toast.is-error')).toHaveCount(0);
+        const afterDelete = await (await request.get(`${relayBase}/e2e/stats`)).json();
+        expect(afterDelete.workspaceDelete).toBe(1);
+
+        // 2. Same-frame double-click on Create File -> strictly 1 workspace.write RPC and zero error toast
+        await page.getByRole('button', { name: '新建文件', exact: true }).click();
+        const createInput = page.locator('.fb-create-input');
+        await createInput.fill('created-once.txt');
+        const createBtn = page.getByTestId('fb-create-submit');
+        await createBtn.evaluate((btn: HTMLButtonElement) => {
+          btn.click();
+          btn.click();
+        });
+        await expect(createInput).toHaveCount(0);
+        await expect(page.locator('.k-fb-row', { hasText: 'created-once.txt' })).toBeVisible();
+        await page.waitForTimeout(120);
+        await expect(page.locator('.k-toast.is-error')).toHaveCount(0);
+        const afterCreate = await (await request.get(`${relayBase}/e2e/stats`)).json();
+        expect(afterCreate.workspaceWrite).toBe(1);
+
+        // 2b. Same-frame double-click on Create Folder -> strictly 1 workspace.mkdir RPC and zero error toast
+        await page.getByRole('button', { name: '新建文件夹', exact: true }).click();
+        await createInput.fill('dir-once');
+        await createBtn.evaluate((btn: HTMLButtonElement) => {
+          btn.click();
+          btn.click();
+        });
+        await expect(createInput).toHaveCount(0);
+        await expect(page.locator('.k-fb-row', { hasText: 'dir-once' })).toBeVisible();
+        await page.waitForTimeout(120);
+        await expect(page.locator('.k-toast.is-error')).toHaveCount(0);
+        const afterMkdir = await (await request.get(`${relayBase}/e2e/stats`)).json();
+        expect(afterMkdir.workspaceMkdir).toBe(1);
+
+        // 3. Same-frame stale directory race (slow_dir -> 根目录 breadcrumb): late slow_dir must NOT overwrite root
+        await page.evaluate(() => {
+          const rows = Array.from(document.querySelectorAll<HTMLElement>('.k-fb-row'));
+          const slowBtn = rows.find((r) => r.textContent?.includes('slow_dir'))?.querySelector<HTMLButtonElement>('.fb-row-main');
+          const rootCrumb = Array.from(document.querySelectorAll<HTMLButtonElement>('.k-fb-crumbs .k-fb-crumb')).find((b) =>
+            b.textContent?.includes('根目录'),
+          );
+          slowBtn?.click();
+          rootCrumb?.click();
+        });
+        await expect(page.locator('.k-fb-row', { hasText: 'fast_dir' })).toBeVisible();
+        await page.waitForTimeout(320);
+        await expect(page.locator('.k-fb-row', { hasText: 'fast_dir' })).toBeVisible();
+        await expect(page.locator('.k-fb-row', { hasText: 'inside-slow.txt' })).toHaveCount(0);
+        await expect(page.locator('.k-fb-crumbs')).not.toContainText('slow_dir');
+
+        // 4. Same-frame directory race (slow_dir -> fast_dir): late slow_dir must NOT overwrite fast_dir
+        await page.evaluate(() => {
+          const rows = Array.from(document.querySelectorAll<HTMLElement>('.k-fb-row'));
+          const slowBtn = rows.find((r) => r.textContent?.includes('slow_dir'))?.querySelector<HTMLButtonElement>('.fb-row-main');
+          const fastBtn = rows.find((r) => r.textContent?.includes('fast_dir'))?.querySelector<HTMLButtonElement>('.fb-row-main');
+          slowBtn?.click();
+          fastBtn?.click();
+        });
+        await expect(page.locator('.k-fb-row', { hasText: 'inside-fast.txt' })).toBeVisible();
+        await page.waitForTimeout(320);
+        await expect(page.locator('.k-fb-row', { hasText: 'inside-fast.txt' })).toBeVisible();
+        await expect(page.locator('.k-fb-row', { hasText: 'inside-slow.txt' })).toHaveCount(0);
+        await expect(page.locator('.k-fb-crumbs')).toContainText('fast_dir');
+        await expect(page.locator('.k-fb-crumbs')).not.toContainText('slow_dir');
+
+        // 5. Return to Root and verify same-frame file race (slow.txt -> fast.txt): late slow.txt must NOT overwrite fast.txt
+        await page.locator('.k-fb-crumbs .k-fb-crumb', { hasText: '根目录' }).click();
+        await expect(page.locator('.k-fb-row', { hasText: 'slow.txt' })).toBeVisible();
+        await page.evaluate(() => {
+          const rows = Array.from(document.querySelectorAll<HTMLElement>('.k-fb-row'));
+          const slowBtn = rows.find((r) => r.textContent?.includes('slow.txt'))?.querySelector<HTMLButtonElement>('.fb-row-main');
+          const fastBtn = rows.find((r) => r.textContent?.includes('fast.txt'))?.querySelector<HTMLButtonElement>('.fb-row-main');
+          slowBtn?.click();
+          fastBtn?.click();
+        });
+        const viewer = page.getByTestId('fb-viewer');
+        await expect(viewer).toBeVisible();
+        await expect(viewer).toContainText('CONTENT_FROM_FAST_FILE');
+        await page.waitForTimeout(320);
+        await expect(viewer).toContainText('fast.txt');
+        await expect(viewer).toContainText('CONTENT_FROM_FAST_FILE');
+        await expect(viewer).not.toContainText('CONTENT_FROM_SLOW_FILE');
+        await assertNoHorizontalOverflow(page, `${run.label}-viewer`);
+
+        // 6. Same-frame double-click on Save Edit -> strictly 1 additional workspace.write RPC
+        await viewer.getByRole('button', { name: '编辑' }).click();
+        const editor = viewer.locator('textarea.fb-editor');
+        await expect(editor).toBeVisible();
+        await editor.fill('CONTENT_FROM_FAST_FILE_EDITED\n');
+        const saveBtn = page.getByTestId('fb-save-btn');
+        await saveBtn.evaluate((btn: HTMLButtonElement) => {
+          btn.click();
+          btn.click();
+        });
+        await expect(editor).toHaveCount(0);
+        await expect(viewer).toContainText('CONTENT_FROM_FAST_FILE_EDITED');
+        await page.waitForTimeout(120);
+        await expect(page.locator('.k-toast.is-error')).toHaveCount(0);
+        const afterSave = await (await request.get(`${relayBase}/e2e/stats`)).json();
+        expect(afterSave.workspaceWrite).toBe(2);
+
+        errors.assertZeroErrors(run.label);
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });
