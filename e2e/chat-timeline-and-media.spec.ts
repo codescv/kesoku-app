@@ -331,6 +331,21 @@ test.describe('Chat Timeline, KaTeX, Media & Composer IME Guard', () => {
       expect(mobileToastMetrics!.belowTopBar).toBe(true);
       expect(mobileToastMetrics!.overlapsVisibleHud).toBe(false);
       expect(mobileToastMetrics!.overlapsDirectionHeadline).toBe(false);
+
+      // Chat media picker ("添加图片") auto-dismisses immediately after choosing an image and stages it in Composer.
+      await page.locator('.k-composer-cam').click();
+      await expect(page.getByTestId('media-picker-sheet')).toBeVisible();
+      const [fileChooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        page.getByTestId('media-tile-gallery').click(),
+      ]);
+      const tinyPng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+      );
+      await fileChooser.setFiles({ name: 'picked.png', mimeType: 'image/png', buffer: tinyPng });
+      await expect(page.getByTestId('media-picker-sheet')).toHaveCount(0);
+      await expect(page.locator('.k-composer-files .k-thumb')).toHaveCount(1);
       errors.assertZeroErrors('chat-timeline-mobile-dark');
     } finally {
       await context.close();

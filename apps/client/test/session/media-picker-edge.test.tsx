@@ -9,7 +9,7 @@ const clientMock = vi.hoisted(() => ({
 vi.mock('../../src/lib/client', () => ({ kesoku: clientMock }));
 
 const camMock = vi.hoisted(() => ({
-  pickImages: vi.fn(async () => [] as File[]),
+  pickImages: vi.fn(async (_max: number, _opts?: { source?: string; onSelected?: () => void }) => [] as File[]),
   supportsDesktopLiveCamera: vi.fn(() => false),
   isCameraCancelError: vi.fn((err: unknown) => /cancel/i.test(String(err))),
   isCameraPermissionError: vi.fn((err: unknown) => err instanceof Error && err.name === 'NotAllowedError'),
@@ -162,6 +162,164 @@ describe('MediaPickerSheet async races', () => {
     await act(async () => {});
     openPicker();
     expect((screen.getByTestId('media-tile-gallery') as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId('media-tile-camera') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('dismisses the sheet immediately when onSelected fires while file reading is still pending, then stages the picked photo', async () => {
+    const readDone = deferred<File[]>();
+    let triggerSelected: (() => void) | undefined;
+    camMock.pickImages.mockImplementationOnce((_max: number, opts?: { onSelected?: () => void }) => {
+      triggerSelected = opts?.onSelected;
+      return readDone.promise;
+    });
+
+    render(<Composer sessionId="s1" modeId="chat" roleName="飞鸟" />);
+    openPicker();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('media-tile-gallery'));
+    });
+    expect(triggerSelected).toBeTypeOf('function');
+
+    // Native picker confirms selection before file bytes finish reading -> sheet starts closing immediately.
+    act(() => {
+      triggerSelected?.();
+    });
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
+
+    // Once file reading resolves, the photo is still staged in Composer and the sheet stays closed.
+    await act(async () => {
+      readDone.resolve([makePhoto('picked.jpg')]);
+    });
+    await waitFor(() => expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(1));
+    expect(screen.queryByTestId('media-picker-sheet')).toBeNull();
+  });
+
+  it('ignores rapid double-taps on gallery tile before React commits disabled state and still closes after selection', async () => {
+    const pick = deferred<File[]>();
+    camMock.pickImages.mockImplementationOnce(() => pick.promise);
+
+    render(<Composer sessionId="s1" modeId="chat" roleName="飞鸟" />);
+    openPicker();
+    const galleryTile = screen.getByTestId('media-tile-gallery');
+    fireEvent.click(galleryTile);
+    fireEvent.click(galleryTile);
+    expect(camMock.pickImages).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pick.resolve([makePhoto('once.jpg')]);
+    });
+    await waitFor(() => expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
+  });
+
+  it('keeps the sheet open and re-enables tiles when the user cancels selection without choosing photos', async () => {
+    camMock.pickImages.mockResolvedValueOnce([]);
+    render(<Composer sessionId="s1" modeId="chat" roleName="飞鸟" />);
+    openPicker();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('media-tile-gallery'));
+    });
+    expect(screen.getByTestId('media-picker-sheet')).toBeTruthy();
+    expect((screen.getByTestId('media-tile-gallery') as HTMLButtonElement).disabled).toBe(false);
+    expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(0);
+  });
+
+  it('keeps reopened sheet interactive, gates Send until staging completes, and still stages photos if reopened sheet is dismissed', async () => {
+    const readDone = deferred<File[]>();
+    let triggerSelected: (() => void) | undefined;
+    camMock.pickImages.mockImplementationOnce((_max: number, opts?: { onSelected?: () => void }) => {
+      triggerSelected = opts?.onSelected;
+      return readDone.promise;
+    });
+
+    render(<Composer sessionId="s1" modeId="chat" roleName="飞鸟" />);
+    fireEvent.change(screen.getByLabelText('消息输入框'), { target: { value: 'hello' } });
+    const sendBtn = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement;
+    expect(sendBtn.disabled).toBe(false);
+
+    openPicker();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('media-tile-gallery'));
+    });
+    act(() => {
+      triggerSelected?.();
+    });
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
+    // Send is gated while the confirmed pick is still being fetched/compressed.
+    expect(sendBtn.disabled).toBe(true);
+
+    // Reopening the sheet mid-fetch leaves tiles enabled, and closing it does NOT cancel the already-confirmed pick.
+    openPicker();
+    expect((screen.getByTestId('media-tile-gallery') as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByTestId('media-tile-camera') as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
+
+    await act(async () => {
+      readDone.resolve([makePhoto('still-staged.jpg')]);
+    });
+    await waitFor(() => expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(1));
+    await waitFor(() => expect(sendBtn.disabled).toBe(false));
+  });
+
+  it('discards post-onSelected in-flight picks when switching sessions before file reading completes', async () => {
+    const readDone = deferred<File[]>();
+    let triggerSelected: (() => void) | undefined;
+    camMock.pickImages.mockImplementationOnce((_max: number, opts?: { onSelected?: () => void }) => {
+      triggerSelected = opts?.onSelected;
+      return readDone.promise;
+    });
+
+    const { rerender } = render(<Composer sessionId="s1" modeId="chat" roleName="飞鸟" />);
+    openPicker();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('media-tile-gallery'));
+    });
+    act(() => {
+      triggerSelected?.();
+    });
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
+
+    // User switches to another session before webPath fetch finishes.
+    rerender(<Composer sessionId="s2" modeId="chat" roleName="飞鸟" />);
+    await act(async () => {
+      readDone.resolve([makePhoto('wrong-session.jpg')]);
+    });
+    expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(0);
+    expect(created).toEqual([]);
+  });
+
+  it('shows an error toast, re-enables Send, and keeps tiles unlocked when camera pickImages rejects after onSelected', async () => {
+    let rejectPick!: (err: unknown) => void;
+    let triggerSelected: (() => void) | undefined;
+    camMock.pickImages.mockImplementationOnce((_max: number, opts?: { onSelected?: () => void }) => {
+      triggerSelected = opts?.onSelected;
+      return new Promise<File[]>((_, reject) => {
+        rejectPick = reject;
+      });
+    });
+
+    render(<Composer sessionId="s1" modeId="chat" roleName="飞鸟" />);
+    fireEvent.change(screen.getByLabelText('消息输入框'), { target: { value: 'draft' } });
+    const sendBtn = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement;
+
+    openPicker();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('media-tile-camera'));
+    });
+    act(() => {
+      triggerSelected?.();
+    });
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
+    expect(sendBtn.disabled).toBe(true);
+
+    await act(async () => {
+      rejectPick(new Error('camera: cannot read picked image (403)'));
+    });
+    await waitFor(() => expect(sendBtn.disabled).toBe(false));
+    expect(useStore.getState().toasts.some((t) => t.tone === 'error')).toBe(true);
+
+    openPicker();
     expect((screen.getByTestId('media-tile-camera') as HTMLButtonElement).disabled).toBe(false);
   });
 });

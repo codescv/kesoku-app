@@ -43,6 +43,7 @@ watches:
 - Interactive Japanese words containing `<ruby>/<rt>` furigana carry `.k-word.has-ruby` with top/bottom padding and border spacing so `<rt>` furigana sits cleanly inside the active selection box (`rt.top > word.top`) across light/dark themes and desktop/mobile viewports.
 - Both desktop (`1280×800` Light) and mobile (`390×844` Dark) chat timelines render with zero horizontal overflow; mobile user bubbles align with the `14px` horizontal timeline gutter and fenced `.k-code > code` blocks preserve trailing right padding during horizontal scroll.
 - Structured cards (`Breakdown`, `MenuReview`, `OrderCard`, `DirectionCard`, `Translation`, `Grading`, `Matchup`, `PkmnGlossary`, `PkmnTypeChart`, `MoveWiki`, `PokemonDex`) and bilingual `LexCard` chrome use monochrome flat `<UiIcon />` glyphs with zero `Extended_Pictographic` emojis across `zh-CN`/`en`/`ja`.
+- Selecting one or more images from `MediaPickerSheet` (`media-picker-sheet`) immediately dismisses the picker sheet as soon as selection is confirmed (`onSelected`) while staging the thumbnails into `.k-composer-files` and keeping Send gated until image fetch/compression finishes; reopening the sheet mid-staging leaves tiles interactive, and switching sessions discards in-flight picks from the previous session.
 
 ## Source Anchors
 - `apps/client/src/features/session/MessageList.tsx`

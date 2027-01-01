@@ -19,9 +19,11 @@ export interface MediaPickerSheetProps {
   files: readonly StagedPhoto[];
   maxFiles: number;
   busy?: boolean;
+  sessionKey?: string | null;
   onClose: () => void;
   onAddFiles: (picked: File[]) => Promise<void> | void;
   onRemoveFile: (index: number) => void;
+  onBeginStaging?: () => () => void;
 }
 
 type SheetView = 'picker' | 'camera';
@@ -75,9 +77,11 @@ export function MediaPickerSheet({
   files,
   maxFiles,
   busy = false,
+  sessionKey = null,
   onClose,
   onAddFiles,
   onRemoveFile,
+  onBeginStaging,
 }: MediaPickerSheetProps) {
   const t = useT();
   const [view, setView] = useState<SheetView>('picker');
@@ -98,6 +102,10 @@ export function MediaPickerSheet({
   const viewRef = useRef<SheetView>(view);
   viewRef.current = view;
   const pickTokenRef = useRef(0);
+  const scopeTokenRef = useRef(0);
+  const prevSessionKeyRef = useRef(sessionKey);
+  const pickingRef = useRef(false);
+  const mountedRef = useRef(true);
   const captureTokenRef = useRef(0);
   const capturingRef = useRef(false);
 
@@ -122,13 +130,25 @@ export function MediaPickerSheet({
     }
   }, []);
 
-  // Reset view, cancel stale picker/capture tokens, and clean up resources whenever the sheet closes.
+  // Switching sessions invalidates both pre-selection and post-selection in-flight picks.
+  useEffect(() => {
+    if (prevSessionKeyRef.current !== sessionKey) {
+      prevSessionKeyRef.current = sessionKey;
+      scopeTokenRef.current += 1;
+      pickTokenRef.current += 1;
+      pickingRef.current = false;
+      setPicking(null);
+    }
+  }, [sessionKey]);
+
+  // Reset view, cancel stale pre-selection picker/capture tokens, and clean up resources whenever the sheet closes.
   useEffect(() => {
     if (!open) {
       pickTokenRef.current += 1;
+      pickingRef.current = false;
+      setPicking(null);
       captureTokenRef.current += 1;
       capturingRef.current = false;
-      setPicking(null);
       setCapturing(false);
       teardownCamera();
       clearCaptured();
@@ -140,16 +160,19 @@ export function MediaPickerSheet({
     }
   }, [open, teardownCamera, clearCaptured]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeTokenRef.current += 1;
       pickTokenRef.current += 1;
+      pickingRef.current = false;
       captureTokenRef.current += 1;
       capturingRef.current = false;
       teardownCamera();
       clearCaptured();
-    },
-    [teardownCamera, clearCaptured],
-  );
+    };
+  }, [teardownCamera, clearCaptured]);
 
   // Start / restart live desktop webcam whenever view === 'camera' and not showing a captured preview.
   const needsLiveStream = open && view === 'camera' && !captured;
@@ -225,6 +248,21 @@ export function MediaPickerSheet({
 
   const handleClose = useCallback(() => {
     pickTokenRef.current += 1;
+    pickingRef.current = false;
+    captureTokenRef.current += 1;
+    capturingRef.current = false;
+    openRef.current = false;
+    setPicking(null);
+    setCapturing(false);
+    teardownCamera();
+    clearCaptured();
+    onClose();
+  }, [teardownCamera, clearCaptured, onClose]);
+
+  const closeAfterSelection = useCallback(() => {
+    if (!openRef.current) return;
+    openRef.current = false;
+    pickingRef.current = false;
     captureTokenRef.current += 1;
     capturingRef.current = false;
     setPicking(null);
@@ -234,45 +272,106 @@ export function MediaPickerSheet({
     onClose();
   }, [teardownCamera, clearCaptured, onClose]);
 
+  const stagePickedFiles = useCallback(
+    (picked: File[]) => {
+      try {
+        void Promise.resolve(onAddFiles(picked)).catch(() => {
+          if (mountedRef.current) actions.toast(t('composer.uploadFailed'), 'error');
+        });
+      } catch {
+        if (mountedRef.current) actions.toast(t('composer.uploadFailed'), 'error');
+      }
+    },
+    [onAddFiles, t],
+  );
+
   const handleGalleryPick = async () => {
-    if (isFull || isBusy) return;
+    if (!openRef.current || isFull || isBusy || pickingRef.current) return;
     const token = ++pickTokenRef.current;
+    const scopeToken = scopeTokenRef.current;
+    pickingRef.current = true;
     setPicking('photos');
+    let didAutoClose = false;
+    let finishPending: (() => void) | undefined;
     try {
-      const picked = await pickImages(remaining, { source: 'photos' });
-      if (pickTokenRef.current !== token || !openRef.current) return;
+      const picked = await pickImages(remaining, {
+        source: 'photos',
+        onSelected: () => {
+          if (
+            didAutoClose ||
+            !mountedRef.current ||
+            pickTokenRef.current !== token ||
+            scopeTokenRef.current !== scopeToken ||
+            !openRef.current
+          ) {
+            return;
+          }
+          didAutoClose = true;
+          finishPending = onBeginStaging?.();
+          closeAfterSelection();
+        },
+      });
+      if (!mountedRef.current || scopeTokenRef.current !== scopeToken) return;
+      if (!didAutoClose && (pickTokenRef.current !== token || !openRef.current)) return;
       if (picked.length > 0) {
-        await onAddFiles(picked);
-        if (pickTokenRef.current === token && openRef.current) handleClose();
+        if (!didAutoClose && openRef.current) handleClose();
+        stagePickedFiles(picked);
       }
     } catch (err) {
-      if (pickTokenRef.current !== token) return;
+      if (!mountedRef.current || scopeTokenRef.current !== scopeToken) return;
+      if (!didAutoClose && pickTokenRef.current !== token) return;
       if (!isCameraCancelError(err)) {
         actions.toast(isCameraPermissionError(err) ? t('media.photosDenied') : t('composer.uploadFailed'), 'error');
       }
     } finally {
-      if (pickTokenRef.current === token) setPicking(null);
+      finishPending?.();
+      if (!didAutoClose && pickTokenRef.current === token) {
+        pickingRef.current = false;
+        if (mountedRef.current) setPicking(null);
+      }
     }
   };
 
   const handleCameraTile = async () => {
-    if (isFull || isBusy) return;
+    if (!openRef.current || isFull || isBusy || pickingRef.current) return;
     if (supportsDesktopLiveCamera()) {
       clearCaptured();
       setView('camera');
       return;
     }
     const token = ++pickTokenRef.current;
+    const scopeToken = scopeTokenRef.current;
+    pickingRef.current = true;
     setPicking('camera');
+    let didAutoClose = false;
+    let finishPending: (() => void) | undefined;
     try {
-      const picked = await pickImages(1, { source: 'camera' });
-      if (pickTokenRef.current !== token || !openRef.current) return;
+      const picked = await pickImages(1, {
+        source: 'camera',
+        onSelected: () => {
+          if (
+            didAutoClose ||
+            !mountedRef.current ||
+            pickTokenRef.current !== token ||
+            scopeTokenRef.current !== scopeToken ||
+            !openRef.current
+          ) {
+            return;
+          }
+          didAutoClose = true;
+          finishPending = onBeginStaging?.();
+          closeAfterSelection();
+        },
+      });
+      if (!mountedRef.current || scopeTokenRef.current !== scopeToken) return;
+      if (!didAutoClose && (pickTokenRef.current !== token || !openRef.current)) return;
       if (picked.length > 0) {
-        await onAddFiles(picked);
-        if (pickTokenRef.current === token && openRef.current) handleClose();
+        if (!didAutoClose && openRef.current) handleClose();
+        stagePickedFiles(picked);
       }
     } catch (err) {
-      if (pickTokenRef.current !== token) return;
+      if (!mountedRef.current || scopeTokenRef.current !== scopeToken) return;
+      if (!didAutoClose && pickTokenRef.current !== token) return;
       if (!isCameraCancelError(err)) {
         const msg = isCameraPermissionError(err)
           ? t('media.cameraDenied')
@@ -282,7 +381,11 @@ export function MediaPickerSheet({
         actions.toast(msg, 'error');
       }
     } finally {
-      if (pickTokenRef.current === token) setPicking(null);
+      finishPending?.();
+      if (!didAutoClose && pickTokenRef.current === token) {
+        pickingRef.current = false;
+        if (mountedRef.current) setPicking(null);
+      }
     }
   };
 
@@ -324,17 +427,12 @@ export function MediaPickerSheet({
     setSelectedDeviceId(videoDevices[nextIndex]?.deviceId ?? null);
   };
 
-  const handleUsePhoto = async () => {
+  const handleUsePhoto = () => {
     const photo = capturedRef.current;
-    if (!photo) return;
-    const token = ++pickTokenRef.current;
-    setPicking('camera');
-    try {
-      await onAddFiles([photo.file]);
-      if (pickTokenRef.current === token && openRef.current) handleClose();
-    } finally {
-      if (pickTokenRef.current === token) setPicking(null);
-    }
+    if (!openRef.current || !photo || isBusy || pickingRef.current) return;
+    const file = photo.file;
+    handleClose();
+    stagePickedFiles([file]);
   };
 
   const handleRetake = () => {
@@ -473,7 +571,7 @@ export function MediaPickerSheet({
                 className="k-btn k-btn-primary"
                 data-testid="camera-use-photo"
                 disabled={isBusy}
-                onClick={() => void handleUsePhoto()}
+                onClick={handleUsePhoto}
               >
                 <UiIcon name="check" size={16} /> {t('media.usePhoto')}
               </button>

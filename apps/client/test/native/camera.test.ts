@@ -169,4 +169,160 @@ describe('native/camera', () => {
     platformMock.isNative.mockReturnValue(false);
     expect(await ensureCameraPermission()).toBe(true);
   });
+
+  it('invokes onSelected before fetching webPath on native gallery/camera and skips it on cancel', async () => {
+    const order: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        order.push('fetch');
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff]), { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+      }),
+    );
+
+    capCam.chooseFromGallery.mockResolvedValueOnce({
+      results: [{ webPath: 'https://localhost/_capacitor_file_/storage/emulated/0/DCIM/1.jpg' }],
+    });
+    const galleryFiles = await pickImages(4, {
+      source: 'photos',
+      onSelected: () => order.push('onSelected:gallery'),
+    });
+    expect(galleryFiles).toHaveLength(1);
+    expect(order).toEqual(['onSelected:gallery', 'fetch']);
+
+    order.length = 0;
+    capCam.takePhoto.mockResolvedValueOnce({
+      webPath: 'https://localhost/_capacitor_file_/data/user/0/dev.kesoku.app/cache/IMG.jpg',
+    });
+    const cameraFiles = await pickImages(1, {
+      source: 'camera',
+      onSelected: () => order.push('onSelected:camera'),
+    });
+    expect(cameraFiles).toHaveLength(1);
+    expect(order).toEqual(['onSelected:camera', 'fetch']);
+
+    order.length = 0;
+    capCam.chooseFromGallery.mockRejectedValueOnce(Object.assign(new Error('Cancelled'), { code: 'OS-PLUG-CAMR-0020' }));
+    expect(await pickImages(4, { source: 'photos', onSelected: () => order.push('should-not-fire') })).toEqual([]);
+    expect(order).toEqual([]);
+  });
+
+  it('retries unencoded Capacitor file paths containing #, ?, or % and falls back to Android thumbnail when fetch fails', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('#') || url.includes('?') || /50%off/.test(url)) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      if (url.includes('%23') || url.includes('%3F') || url.includes('50%25off')) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { 'Content-Type': 'image/png' } });
+      }
+      return new Response('Forbidden', { status: 403 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    capCam.chooseFromGallery.mockResolvedValueOnce({
+      results: [
+        { webPath: 'https://localhost/_capacitor_file_/storage/emulated/0/Download/shot#1?v=2.png' },
+        { webPath: 'https://localhost/_capacitor_file_/storage/emulated/0/Download/50%off.png' },
+        {
+          webPath: 'https://localhost/_capacitor_file_/storage/1234-5678/DCIM/blocked.jpg',
+          thumbnail: '/9j/4AAQSkZJRg==',
+        },
+      ],
+    });
+
+    const files = await pickImages(4, { source: 'photos' });
+    expect(files).toHaveLength(3);
+    expect(files[0]!.type).toBe('image/png');
+    expect(files[1]!.type).toBe('image/png');
+    expect(files[2]!.type).toBe('image/jpeg');
+    const fetchedUrls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(fetchedUrls).toContain('https://localhost/_capacitor_file_/storage/emulated/0/Download/shot%231%3Fv=2.png');
+    expect(fetchedUrls).toContain('https://localhost/_capacitor_file_/storage/emulated/0/Download/50%25off.png');
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('supports outputImage and thumbnail payloads, falls through malformed base64, and ignores empty data URLs', async () => {
+    const onSelected = vi.fn();
+    capCam.chooseFromGallery.mockResolvedValueOnce({
+      results: [{ dataUrl: 'data:image/jpeg;base64,' }],
+    });
+    expect(await pickImages(4, { source: 'photos', onSelected })).toEqual([]);
+    expect(onSelected).not.toHaveBeenCalled();
+
+    capCam.chooseFromGallery.mockResolvedValueOnce({
+      results: [
+        { dataUrl: '  data:image/png;base64,iVBORw0KGgo=  ' },
+        { dataUrl: 'data:image/png;base64,!!!not-base64!!!', thumbnail: '/9j/4AAQSkZJRg==' },
+        { outputImage: 'data:image/png;base64,iVBORw0KGgo=' },
+      ],
+    });
+    const files = await pickImages(4, { source: 'photos', onSelected });
+    expect(onSelected).toHaveBeenCalledTimes(1);
+    expect(files).toHaveLength(3);
+    expect(files[0]!.type).toBe('image/png');
+    expect(files[1]!.type).toBe('image/jpeg');
+    expect(files[2]!.type).toBe('image/png');
+  });
+
+  it('normalizes octet-stream cache .dat blobs to image/jpeg and rejects empty blobs cleanly', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes('empty.jpg')) {
+          return new Response(new Uint8Array(0), { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+        }
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        });
+      }),
+    );
+
+    capCam.chooseFromGallery.mockResolvedValueOnce({
+      results: [{ webPath: 'https://localhost/_capacitor_file_/data/user/0/dev.kesoku.app/cache/abc.dat' }],
+    });
+    const files = await pickImages(4, { source: 'photos' });
+    expect(files).toHaveLength(1);
+    expect(files[0]!.type).toBe('image/jpeg');
+
+    capCam.chooseFromGallery.mockResolvedValueOnce({
+      results: [{ webPath: 'https://localhost/_capacitor_file_/cache/empty.jpg' }],
+    });
+    await expect(pickImages(4, { source: 'photos' })).rejects.toThrow(/empty/i);
+  });
+
+  it('does not treat a nullish chooseFromGallery response as UNIMPLEMENTED and re-open pickImages', async () => {
+    capCam.chooseFromGallery.mockResolvedValueOnce(undefined);
+    expect(await pickImages(4, { source: 'photos' })).toEqual([]);
+    expect(capCam.pickImages).not.toHaveBeenCalled();
+  });
+
+  it('accepts image files with empty MIME type by filename extension on web file input', async () => {
+    platformMock.isNative.mockReturnValue(false);
+    const onSelected = vi.fn();
+    const heicWithoutMime = new File([new Uint8Array([1, 2, 3])], 'photo.heic', { type: '' });
+    const txtWithoutMime = new File([new Uint8Array([1, 2, 3])], 'notes.txt', { type: '' });
+    const origCreate = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      const el = origCreate(tag);
+      if (tag === 'input') {
+        const input = el as HTMLInputElement;
+        vi.spyOn(input, 'click').mockImplementation(() => {
+          Object.defineProperty(input, 'files', {
+            configurable: true,
+            value: [txtWithoutMime, heicWithoutMime],
+          });
+          input.dispatchEvent(new Event('change'));
+        });
+      }
+      return el;
+    }) as typeof document.createElement);
+
+    const files = await pickImages(4, { source: 'photos', onSelected });
+    expect(onSelected).toHaveBeenCalledTimes(1);
+    expect(files).toHaveLength(1);
+    expect(files[0]!.name).toBe('photo.heic');
+  });
 });

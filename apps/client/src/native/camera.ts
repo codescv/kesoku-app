@@ -8,6 +8,11 @@ export interface PickImagesOptions {
    * opens the photo library picker.
    */
   source?: 'gallery' | 'photos' | 'camera';
+  /**
+   * Invoked synchronously as soon as the user confirms a non-empty media selection in the native
+   * picker/camera or browser file chooser, before local file fetches/decoding complete.
+   */
+  onSelected?: () => void;
 }
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -77,50 +82,219 @@ function clampMax(max: number): number {
   return Math.max(1, Math.min(20, Math.floor(max)));
 }
 
+const CAPACITOR_FILE_MARKER = '/_capacitor_file_/';
+const WEB_PATH_FETCH_TIMEOUT_MS = 10_000;
+
+function encodeCapacitorFileUrl(webPath: string): string {
+  const idx = webPath.indexOf(CAPACITOR_FILE_MARKER);
+  if (idx < 0) return webPath;
+  const prefix = webPath.slice(0, idx + CAPACITOR_FILE_MARKER.length);
+  const rawFilePath = webPath.slice(idx + CAPACITOR_FILE_MARKER.length);
+  const encoded = rawFilePath.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\?/g, '%3F');
+  return `${prefix}${encoded}`;
+}
+
+function notifySelected(onSelected?: () => void): void {
+  if (!onSelected) return;
+  try {
+    onSelected();
+  } catch {
+    /* ignore caller notification errors */
+  }
+}
+
+async function fetchBlobWithTimeout(url: string, timeoutMs = WEB_PATH_FETCH_TIMEOUT_MS): Promise<Blob> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller?.abort();
+      reject(new Error('camera: timed out reading picked image'));
+    }, timeoutMs);
+  });
+  const work = (async () => {
+    const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (!res.ok) throw new Error(`camera: cannot read picked image (${res.status})`);
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) throw new Error('camera: empty picked image');
+    return blob;
+  })();
+  // Avoid unhandled rejections if timeoutPromise wins before `work` settles.
+  work.catch(() => undefined);
+  try {
+    return await Promise.race([work, timeoutPromise]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 async function webPathToFile(webPath: string, index: number): Promise<File> {
-  const res = await fetch(webPath);
-  if (!res.ok) throw new Error(`camera: cannot read picked image (${res.status})`);
-  const blob = await res.blob();
-  const ext = (webPath.split('?')[0]?.split('.').pop() ?? '').toLowerCase();
-  const type = blob.type || MIME_BY_EXT[ext] || 'image/jpeg';
-  const suffix = Object.keys(MIME_BY_EXT).includes(ext) ? ext : EXT_BY_MIME[type] || 'jpg';
+  let blob: Blob | null = null;
+  let firstErr: unknown = null;
+  try {
+    blob = await fetchBlobWithTimeout(webPath);
+  } catch (err) {
+    firstErr = err;
+  }
+  if (!blob) {
+    const encoded = encodeCapacitorFileUrl(webPath);
+    if (encoded !== webPath) {
+      try {
+        blob = await fetchBlobWithTimeout(encoded);
+      } catch (err) {
+        if (!firstErr) firstErr = err;
+      }
+    }
+  }
+  if (!blob) {
+    throw firstErr instanceof Error ? firstErr : new Error('camera: cannot read picked image');
+  }
+  const strippedExt = (webPath.split('?')[0]?.split('#')[0]?.split('.').pop() ?? '').toLowerCase();
+  const rawExt = (webPath.split('.').pop() ?? '').toLowerCase();
+  const ext = Object.prototype.hasOwnProperty.call(MIME_BY_EXT, strippedExt) ? strippedExt : rawExt;
+  const rawBlobType = (blob.type || '').split(';')[0]?.trim().toLowerCase() || '';
+  const type = rawBlobType.startsWith('image/') ? rawBlobType : MIME_BY_EXT[ext] || 'image/jpeg';
+  const suffix = Object.prototype.hasOwnProperty.call(MIME_BY_EXT, ext) ? ext : EXT_BY_MIME[type] || 'jpg';
   return new File([blob], `image-${Date.now()}-${index}.${suffix}`, { type });
 }
 
-function dataUrlToFile(dataUrl: string, index: number): File {
-  const comma = dataUrl.indexOf(',');
-  const header = comma >= 0 ? dataUrl.slice(0, comma) : '';
-  const body = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+function decodeBase64Bytes(raw: string): Uint8Array<ArrayBuffer> | null {
+  const compact = raw.replace(/\s+/g, '');
+  if (!compact) return null;
+  const standard = compact.replace(/-/g, '+').replace(/_/g, '/');
+  const rem = standard.length % 4;
+  if (rem === 1) return null;
+  const padded = rem === 0 ? standard : standard + '='.repeat(4 - rem);
+  try {
+    const binary = atob(padded);
+    if (binary.length === 0) return null;
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function dataUrlToFile(dataUrl: string, index: number): File | null {
+  const trimmed = dataUrl.trim();
+  if (!trimmed) return null;
+  const comma = trimmed.indexOf(',');
+  const header = comma >= 0 ? trimmed.slice(0, comma) : '';
+  const body = comma >= 0 ? trimmed.slice(comma + 1) : trimmed;
+  if (comma >= 0 && /^data:/i.test(header) && !/;base64/i.test(header)) {
+    return null;
+  }
   const mimeMatch = /^data:([^;,]+)/i.exec(header);
-  const type = mimeMatch?.[1]?.toLowerCase() || 'image/jpeg';
-  const binary = atob(body);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  const parsedType = mimeMatch?.[1]?.trim().toLowerCase() || '';
+  const type = parsedType.startsWith('image/') ? parsedType : 'image/jpeg';
+  const bytes = decodeBase64Bytes(body);
+  if (!bytes) return null;
   const suffix = EXT_BY_MIME[type] || 'jpg';
   return new File([bytes], `image-${Date.now()}-${index}.${suffix}`, { type });
+}
+
+function inlineImageToFile(raw: string, format: string | undefined, index: number): File | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^data:/i.test(trimmed)) return dataUrlToFile(trimmed, index);
+  const fmt = (format || 'jpeg').trim().toLowerCase();
+  const mime = MIME_BY_EXT[fmt] || 'image/jpeg';
+  const bytes = decodeBase64Bytes(trimmed);
+  if (!bytes) return null;
+  const suffix = EXT_BY_MIME[mime] || 'jpg';
+  return new File([bytes], `image-${Date.now()}-${index}.${suffix}`, { type: mime });
 }
 
 interface NativePhotoLike {
   webPath?: string;
   dataUrl?: string;
   base64String?: string;
+  outputImage?: string;
+  thumbnail?: string;
   format?: string;
+}
+
+function hasNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function hasInlinePayload(value: unknown): value is string {
+  if (!hasNonEmptyString(value)) return false;
+  const trimmed = value.trim();
+  if (/^data:/i.test(trimmed)) {
+    const comma = trimmed.indexOf(',');
+    if (comma < 0) return false;
+    const header = trimmed.slice(0, comma);
+    if (!/;base64/i.test(header)) return false;
+    return trimmed.slice(comma + 1).replace(/\s+/g, '').length > 0;
+  }
+  return true;
+}
+
+function hasPhotoPayload(photo: NativePhotoLike | null | undefined): boolean {
+  if (!photo) return false;
+  return (
+    hasNonEmptyString(photo.webPath) ||
+    hasInlinePayload(photo.dataUrl) ||
+    hasInlinePayload(photo.base64String) ||
+    hasInlinePayload(photo.outputImage) ||
+    hasInlinePayload(photo.thumbnail)
+  );
+}
+
+function inlineFallbackFile(photo: NativePhotoLike, index: number, afterWebPathFailure: boolean): File | null {
+  const candidates: Array<{ kind: 'dataUrl' | 'base64String' | 'outputImage' | 'thumbnail'; run: () => File | null }> = [];
+  if (hasInlinePayload(photo.dataUrl)) {
+    candidates.push({ kind: 'dataUrl', run: () => dataUrlToFile(photo.dataUrl!, index) });
+  }
+  if (hasInlinePayload(photo.base64String)) {
+    candidates.push({ kind: 'base64String', run: () => inlineImageToFile(photo.base64String!, photo.format, index) });
+  }
+  if (hasInlinePayload(photo.outputImage)) {
+    candidates.push({ kind: 'outputImage', run: () => inlineImageToFile(photo.outputImage!, photo.format, index) });
+  }
+  if (hasInlinePayload(photo.thumbnail)) {
+    candidates.push({ kind: 'thumbnail', run: () => inlineImageToFile(photo.thumbnail!, 'jpeg', index) });
+  }
+  for (const candidate of candidates) {
+    try {
+      const file = candidate.run();
+      if (file) {
+        if (afterWebPathFailure && candidate.kind === 'thumbnail') {
+          console.warn('[camera] webPath fetch failed; using inline thumbnail fallback');
+        }
+        return file;
+      }
+    } catch {
+      /* try next fallback candidate */
+    }
+  }
+  return null;
 }
 
 async function photoResultToFile(photo: NativePhotoLike | null | undefined, index: number): Promise<File | null> {
   if (!photo) return null;
-  if (typeof photo.webPath === 'string' && photo.webPath.length > 0) {
-    return webPathToFile(photo.webPath, index);
+  if (hasNonEmptyString(photo.webPath)) {
+    try {
+      return await webPathToFile(photo.webPath, index);
+    } catch (err) {
+      const fallback = inlineFallbackFile(photo, index, true);
+      if (fallback) return fallback;
+      throw err;
+    }
   }
-  if (typeof photo.dataUrl === 'string' && photo.dataUrl.length > 0) {
-    return dataUrlToFile(photo.dataUrl, index);
-  }
-  if (typeof photo.base64String === 'string' && photo.base64String.length > 0) {
-    const fmt = (photo.format || 'jpeg').toLowerCase();
-    const mime = MIME_BY_EXT[fmt] || 'image/jpeg';
-    return dataUrlToFile(`data:${mime};base64,${photo.base64String}`, index);
-  }
-  return null;
+  const inline = inlineFallbackFile(photo, index, false);
+  if (!inline) throw new Error('camera: invalid inline image payload');
+  return inline;
+}
+
+function isLikelyImageFile(file: File): boolean {
+  const type = (file.type || '').toLowerCase();
+  if (type.startsWith('image/')) return true;
+  if (type) return false;
+  const ext = (file.name.split('.').pop() ?? '').toLowerCase();
+  return Object.prototype.hasOwnProperty.call(MIME_BY_EXT, ext);
 }
 
 /**
@@ -137,7 +311,7 @@ export function supportsDesktopLiveCamera(): boolean {
 }
 
 /** Web picker: hidden <input type=file>. Resolves [] when the user cancels. */
-function pickWithInput(max: number, source: 'gallery' | 'photos' | 'camera'): Promise<File[]> {
+function pickWithInput(max: number, source: 'gallery' | 'photos' | 'camera', onSelected?: () => void): Promise<File[]> {
   return new Promise<File[]>((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -155,8 +329,11 @@ function pickWithInput(max: number, source: 'gallery' | 'photos' | 'camera'): Pr
       resolve(files);
     };
     input.addEventListener('change', () => {
-      const files = Array.from(input.files ?? []).filter((f) => f.type.startsWith('image/'));
-      finish(files.slice(0, max));
+      const files = Array.from(input.files ?? [])
+        .filter(isLikelyImageFile)
+        .slice(0, max);
+      if (files.length > 0) notifySelected(onSelected);
+      finish(files);
     });
     input.addEventListener('cancel', () => finish([]));
     document.body.appendChild(input);
@@ -182,7 +359,7 @@ export async function ensureCameraPermission(): Promise<boolean> {
 }
 
 /** Native system camera: one new photo. Resolves [] when the user cancels. */
-async function takeNativePhoto(): Promise<File[]> {
+async function takeNativePhoto(onSelected?: () => void): Promise<File[]> {
   const granted = await ensureCameraPermission();
   if (!granted) {
     throw Object.assign(new Error('Camera permission denied'), { code: 'OS-PLUG-CAMR-0003' });
@@ -210,43 +387,61 @@ async function takeNativePhoto(): Promise<File[]> {
       throw err2;
     }
   }
+  if (!hasPhotoPayload(photo)) return [];
+  notifySelected(onSelected);
   const file = await photoResultToFile(photo, 0);
   return file ? [file] : [];
 }
 
 /** Native photo library: up to `limit` images. Resolves [] when the user cancels. */
-async function chooseNativeGallery(limit: number): Promise<File[]> {
+async function chooseNativeGallery(limit: number, onSelected?: () => void): Promise<File[]> {
   let rawItems: NativePhotoLike[] = [];
   try {
     if (typeof Camera.chooseFromGallery !== 'function') {
       throw Object.assign(new Error('chooseFromGallery is not implemented'), { code: 'UNIMPLEMENTED' });
     }
-    const { results } = await Camera.chooseFromGallery({
+    const res = await Camera.chooseFromGallery({
       mediaType: MediaTypeSelection.Photo,
       allowMultipleSelection: limit > 1,
       limit,
       quality: 85,
       correctOrientation: true,
     });
-    rawItems = results;
+    rawItems = Array.isArray(res?.results) ? res.results : [];
   } catch (err) {
     if (isCameraCancelError(err)) return [];
     if (!isUnimplementedMethod(err)) throw err;
     try {
-      const { photos } = await Camera.pickImages({
+      const res = await Camera.pickImages({
         limit,
         quality: 85,
         correctOrientation: true,
       });
-      rawItems = photos;
+      rawItems = Array.isArray(res?.photos) ? res.photos : [];
     } catch (err2) {
       if (isCameraCancelError(err2)) return [];
       throw err2;
     }
   }
 
-  const converted = await Promise.all(rawItems.slice(0, limit).map((item, i) => photoResultToFile(item, i)));
-  return converted.filter((f): f is File => f !== null);
+  const selectedItems = rawItems.slice(0, limit).filter((item) => hasPhotoPayload(item));
+  if (selectedItems.length === 0) return [];
+  notifySelected(onSelected);
+
+  const settled = await Promise.allSettled(selectedItems.map((item, i) => photoResultToFile(item, i)));
+  const files: File[] = [];
+  let firstRejection: unknown = null;
+  for (const outcome of settled) {
+    if (outcome.status === 'fulfilled') {
+      if (outcome.value) files.push(outcome.value);
+    } else if (firstRejection === null) {
+      firstRejection = outcome.reason;
+    }
+  }
+  if (files.length === 0 && firstRejection !== null) {
+    throw firstRejection;
+  }
+  return files;
 }
 
 /**
@@ -257,7 +452,7 @@ async function chooseNativeGallery(limit: number): Promise<File[]> {
 export async function pickImages(max: number, options: PickImagesOptions = {}): Promise<File[]> {
   const limit = clampMax(max);
   const source = options.source ?? 'gallery';
-  if (!isNative()) return pickWithInput(limit, source);
-  if (source === 'camera') return takeNativePhoto();
-  return chooseNativeGallery(limit);
+  if (!isNative()) return pickWithInput(limit, source, options.onSelected);
+  if (source === 'camera') return takeNativePhoto(options.onSelected);
+  return chooseNativeGallery(limit, options.onSelected);
 }

@@ -91,8 +91,10 @@ describe('Composer Discord-style MediaPickerSheet', () => {
       fireEvent.click(galTile);
     });
 
-    expect(camMock.pickImages).toHaveBeenCalledWith(6, { source: 'photos' });
+    expect(camMock.pickImages).toHaveBeenCalledWith(6, expect.objectContaining({ source: 'photos', onSelected: expect.any(Function) }));
     await waitFor(() => expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(2));
+    // Sheet must automatically dismiss and unmount after selecting photos.
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
 
     // Re-opening shows staged thumbnail tray (2/6) and remaining slots (4).
     fireEvent.click(screen.getByRole('button', { name: '拍照或选图' }));
@@ -135,8 +137,9 @@ describe('Composer Discord-style MediaPickerSheet', () => {
       fireEvent.click(screen.getByTestId('media-tile-camera'));
     });
 
-    expect(camMock.pickImages).toHaveBeenCalledWith(1, { source: 'camera' });
+    expect(camMock.pickImages).toHaveBeenCalledWith(1, expect.objectContaining({ source: 'camera', onSelected: expect.any(Function) }));
     await waitFor(() => expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
 
     // Permission denied shows an error toast instead of crashing.
     camMock.pickImages.mockRejectedValueOnce(Object.assign(new Error('Camera permission denied'), { code: 'OS-PLUG-CAMR-0003' }));
@@ -225,6 +228,7 @@ describe('Composer Discord-style MediaPickerSheet', () => {
       fireEvent.click(screen.getByTestId('camera-use-photo'));
     });
     await waitFor(() => expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('desktop-camera-view')).toBeNull());
   });
 
   it('shows graceful fallback with library picker when desktop webcam permission is denied', async () => {
@@ -250,8 +254,9 @@ describe('Composer Discord-style MediaPickerSheet', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('camera-fallback-gallery'));
     });
-    expect(camMock.pickImages).toHaveBeenCalledWith(6, { source: 'photos' });
+    expect(camMock.pickImages).toHaveBeenCalledWith(6, expect.objectContaining({ source: 'photos', onSelected: expect.any(Function) }));
     await waitFor(() => expect(document.querySelectorAll('.k-composer-files .k-thumb')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('media-picker-sheet')).toBeNull());
   });
 
   it('stops active webcam tracks if Composer unmounts mid-camera', async () => {

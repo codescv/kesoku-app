@@ -37,6 +37,7 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const [sttInterim, setSttInterim] = useState('');
   const [sttSec, setSttSec] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [stagingCount, setStagingCount] = useState(0);
   const online = useStore((s) => s.conn.status === 'online');
   const insert = useStore((s) => s.ui.composerInsert);
   const composerAction = useStore((s) => s.ui.composerAction);
@@ -81,6 +82,9 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   filesRef.current = files;
   const sessionIdRef = useRef<string | null>(sessionId);
   sessionIdRef.current = sessionId;
+  const readOnlyRef = useRef(Boolean(readOnly));
+  readOnlyRef.current = Boolean(readOnly);
+  const sessionScopeRef = useRef(0);
   const sendingRef = useRef(false);
   const lastPickFocusRef = useRef<number>(0);
   const lastInsertRef = useRef<ComposerInsert | null>(null);
@@ -271,6 +275,8 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   useEffect(() => {
     if (prevSessionIdRef.current !== sessionId) {
       prevSessionIdRef.current = sessionId;
+      sessionScopeRef.current += 1;
+      setStagingCount(0);
       stopDictationSilently();
       setPickerOpen(false);
       const st = useStore.getState().ui;
@@ -284,6 +290,14 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
       }
     }
   }, [sessionId]);
+
+  useEffect(() => {
+    if (readOnly) {
+      sessionScopeRef.current += 1;
+      setStagingCount(0);
+      setPickerOpen(false);
+    }
+  }, [readOnly]);
 
   useEffect(() => {
     if (!composerAction || lastActionRef.current === composerAction) return;
@@ -353,7 +367,8 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
   const hasText = text.trim().length > 0;
   const hasFiles = files.length > 0;
   const hasPick = Boolean(activePick && activePick.items.length > 0);
-  const canSend = online && !busy && (hasText || hasFiles || hasPick || hasSttInterim);
+  const staging = stagingCount > 0;
+  const canSend = online && !busy && !staging && (hasText || hasFiles || hasPick || hasSttInterim);
   const rowStateClass = hasText || hasSttInterim ? ' has-text' : hasFiles ? ' has-files' : hasPick ? ' has-pick' : ' is-empty';
 
   const placeholder = activeQuote
@@ -382,36 +397,66 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
     actions.setUi({ composerPick: null });
   }, [busy]);
 
+  const beginStaging = useCallback(() => {
+    const scope = sessionScopeRef.current;
+    setStagingCount((n) => n + 1);
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      if (mountedRef.current && sessionScopeRef.current === scope) {
+        setStagingCount((n) => Math.max(0, n - 1));
+      }
+    };
+  }, []);
+
   const addImageFiles = useCallback(
     async (picked: File[]) => {
-      if (!picked.length) return;
+      if (!picked.length || readOnlyRef.current) return;
+      const startScope = sessionScopeRef.current;
+      const startSessionId = sessionIdRef.current;
       const remaining = Math.max(0, MAX_ATTACHMENTS - filesRef.current.length);
       if (remaining <= 0) {
         actions.toast(t('media.limitReachedToast', { max: MAX_ATTACHMENTS }));
         return;
       }
+      let toastedLimit = false;
       if (picked.length > remaining) {
+        toastedLimit = true;
         actions.toast(t('media.limitReachedToast', { max: MAX_ATTACHMENTS }));
       }
-      const next: StagedPhoto[] = [];
-      for (const f of picked.slice(0, remaining)) {
-        const c = await compressImage(f);
-        if (!mountedRef.current) {
-          next.forEach((item) => URL.revokeObjectURL(item.preview));
-          return;
+      const finishStaging = beginStaging();
+      try {
+        const next: StagedPhoto[] = [];
+        for (const f of picked.slice(0, remaining)) {
+          const c = await compressImage(f);
+          if (
+            !mountedRef.current ||
+            readOnlyRef.current ||
+            sessionScopeRef.current !== startScope ||
+            sessionIdRef.current !== startSessionId
+          ) {
+            next.forEach((item) => URL.revokeObjectURL(item.preview));
+            return;
+          }
+          next.push({ file: c, preview: URL.createObjectURL(c) });
         }
-        next.push({ file: c, preview: URL.createObjectURL(c) });
+        if (!next.length) return;
+        const room = Math.max(0, MAX_ATTACHMENTS - filesRef.current.length);
+        const accepted = next.slice(0, room);
+        const overflow = next.slice(room);
+        for (const extra of overflow) URL.revokeObjectURL(extra.preview);
+        if (overflow.length > 0 && !toastedLimit) {
+          actions.toast(t('media.limitReachedToast', { max: MAX_ATTACHMENTS }));
+        }
+        if (!accepted.length) return;
+        filesRef.current = [...filesRef.current, ...accepted];
+        setFiles((cur) => [...cur, ...accepted]);
+      } finally {
+        finishStaging();
       }
-      if (!next.length) return;
-      const room = Math.max(0, MAX_ATTACHMENTS - filesRef.current.length);
-      const accepted = next.slice(0, room);
-      const overflow = next.slice(room);
-      for (const extra of overflow) URL.revokeObjectURL(extra.preview);
-      if (!accepted.length) return;
-      filesRef.current = [...filesRef.current, ...accepted];
-      setFiles((cur) => [...cur, ...accepted]);
     },
-    [t],
+    [t, beginStaging],
   );
 
   const removeFile = useCallback(
@@ -960,9 +1005,11 @@ export function Composer({ sessionId, modeId, readOnly, roleName }: { sessionId:
         files={files}
         maxFiles={MAX_ATTACHMENTS}
         busy={busy}
+        sessionKey={sessionId}
         onClose={() => setPickerOpen(false)}
         onAddFiles={addImageFiles}
         onRemoveFile={removeFile}
+        onBeginStaging={beginStaging}
       />
     </div>
   );
