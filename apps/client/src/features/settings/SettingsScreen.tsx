@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Device, EngineToClientPayload } from '@kesoku/protocol';
 import {
   ModeIcon,
@@ -41,7 +41,7 @@ import { logout } from '../../lib/auth';
 import { PolicySegmented } from '../memory/PolicySegmented';
 import { MAX_FOREIGN_LANGS, TRANSLATOR_LANGS, isNativeLang, langKey } from '@kesoku/hud';
 import { translatorLangs } from '../../lib/translatorPrefs';
-import { workoutActions } from '../workout/store';
+import { useWorkoutStore, workoutActions } from '../workout/store';
 import { downloadJsonFile, workoutSync } from '../workout/sync';
 import { AgentFeedbackCard } from './AgentFeedbackCard';
 import { ModelSettingsPage } from './ModelSettingsPage';
@@ -157,13 +157,44 @@ export function MemoryPolicyCard() {
   const engineConfig = useStore((s) => s.engineConfig);
   const modes = resolveEnabledModeList(engineConfig, locale);
   const differs = modes.some((m) => policies.policies[m.id] !== policies.defaults[m.id]);
+  const [resetting, setResetting] = useState(false);
+  const resettingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const onResetPolicies = async () => {
+    if (!differs || resettingRef.current) return;
+    resettingRef.current = true;
+    setResetting(true);
+    try {
+      await kesoku.resetPolicies();
+    } catch {
+      actions.toast(tr('policy.saveFailedRollback'), 'error');
+    } finally {
+      resettingRef.current = false;
+      if (mountedRef.current) setResetting(false);
+    }
+  };
+
   return (
     <section className="k-set-card" id="memory-policies">
       <div className="k-set-card-head">
         <h2>
           <UiIcon name="brain" size={20} /> {tr('settings.memoryPolicy')}
         </h2>
-        <button type="button" className="k-btn k-btn-sm k-btn-ghost" disabled={!differs} onClick={() => void kesoku.resetPolicies()}>
+        <button
+          type="button"
+          className="k-btn k-btn-sm k-btn-ghost"
+          disabled={!differs || resetting}
+          aria-busy={resetting || undefined}
+          onClick={() => void onResetPolicies()}
+        >
           {tr('settings.resetDefaults')}
         </button>
       </div>
@@ -173,7 +204,7 @@ export function MemoryPolicyCard() {
             <span className="k-policy-mode">
               <ModeIcon mode={m.id} size={22} /> {m.title}
             </span>
-            <PolicySegmented modeId={m.id} size="sm" />
+            <PolicySegmented modeId={m.id} size="sm" disabled={resetting} />
           </div>
         ))}
       </div>
@@ -196,51 +227,112 @@ function Devices() {
   const tr = useT();
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [revokingIds, setRevokingIds] = useState<ReadonlySet<string>>(() => new Set());
   const me = useStore((s) => s.conn.deviceId);
-  const load = () =>
-    kesoku
-      .rpc<EngineToClientPayload<'device.list.result'>>('device.list', {})
-      .then((r) => setDevices(r.devices))
-      .catch(() => setDevices([]));
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const revokingIdsRef = useRef<Set<string>>(new Set());
+
+  const load = async () => {
+    const seq = ++loadSeqRef.current;
+    try {
+      const r = await kesoku.rpc<EngineToClientPayload<'device.list.result'>>('device.list', {});
+      if (mountedRef.current && loadSeqRef.current === seq) {
+        setDevices(r.devices);
+      }
+    } catch {
+      if (mountedRef.current && loadSeqRef.current === seq) {
+        setDevices((prev) => prev ?? []);
+      }
+    }
+  };
+
   useEffect(() => {
+    mountedRef.current = true;
     void load();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
+
+  const onRevoke = async (deviceId: string) => {
+    if (revokingIdsRef.current.has(deviceId)) return;
+    revokingIdsRef.current.add(deviceId);
+    setRevokingIds(new Set(revokingIdsRef.current));
+    let revoked = false;
+    try {
+      await kesoku.rpc('device.revoke', { device_id: deviceId });
+      revoked = true;
+      actions.toast(tr('settings.revokedToast'));
+      if (mountedRef.current) {
+        setConfirm((prev) => (prev === deviceId ? null : prev));
+        setDevices((prev) =>
+          prev
+            ? prev.map((item) =>
+                item.device_id === deviceId
+                  ? { ...item, revoked_at: item.revoked_at ?? Math.floor(Date.now() / 1000) }
+                  : item,
+              )
+            : prev,
+        );
+      }
+    } catch {
+      if (useStore.getState().auth !== 'needed') {
+        actions.toast(tr('settings.revokeFailedToast'), 'error');
+      }
+    } finally {
+      revokingIdsRef.current.delete(deviceId);
+      if (mountedRef.current) {
+        setRevokingIds(new Set(revokingIdsRef.current));
+      }
+    }
+    if (revoked && mountedRef.current) {
+      await load();
+    }
+  };
+
   return (
     <div className="k-devices">
       {devices === null && <div className="k-empty">{tr('settings.loadingDevices')}</div>}
-      {devices?.map((d) => (
-        <div key={d.device_id} className={'k-device' + (d.revoked_at ? ' is-revoked' : '')}>
-          <span className="k-device-main">
-            <b>
-              <UiIcon name={deviceIcon(d)} size={18} /> {d.name}
-              {(d.current || d.device_id === me) && <span className="k-pill k-pill-sm k-pill-primary">{tr('settings.thisDevice')}</span>}
-            </b>
-            <small>
-              {d.platform ?? ''} · {tr('settings.boundOn', { date: formatLocaleDate(d.created_at * 1000, undefined, locale) })}
-              {d.revoked_at ? tr('settings.revokedTag') : ''}
-            </small>
-          </span>
-          {!d.revoked_at &&
-            (confirm === d.device_id ? (
-              <button
-                type="button"
-                className="k-btn k-btn-sm k-btn-danger"
-                onClick={() =>
-                  void kesoku
-                    .rpc('device.revoke', { device_id: d.device_id })
-                    .then(() => (actions.toast(tr('settings.revokedToast')), setConfirm(null), load()))
-                    .catch(() => actions.toast(tr('settings.revokeFailedToast'), 'error'))
-                }
-              >
-                {tr('settings.confirmRevoke')}
-              </button>
-            ) : (
-              <button type="button" className="k-btn k-btn-sm k-btn-danger-ghost" onClick={() => setConfirm(d.device_id)}>
-                {tr('settings.revoke')}
-              </button>
-            ))}
-        </div>
-      ))}
+      {devices?.map((d) => {
+        const isRevoking = revokingIds.has(d.device_id);
+        return (
+          <div key={d.device_id} className={'k-device' + (d.revoked_at ? ' is-revoked' : '')}>
+            <span className="k-device-main">
+              <b>
+                <UiIcon name={deviceIcon(d)} size={18} /> {d.name}
+                {(d.current || d.device_id === me) && <span className="k-pill k-pill-sm k-pill-primary">{tr('settings.thisDevice')}</span>}
+              </b>
+              <small>
+                {d.platform ?? ''} · {tr('settings.boundOn', { date: formatLocaleDate(d.created_at * 1000, undefined, locale) })}
+                {d.revoked_at ? tr('settings.revokedTag') : ''}
+              </small>
+            </span>
+            {!d.revoked_at &&
+              (confirm === d.device_id || isRevoking ? (
+                <button
+                  type="button"
+                  className="k-btn k-btn-sm k-btn-danger"
+                  data-testid={`device-confirm-revoke-btn-${d.device_id}`}
+                  disabled={isRevoking}
+                  aria-busy={isRevoking || undefined}
+                  onClick={() => void onRevoke(d.device_id)}
+                >
+                  {tr('settings.confirmRevoke')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="k-btn k-btn-sm k-btn-danger-ghost"
+                  data-testid={`device-revoke-btn-${d.device_id}`}
+                  onClick={() => setConfirm(d.device_id)}
+                >
+                  {tr('settings.revoke')}
+                </button>
+              ))}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -351,21 +443,32 @@ export function ImageCacheCard() {
   const [stats, setStats] = useState<MediaCacheStats>({ bytes: 0, count: 0, limitBytes: MAX_MEDIA_CACHE_BYTES });
   const [loaded, setLoaded] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const mountedRef = useRef(true);
+  const loadedRef = useRef(false);
+  const clearingRef = useRef(false);
+  const statsCountRef = useRef(0);
 
   useEffect(() => {
+    mountedRef.current = true;
     let alive = true;
     void getMediaCacheStats()
       .then((next) => {
         if (alive) {
+          statsCountRef.current = next.count;
+          loadedRef.current = true;
           setStats(next);
           setLoaded(true);
         }
       })
       .catch(() => {
-        if (alive) setLoaded(true);
+        if (alive) {
+          loadedRef.current = true;
+          setLoaded(true);
+        }
       });
     return () => {
       alive = false;
+      mountedRef.current = false;
     };
   }, []);
 
@@ -376,15 +479,29 @@ export function ImageCacheCard() {
   });
 
   const onClear = async () => {
-    if (clearing || stats.count === 0) return;
+    if (!loadedRef.current || clearingRef.current || statsCountRef.current === 0) return;
+    clearingRef.current = true;
     setClearing(true);
     try {
-      await clearMediaCache();
-      const next = await getMediaCacheStats().catch(() => ({ bytes: 0, count: 0, limitBytes: stats.limitBytes }));
-      setStats(next);
+      await clearMediaCache({ throwOnError: true });
+      const next = await getMediaCacheStats({ throwOnError: true }).catch(() => ({
+        bytes: 0,
+        count: 0,
+        limitBytes: stats.limitBytes,
+      }));
+      statsCountRef.current = next.count;
+      if (mountedRef.current) setStats(next);
       actions.toast(tr('settings.imageCacheCleared'));
+    } catch {
+      const next = await getMediaCacheStats({ throwOnError: true }).catch(() => null);
+      if (mountedRef.current && next) {
+        statsCountRef.current = next.count;
+        setStats(next);
+      }
+      actions.toast(tr('settings.imageCacheClearFailed'), 'error');
     } finally {
-      setClearing(false);
+      clearingRef.current = false;
+      if (mountedRef.current) setClearing(false);
     }
   };
 
@@ -402,6 +519,7 @@ export function ImageCacheCard() {
           className="k-btn k-btn-sm k-btn-ghost"
           data-testid="clear-media-cache-btn"
           disabled={!loaded || stats.count === 0 || clearing}
+          aria-busy={clearing || undefined}
           onClick={() => void onClear()}
         >
           <UiIcon name="trash" size={15} /> {clearing ? tr('settings.clearingImageCache') : tr('settings.clearImageCache')}
@@ -432,10 +550,14 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const [showConn, setShowConn] = useState(false);
   const [pairHelp, setPairHelp] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [preparingLogout, setPreparingLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [dirtyWorkoutCount, setDirtyWorkoutCount] = useState(0);
   const [syncingBeforeLogout, setSyncingBeforeLogout] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [installingApk, setInstallingApk] = useState(false);
   const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
   const [downloadedApk, setDownloadedApk] = useState<{
     version: string;
@@ -446,6 +568,21 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [otaStatus, setOtaStatus] = useState<OtaStatus | null>(null);
   const isAndroid = getPlatform() === 'android';
+  const mountedRef = useRef(true);
+  const logoutConfirmSeqRef = useRef(0);
+  const preparingLogoutRef = useRef(false);
+  const loggingOutRef = useRef(false);
+  const syncingBeforeLogoutRef = useRef(false);
+  const exportingBackupRef = useRef(false);
+  const updateBusyRef = useRef(false);
+  const installingApkRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isNative()) return;
@@ -488,106 +625,209 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     };
   }, [isAndroid, tr]);
 
+  const onStartLogout = async () => {
+    if (preparingLogoutRef.current || loggingOutRef.current) return;
+    const seq = ++logoutConfirmSeqRef.current;
+    preparingLogoutRef.current = true;
+    setPreparingLogout(true);
+    try {
+      const dirty = await workoutSync.countAllDirtyDocs().catch(() => 0);
+      if (!mountedRef.current || loggingOutRef.current || logoutConfirmSeqRef.current !== seq) return;
+      setDirtyWorkoutCount(dirty);
+      setConfirmLogout(true);
+    } finally {
+      preparingLogoutRef.current = false;
+      if (mountedRef.current) setPreparingLogout(false);
+    }
+  };
+
+  const onCancelLogout = () => {
+    if (loggingOutRef.current) return;
+    logoutConfirmSeqRef.current += 1;
+    setConfirmLogout(false);
+    setDirtyWorkoutCount(0);
+  };
+
+  const onSyncBeforeLogout = async () => {
+    if (syncingBeforeLogoutRef.current || loggingOutRef.current) return;
+    const seq = logoutConfirmSeqRef.current;
+    syncingBeforeLogoutRef.current = true;
+    setSyncingBeforeLogout(true);
+    try {
+      await workoutSync.probeAndSync();
+      const rem = await workoutSync.countAllDirtyDocs();
+      if (!mountedRef.current || loggingOutRef.current || logoutConfirmSeqRef.current !== seq) return;
+      setDirtyWorkoutCount(rem);
+      const st = useWorkoutStore.getState().syncStatus;
+      if (st === 'error' || st === 'offline' || st === 'corrupt') {
+        actions.toast(tr('settings.logoutSyncFailed'), 'error');
+      }
+    } catch {
+      if (mountedRef.current && !loggingOutRef.current && logoutConfirmSeqRef.current === seq) {
+        actions.toast(tr('settings.logoutSyncFailed'), 'error');
+      }
+    } finally {
+      syncingBeforeLogoutRef.current = false;
+      if (mountedRef.current) setSyncingBeforeLogout(false);
+    }
+  };
+
+  const onExportBackupBeforeLogout = async () => {
+    if (exportingBackupRef.current || loggingOutRef.current) return;
+    const seq = logoutConfirmSeqRef.current;
+    exportingBackupRef.current = true;
+    setExportingBackup(true);
+    try {
+      const json = await workoutSync.exportBackupJson(undefined, { throwOnError: true });
+      if (!mountedRef.current || loggingOutRef.current || logoutConfirmSeqRef.current !== seq) return;
+      downloadJsonFile(json, `kesoku-workouts-backup-${new Date().toISOString().slice(0, 10)}.json`);
+    } catch {
+      if (mountedRef.current && !loggingOutRef.current && logoutConfirmSeqRef.current === seq) {
+        actions.toast(tr('settings.logoutExportFailed'), 'error');
+      }
+    } finally {
+      exportingBackupRef.current = false;
+      if (mountedRef.current) setExportingBackup(false);
+    }
+  };
+
+  const onConfirmLogout = async () => {
+    if (loggingOutRef.current) return;
+    logoutConfirmSeqRef.current += 1;
+    loggingOutRef.current = true;
+    setLoggingOut(true);
+    try {
+      await logout();
+      kesoku.stop();
+      workoutActions.reset();
+      actions.reset();
+      useStore.setState({ auth: 'needed' });
+    } catch {
+      actions.toast(tr('settings.logoutFailed'), 'error');
+    } finally {
+      loggingOutRef.current = false;
+      if (mountedRef.current) setLoggingOut(false);
+    }
+  };
+
   const onCheckUpdate = async () => {
-    if (checkingUpdate || downloadingUpdate) return;
+    if (updateBusyRef.current || installingApkRef.current) return;
+    updateBusyRef.current = true;
     setCheckingUpdate(true);
     setUpdateStatus(null);
     // Compare GitHub APK release against the installed native APK version (not the OTA web bundle
     // version) so a newer native binary with bridge updates is never hidden by a Web OTA bundle.
     const installedApkVersion = otaStatus?.bundledVersion || APP_VERSION;
-    let res: Awaited<ReturnType<typeof checkAndroidUpdate>>;
+    let progressHandle: { remove: () => Promise<void> } | null = null;
     try {
-      res = await checkAndroidUpdate(installedApkVersion);
-    } catch {
+      let res: Awaited<ReturnType<typeof checkAndroidUpdate>>;
+      try {
+        res = await checkAndroidUpdate(installedApkVersion);
+      } catch {
+        const msg = tr('settings.checkUpdateFailed');
+        if (mountedRef.current) {
+          setCheckingUpdate(false);
+          setUpdateStatus(msg);
+        }
+        actions.toast(msg, 'error');
+        return;
+      }
+      if (!mountedRef.current) return;
       setCheckingUpdate(false);
-      const msg = tr('settings.checkUpdateFailed');
-      setUpdateStatus(msg);
-      actions.toast(msg, 'error');
-      return;
-    }
-    setCheckingUpdate(false);
 
-    if (!res.hasUpdate) {
-      setDownloadedApk(null);
-      setDownloadPercent(null);
-      const msg = tr('settings.alreadyLatest', { version: installedApkVersion });
-      setUpdateStatus(msg);
-      actions.toast(msg);
-      return;
-    }
-
-    if (!res.apkUrl) {
-      setDownloadedApk(null);
-      setDownloadPercent(null);
-      if (typeof window !== 'undefined') {
-        window.open(res.releaseUrl, '_blank', 'noopener,noreferrer');
-      }
-      const msg = tr('settings.releaseNoApkOpened', { version: res.latestVersion });
-      setUpdateStatus(msg);
-      actions.toast(msg);
-      return;
-    }
-
-    setDownloadingUpdate(true);
-    setDownloadPercent(0);
-    setDownloadedApk(null);
-    setUpdateStatus(tr('settings.downloadingVersion', { version: res.latestVersion }));
-    actions.toast(tr('settings.foundNewVersion', { version: res.latestVersion }));
-
-    const progressHandle = await onApkDownloadProgress((ev) => {
-      const pct = typeof ev.percent === 'number' && ev.percent >= 0 ? Math.min(100, Math.round(ev.percent)) : -1;
-      setDownloadPercent(pct >= 0 ? pct : null);
-      setUpdateStatus(
-        pct >= 0
-          ? tr('settings.downloadingVersionPercent', { version: res.latestVersion, pct })
-          : tr('settings.downloadingVersion', { version: res.latestVersion }),
-      );
-    });
-
-    try {
-      const installRes = await downloadAndInstallApk({
-        url: res.apkUrl,
-        version: res.latestVersion,
-        ...(res.apkSizeBytes !== undefined ? { expectedSize: res.apkSizeBytes } : {}),
-        ...(res.apkName ? { apkName: res.apkName } : {}),
-        ...(res.sha256SumsUrl ? { sha256SumsUrl: res.sha256SumsUrl } : {}),
-      });
-      const needsPermission = Boolean(installRes.needsPermission);
-      const pendingResume = Boolean(installRes.pendingResume);
-      const installerLaunched = Boolean(installRes.installerLaunched) && !needsPermission && !pendingResume;
-      setDownloadPercent(100);
-      setDownloadedApk({
-        version: res.latestVersion,
-        filePath: installRes.filePath,
-        needsPermission,
-        pendingResume,
-      });
-      if (needsPermission) {
-        const msg = tr('settings.installPermissionNeeded');
+      if (!res.hasUpdate) {
+        setDownloadedApk(null);
+        setDownloadPercent(null);
+        const msg = tr('settings.alreadyLatest', { version: installedApkVersion });
         setUpdateStatus(msg);
         actions.toast(msg);
-      } else if (installerLaunched) {
-        const msg = tr('settings.downloadedLaunching', { version: res.latestVersion });
+        return;
+      }
+
+      if (!res.apkUrl) {
+        setDownloadedApk(null);
+        setDownloadPercent(null);
+        if (typeof window !== 'undefined') {
+          window.open(res.releaseUrl, '_blank', 'noopener,noreferrer');
+        }
+        const msg = tr('settings.releaseNoApkOpened', { version: res.latestVersion });
         setUpdateStatus(msg);
         actions.toast(msg);
-      } else {
-        const msg = tr('settings.downloadedPendingResume', { version: res.latestVersion });
-        setUpdateStatus(msg);
+        return;
       }
-    } catch {
-      setDownloadPercent(null);
-      setUpdateStatus(tr('settings.downloadFailedRetry', { version: res.latestVersion }));
-      actions.toast(tr('settings.downloadFailedToast', { version: res.latestVersion }), 'error');
+
+      setDownloadingUpdate(true);
+      setDownloadPercent(0);
+      setDownloadedApk(null);
+      setUpdateStatus(tr('settings.downloadingVersion', { version: res.latestVersion }));
+      actions.toast(tr('settings.foundNewVersion', { version: res.latestVersion }));
+
+      try {
+        progressHandle = await onApkDownloadProgress((ev) => {
+          if (!mountedRef.current) return;
+          const pct = typeof ev.percent === 'number' && ev.percent >= 0 ? Math.min(100, Math.round(ev.percent)) : -1;
+          setDownloadPercent(pct >= 0 ? pct : null);
+          setUpdateStatus(
+            pct >= 0
+              ? tr('settings.downloadingVersionPercent', { version: res.latestVersion, pct })
+              : tr('settings.downloadingVersion', { version: res.latestVersion }),
+          );
+        });
+        if (!mountedRef.current) return;
+        const installRes = await downloadAndInstallApk({
+          url: res.apkUrl,
+          version: res.latestVersion,
+          ...(res.apkSizeBytes !== undefined ? { expectedSize: res.apkSizeBytes } : {}),
+          ...(res.apkName ? { apkName: res.apkName } : {}),
+          ...(res.sha256SumsUrl ? { sha256SumsUrl: res.sha256SumsUrl } : {}),
+        });
+        if (!mountedRef.current) return;
+        const needsPermission = Boolean(installRes.needsPermission);
+        const pendingResume = Boolean(installRes.pendingResume);
+        const installerLaunched = Boolean(installRes.installerLaunched) && !needsPermission && !pendingResume;
+        setDownloadPercent(100);
+        setDownloadedApk({
+          version: res.latestVersion,
+          filePath: installRes.filePath,
+          needsPermission,
+          pendingResume,
+        });
+        if (needsPermission) {
+          const msg = tr('settings.installPermissionNeeded');
+          setUpdateStatus(msg);
+          actions.toast(msg);
+        } else if (installerLaunched) {
+          const msg = tr('settings.downloadedLaunching', { version: res.latestVersion });
+          setUpdateStatus(msg);
+          actions.toast(msg);
+        } else {
+          const msg = tr('settings.downloadedPendingResume', { version: res.latestVersion });
+          setUpdateStatus(msg);
+        }
+      } catch {
+        if (mountedRef.current) {
+          setDownloadPercent(null);
+          setUpdateStatus(tr('settings.downloadFailedRetry', { version: res.latestVersion }));
+        }
+        actions.toast(tr('settings.downloadFailedToast', { version: res.latestVersion }), 'error');
+      }
     } finally {
-      await progressHandle.remove().catch(() => {});
-      setDownloadingUpdate(false);
+      if (progressHandle) await progressHandle.remove().catch(() => {});
+      updateBusyRef.current = false;
+      if (mountedRef.current) {
+        setCheckingUpdate(false);
+        setDownloadingUpdate(false);
+      }
     }
   };
 
   const onInstallCachedApk = async () => {
-    if (!downloadedApk || downloadingUpdate) return;
+    if (!downloadedApk || updateBusyRef.current || installingApkRef.current) return;
+    installingApkRef.current = true;
+    setInstallingApk(true);
     try {
       const res = await installApkFile({ filePath: downloadedApk.filePath });
+      if (!mountedRef.current) return;
       const needsPermission = Boolean(res.needsPermission);
       const pendingResume = Boolean(res.pendingResume);
       const installerLaunched = Boolean(res.installerLaunched) && !needsPermission && !pendingResume;
@@ -603,8 +843,11 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
       }
     } catch {
       const msg = tr('settings.launchInstallFailed');
-      setUpdateStatus(msg);
+      if (mountedRef.current) setUpdateStatus(msg);
       actions.toast(msg, 'error');
+    } finally {
+      installingApkRef.current = false;
+      if (mountedRef.current) setInstallingApk(false);
     }
   };
 
@@ -724,18 +967,10 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
                     <button
                       type="button"
                       className="k-btn k-btn-primary k-btn-sm"
-                      disabled={syncingBeforeLogout}
+                      disabled={syncingBeforeLogout || loggingOut}
+                      aria-busy={syncingBeforeLogout || undefined}
                       data-testid="logout-sync-now-btn"
-                      onClick={async () => {
-                        setSyncingBeforeLogout(true);
-                        try {
-                          await workoutSync.probeAndSync();
-                          const rem = await workoutSync.countAllDirtyDocs();
-                          setDirtyWorkoutCount(rem);
-                        } finally {
-                          setSyncingBeforeLogout(false);
-                        }
-                      }}
+                      onClick={() => void onSyncBeforeLogout()}
                     >
                       {tr('settings.logoutSyncNow')}
                     </button>
@@ -743,35 +978,28 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
                   <button
                     type="button"
                     className="k-btn k-btn-ghost k-btn-sm"
+                    disabled={exportingBackup || loggingOut}
+                    aria-busy={exportingBackup || undefined}
                     data-testid="logout-export-backup-btn"
-                    onClick={async () => {
-                      const json = await workoutSync.exportBackupJson();
-                      downloadJsonFile(json, `kesoku-workouts-backup-${new Date().toISOString().slice(0, 10)}.json`);
-                    }}
+                    onClick={() => void onExportBackupBeforeLogout()}
                   >
                     {tr('settings.logoutExportBackup')}
                   </button>
                   <button
                     type="button"
                     className="k-btn k-btn-danger k-btn-sm"
+                    disabled={loggingOut}
+                    aria-busy={loggingOut || undefined}
                     data-testid="logout-proceed-anyway-btn"
-                    onClick={async () => {
-                      await logout();
-                      kesoku.stop();
-                      workoutActions.reset();
-                      actions.reset();
-                      useStore.setState({ auth: 'needed' });
-                    }}
+                    onClick={() => void onConfirmLogout()}
                   >
                     {tr('settings.logoutProceedAnyway')}
                   </button>
                   <button
                     type="button"
                     className="k-btn k-btn-ghost k-btn-sm"
-                    onClick={() => {
-                      setConfirmLogout(false);
-                      setDirtyWorkoutCount(0);
-                    }}
+                    disabled={loggingOut}
+                    onClick={onCancelLogout}
                   >
                     {tr('common.cancel')}
                   </button>
@@ -781,13 +1009,10 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 className="k-btn k-btn-danger k-btn-block"
-                onClick={async () => {
-                  await logout();
-                  kesoku.stop();
-                  workoutActions.reset();
-                  actions.reset();
-                  useStore.setState({ auth: 'needed' });
-                }}
+                data-testid="settings-confirm-logout-btn"
+                disabled={loggingOut}
+                aria-busy={loggingOut || undefined}
+                onClick={() => void onConfirmLogout()}
               >
                 {tr('settings.confirmLogout')}
               </button>
@@ -797,11 +1022,9 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
               type="button"
               className="k-btn k-btn-danger-ghost k-btn-block"
               data-testid="settings-logout-btn"
-              onClick={async () => {
-                const dirty = await workoutSync.countAllDirtyDocs().catch(() => 0);
-                setDirtyWorkoutCount(dirty);
-                setConfirmLogout(true);
-              }}
+              disabled={preparingLogout || loggingOut}
+              aria-busy={preparingLogout || loggingOut || undefined}
+              onClick={() => void onStartLogout()}
             >
               {tr('settings.logout')}
             </button>
@@ -958,7 +1181,8 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
                 type="button"
                 className="k-btn k-btn-ghost k-check-update-btn"
                 data-testid="check-update-btn"
-                disabled={checkingUpdate || downloadingUpdate}
+                disabled={checkingUpdate || downloadingUpdate || installingApk}
+                aria-busy={checkingUpdate || downloadingUpdate || undefined}
                 onClick={() => void onCheckUpdate()}
               >
                 <UiIcon name="refresh" size={18} />
@@ -985,6 +1209,8 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
                   type="button"
                   className="k-btn k-btn-primary k-check-update-btn"
                   data-testid="install-update-btn"
+                  disabled={installingApk || checkingUpdate || downloadingUpdate}
+                  aria-busy={installingApk || undefined}
                   onClick={() => void onInstallCachedApk()}
                 >
                   {downloadedApk.needsPermission

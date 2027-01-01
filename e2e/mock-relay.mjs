@@ -46,6 +46,9 @@ const rpcStats = {
   workspaceWrite: 0,
   workspaceMkdir: 0,
   workspaceDelete: 0,
+  deviceRevoke: 0,
+  llmDefaultsSet: 0,
+  authLogout: 0,
 };
 
 function resetRpcStats() {
@@ -65,6 +68,9 @@ function resetRpcStats() {
   rpcStats.workspaceWrite = 0;
   rpcStats.workspaceMkdir = 0;
   rpcStats.workspaceDelete = 0;
+  rpcStats.deviceRevoke = 0;
+  rpcStats.llmDefaultsSet = 0;
+  rpcStats.authLogout = 0;
 }
 
 function makeId(prefix = 'evt') {
@@ -597,7 +603,30 @@ function createInitialFixtureState() {
     },
     policies: { ...defaultPolicies },
     defaultPolicies,
+    devices: [
+      {
+        device_id: 'dev-e2e-1',
+        name: 'E2E Browser',
+        platform: 'web',
+        kind: 'pair',
+        current: true,
+        created_at: BASE_TS,
+      },
+      {
+        device_id: 'dev-e2e-2',
+        name: 'Backup Phone',
+        platform: 'android',
+        kind: 'pair',
+        current: false,
+        created_at: BASE_TS - 86400,
+      },
+    ],
     defaultLlm: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true },
+    configDefaultLlm: { llm: 'gemini', model_name: 'gemini-4-neon', thinking_level: 'low', stream: true },
+    lexicalModel: 'gemini-3.5-flash-lite',
+    configLexicalModel: 'gemini-3.5-flash-lite',
+    modeDefaultLlms: {},
+    configModeDefaultLlms: {},
   };
 }
 
@@ -1111,24 +1140,62 @@ function handleWsConnection(socket, req) {
         reply(msg, 'mode.defaults.get.result', {
           defaults: {},
           default_llm: state.defaultLlm,
-          mode_default_llms: {},
-          lexical_model: 'gemini-3.5-flash-lite',
+          mode_default_llms: { ...state.modeDefaultLlms },
+          lexical_model: state.lexicalModel,
+          config_default_llm: state.configDefaultLlm,
+          config_lexical_model: state.configLexicalModel,
+          config_mode_default_llms: { ...state.configModeDefaultLlms },
         });
         return;
+      case 'llm.defaults.set': {
+        rpcStats.llmDefaultsSet += 1;
+        setTimeout(() => {
+          if (p.reset) {
+            state.defaultLlm = { ...state.configDefaultLlm };
+            state.lexicalModel = state.configLexicalModel;
+            state.modeDefaultLlms = { ...state.configModeDefaultLlms };
+          } else {
+            if (p.default_llm && typeof p.default_llm === 'object') {
+              state.defaultLlm = { ...p.default_llm };
+            }
+            if (typeof p.lexical_model === 'string') {
+              state.lexicalModel = p.lexical_model;
+            }
+            if (p.mode_default_llms && typeof p.mode_default_llms === 'object') {
+              for (const [k, v] of Object.entries(p.mode_default_llms)) {
+                if (v === null) delete state.modeDefaultLlms[k];
+                else state.modeDefaultLlms[k] = { ...v };
+              }
+            }
+          }
+          reply(msg, 'llm.defaults.set.result', {
+            default_llm: state.defaultLlm,
+            lexical_model: state.lexicalModel,
+            mode_default_llms: { ...state.modeDefaultLlms },
+            config_default_llm: state.configDefaultLlm,
+            config_lexical_model: state.configLexicalModel,
+            config_mode_default_llms: { ...state.configModeDefaultLlms },
+          });
+        }, 60);
+        return;
+      }
       case 'device.list':
         reply(msg, 'device.list.result', {
-          devices: [
-            {
-              device_id: 'dev-e2e-1',
-              name: 'E2E Browser',
-              platform: 'web',
-              kind: 'pair',
-              current: true,
-              created_at: BASE_TS,
-            },
-          ],
+          devices: state.devices.map((d) => ({ ...d })),
         });
         return;
+      case 'device.revoke': {
+        rpcStats.deviceRevoke += 1;
+        const targetId = String(p.device_id ?? '');
+        setTimeout(() => {
+          const target = state.devices.find((d) => d.device_id === targetId);
+          if (target && !target.revoked_at) {
+            target.revoked_at = Math.floor(Date.now() / 1000);
+          }
+          reply(msg, 'device.revoke.result', { ok: true, device_id: targetId });
+        }, 60);
+        return;
+      }
       case 'media.hydrate':
         reply(msg, 'media.ready', {
           ref: p.ref,
@@ -1425,11 +1492,15 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === '/auth/logout' && req.method === 'POST') {
-    res.writeHead(200, {
-      'Content-Type': 'application/json',
-      'Set-Cookie': 'kesoku_e2e_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax',
-    });
-    res.end(JSON.stringify({ ok: true }));
+    rpcStats.authLogout += 1;
+    setTimeout(() => {
+      if (res.writableEnded || res.destroyed) return;
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': 'kesoku_e2e_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax',
+      });
+      res.end(JSON.stringify({ ok: true }));
+    }, 60);
     return;
   }
 

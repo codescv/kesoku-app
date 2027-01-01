@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LlmOverride, ModelCatalogEntry, ThinkingLevel } from '@kesoku/protocol';
 import { ModeIcon, Segmented, UiIcon, useLocale, useT } from '@kesoku/ui';
 import { thinkingLevelLabel } from '../../app/TopBar';
@@ -53,6 +53,15 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
   const configLexicalModel = useStore((s) => s.configLexicalModel);
   const configModeDefaultLlms = useStore((s) => s.configModeDefaultLlms);
   const [saving, setSaving] = useState(false);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const catalog = useMemo(() => resolveModelCatalog(engineConfig), [engineConfig]);
   const modes = useMemo(() => resolveEnabledModeList(engineConfig, locale), [engineConfig, locale]);
@@ -123,7 +132,9 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
     patch: Parameters<typeof kesoku.setLlmDefaults>[0],
     toastKey: 'settings.modelSaved' | 'settings.modelResetDone' = 'settings.modelSaved',
   ) => {
-    if (!canEdit || saving) return;
+    const liveConn = useStore.getState().conn;
+    if (liveConn.status !== 'online' || !liveConn.engineOnline || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       await kesoku.setLlmDefaults(patch);
@@ -131,11 +142,13 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
     } catch {
       actions.toast(tr('settings.modelSaveFailed'), 'error');
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   };
 
   const onDefaultModelChange = (modelName: string) => {
+    if (modelName === (currentDefault.model_name ?? '')) return;
     const entry = findCatalogEntry(modelName, catalog);
     const nextThinking = clampThinkingLevel(currentDefault.thinking_level, entry);
     void runSave({
@@ -149,6 +162,7 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
   };
 
   const onDefaultThinkingChange = (level: ThinkingLevel) => {
+    if (level === currentDefault.thinking_level) return;
     const modelName = currentDefault.model_name ?? defaultSelectOptions[0]?.model_name ?? 'gemini-4-hydrogen';
     const entry = findCatalogEntry(modelName, catalog);
     void runSave({
@@ -162,16 +176,18 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
   };
 
   const onLexicalModelChange = (modelName: string) => {
+    if (modelName === effectiveLexical) return;
     void runSave({ lexical_model: modelName });
   };
 
   const onModeModelChange = (modeId: string, modelName: string) => {
+    const existing = modeDefaultLlms[modeId];
+    if (modelName === (existing?.model_name ?? '')) return;
     if (!modelName) {
       void runSave({ mode_default_llms: { [modeId]: null } });
       return;
     }
     const entry = findCatalogEntry(modelName, catalog);
-    const existing = modeDefaultLlms[modeId];
     const nextThinking = clampThinkingLevel(existing?.thinking_level ?? currentDefault.thinking_level, entry);
     void runSave({
       mode_default_llms: {
@@ -188,6 +204,7 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
   const onModeThinkingChange = (modeId: string, level: ThinkingLevel) => {
     const existing = modeDefaultLlms[modeId];
     if (!existing?.model_name) return;
+    if (level === existing.thinking_level) return;
     const entry = findCatalogEntry(existing.model_name, catalog);
     void runSave({
       mode_default_llms: {
@@ -219,7 +236,11 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
           className="k-btn k-btn-sm k-btn-ghost k-screen-head-end"
           data-testid="model-settings-reset-btn"
           disabled={!canEdit || saving || !differsFromFactory}
-          onClick={() => void runSave({ reset: true }, 'settings.modelResetDone')}
+          aria-busy={saving || undefined}
+          onClick={() => {
+            if (!differsFromFactory) return;
+            void runSave({ reset: true }, 'settings.modelResetDone');
+          }}
         >
           {tr('settings.resetDefaults')}
         </button>
@@ -242,6 +263,7 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
                 aria-label={tr('settings.defaultModel')}
                 data-testid="settings-default-model-select"
                 disabled={!canEdit || saving}
+                aria-busy={saving || undefined}
                 value={currentDefault.model_name ?? ''}
                 onChange={(e) => onDefaultModelChange(e.target.value)}
               >
@@ -254,7 +276,7 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
               <UiIcon name="chevron-down" size={15} className="k-select-caret" />
             </span>
           </label>
-          <div className="k-kv k-kv-stack" data-testid="settings-default-model-thinking">
+          <div className="k-kv k-kv-stack" data-testid="settings-default-model-thinking" aria-busy={saving || undefined}>
             <span>{tr('settings.thinkingLevel')}</span>
             <Segmented<ThinkingLevel>
               ariaLabel={tr('settings.thinkingLevel')}
@@ -279,6 +301,7 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
                 aria-label={tr('settings.lexicalFastModel')}
                 data-testid="settings-lexical-model-select"
                 disabled={!canEdit || saving}
+                aria-busy={saving || undefined}
                 value={effectiveLexical}
                 onChange={(e) => onLexicalModelChange(e.target.value)}
               >
@@ -330,6 +353,7 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
                         aria-label={m.title}
                         data-testid={`mode-model-select-${m.id}`}
                         disabled={!canEdit || saving}
+                        aria-busy={saving || undefined}
                         value={modeModelName}
                         onChange={(e) => onModeModelChange(m.id, e.target.value)}
                       >
@@ -344,7 +368,7 @@ export function ModelSettingsPage({ onBack }: { onBack: () => void }) {
                     </span>
                   </div>
                   {modeModelName && (
-                    <div className="k-mode-model-think" data-testid={`mode-model-thinking-${m.id}`}>
+                    <div className="k-mode-model-think" data-testid={`mode-model-thinking-${m.id}`} aria-busy={saving || undefined}>
                       <Segmented<ThinkingLevel>
                         ariaLabel={`${m.title} ${tr('settings.thinkingLevel')}`}
                         size="sm"

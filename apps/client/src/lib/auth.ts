@@ -194,6 +194,7 @@ export function resetAuthCaches(): void {
   cachedAuthBase = '';
   firebasePromise = null;
   warmFirebase = null;
+  logoutInFlight = null;
 }
 
 /** Load the Firebase SDK once and reuse the named app (never `app/duplicate-app` on retry). */
@@ -265,27 +266,36 @@ export async function googleLogin(preloadedCfg?: AuthConfig): Promise<AuthInfo> 
   return { device_id: data.device_id, kind: 'google', email };
 }
 
-export async function logout(): Promise<void> {
-  const host = getHostBridge();
-  if (host?.logout) {
-    try {
-      await host.logout();
-    } catch {
-      /* offline: still clear locally */
+let logoutInFlight: Promise<void> | null = null;
+
+export function logout(): Promise<void> {
+  if (logoutInFlight) return logoutInFlight;
+  const req = (async () => {
+    const host = getHostBridge();
+    if (host?.logout) {
+      try {
+        await host.logout();
+      } catch {
+        /* offline: still clear locally */
+      }
+    } else {
+      try {
+        await postJson('/auth/logout', {});
+      } catch {
+        /* offline: still clear locally */
+      }
     }
-  } else {
-    try {
-      await postJson('/auth/logout', {});
-    } catch {
-      /* offline: still clear locally */
-    }
-  }
-  if (isNative()) await secureStore.remove(TOKEN_KEY);
-  await db.kv.delete('auth');
-  clearLexicalCache();
-  clearSessionScrolls({ persist: true });
-  clearDiaryDrafts();
-  await clearMediaCache().catch(() => {});
+    if (isNative()) await secureStore.remove(TOKEN_KEY);
+    await db.kv.delete('auth');
+    clearLexicalCache();
+    clearSessionScrolls({ persist: true });
+    clearDiaryDrafts();
+    await clearMediaCache().catch(() => {});
+  })().finally(() => {
+    if (logoutInFlight === req) logoutInFlight = null;
+  });
+  logoutInFlight = req;
+  return req;
 }
 
 export async function hasCredentials(): Promise<boolean> {

@@ -214,4 +214,86 @@ test.describe('Settings, Theme, i18n & Auth/Connection Diagnostics', () => {
       await context.close();
     }
   });
+
+  test('@settings-theme-and-auth enforces single-flight locks on device revoke, thinking segmented, and logout confirm', async ({
+    browser,
+    request,
+  }) => {
+    const relayBase = (process.env.KESOKU_RELAY_DEV || 'http://127.0.0.1:4178').replace(/\/$/, '');
+    await request.post(`${relayBase}/e2e/stats/reset`);
+
+    const { context, page, errors } = await openKesokuPage(browser, {
+      viewport: 'desktop',
+      colorScheme: 'light',
+    });
+
+    try {
+      await page.getByTestId('sidebar-settings-btn').click();
+      await expect(page.locator('.k-settings')).toBeVisible();
+      await assertNoHorizontalOverflow(page, 'settings-locks-light');
+
+      // 1. Paired device confirm revoke: true same-frame double-click fires strictly 1 RPC & disables button
+      const revokeTrigger = page.getByTestId('device-revoke-btn-dev-e2e-2');
+      await expect(revokeTrigger).toBeVisible();
+      await revokeTrigger.click();
+      const confirmRevokeBtn = page.getByTestId('device-confirm-revoke-btn-dev-e2e-2');
+      await expect(confirmRevokeBtn).toBeVisible();
+      await confirmRevokeBtn.evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(confirmRevokeBtn).toHaveCount(0);
+      await expect(page.locator('.k-device.is-revoked')).toHaveCount(1);
+      await expect(page.locator('.k-toast.is-error')).toHaveCount(0);
+
+      // 2. Model settings thinking segmented: same-frame double-click & cross-segment click fire strictly 1 RPC
+      await page.getByTestId('settings-open-models').click();
+      await expect(page.getByTestId('settings-models-subpage')).toBeVisible();
+      const thinkingGroup = page.getByTestId('settings-default-model-thinking');
+      const thinkingRadios = thinkingGroup.locator('[role="radio"]');
+      await expect(thinkingRadios).toHaveCount(3);
+      // Initial thinking level is 'low' (index 0); click 'high' (index 2) twice + 'medium' (index 1) in same frame
+      await thinkingGroup.evaluate((el: HTMLElement) => {
+        const radios = el.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+        radios[2]?.click();
+        radios[2]?.click();
+        radios[1]?.click();
+      });
+      await expect(thinkingRadios.nth(2)).toHaveAttribute('aria-checked', 'true');
+      await expect(thinkingGroup).not.toHaveAttribute('aria-busy', 'true');
+
+      // Re-clicking the already-selected thinking level ('high') is a no-op
+      await thinkingRadios.nth(2).click();
+      await page.waitForTimeout(100);
+      await assertNoHorizontalOverflow(page, 'model-settings-locks-light');
+
+      const midStats = await (await request.get(`${relayBase}/e2e/stats`)).json();
+      expect(midStats.deviceRevoke).toBe(1);
+      expect(midStats.llmDefaultsSet).toBe(1);
+
+      // 3. Confirm logout: true same-frame double-click fires strictly 1 /auth/logout and enters AuthScreen
+      await page.getByTestId('settings-subpage-back').click();
+      await expect(page.getByTestId('settings-models-subpage')).toHaveCount(0);
+      await expect(page.getByTestId('settings-logout-btn')).toBeVisible();
+      await page.getByTestId('settings-logout-btn').click();
+      const confirmLogoutBtn = page.getByTestId('settings-confirm-logout-btn');
+      await expect(confirmLogoutBtn).toBeVisible();
+      await confirmLogoutBtn.evaluate((btn: HTMLButtonElement) => {
+        btn.click();
+        btn.click();
+      });
+      await expect(page.locator('.k-auth')).toBeVisible();
+      await page.waitForTimeout(100);
+
+      const finalStats = await (await request.get(`${relayBase}/e2e/stats`)).json();
+      expect(finalStats.deviceRevoke).toBe(1);
+      expect(finalStats.llmDefaultsSet).toBe(1);
+      expect(finalStats.authLogout).toBe(1);
+
+      await assertNoHorizontalOverflow(page, 'post-logout-auth-light');
+      errors.assertZeroErrors('settings-action-locks');
+    } finally {
+      await context.close();
+    }
+  });
 });

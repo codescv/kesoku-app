@@ -43,7 +43,7 @@ import { fallbackRoleId } from '../features/persona/model';
 import { workoutSync } from '../features/workout/sync';
 
 const SEQ_TYPES = new Set<string>(SEQ_EVENT_TYPES);
-export const APP_VERSION = '0.1.106';
+export const APP_VERSION = '0.1.107';
 
 type Payload = Record<string, unknown>;
 
@@ -54,6 +54,8 @@ const gapBuffer = new Map<string, Envelope[]>();
 const inFlightProposals = new Map<string, Promise<void>>();
 const inFlightShopMutations = new Map<string, Promise<EngineToClientPayload<'shop.action.result'>>>();
 const inFlightRulesMutations = new Map<string, Promise<EngineToClientPayload<'rules.update.result'>>>();
+let llmDefaultsSeq = 0;
+let llmDefaultsInFlight: Promise<unknown> | null = null;
 let socket: KesokuSocket | null = null;
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -681,24 +683,36 @@ export const kesoku = {
     return defaults;
   },
 
-  async setLlmDefaults(patch: {
+  setLlmDefaults(patch: {
     reset?: boolean;
     default_llm?: LlmOverride | null;
     lexical_model?: string | null;
     mode_default_llms?: Record<string, LlmOverride | null>;
   }): Promise<EngineToClientPayload<'llm.defaults.set.result'>> {
-    const res = await kesoku.rpc<EngineToClientPayload<'llm.defaults.set.result'>>(
-      'llm.defaults.set',
-      patch,
-      { retryOnReconnect: true },
-    );
-    actions.setEngineModelDefaults(res?.default_llm, res?.mode_default_llms, {
-      lexicalModel: res?.lexical_model,
-      configDefaultModel: res?.config_default_llm,
-      configLexicalModel: res?.config_lexical_model,
-      configModeDefaultLlms: res?.config_mode_default_llms,
+    const seq = ++llmDefaultsSeq;
+    const prev = llmDefaultsInFlight;
+    const run = async (): Promise<EngineToClientPayload<'llm.defaults.set.result'>> => {
+      if (prev) await prev.catch(() => {});
+      const res = await kesoku.rpc<EngineToClientPayload<'llm.defaults.set.result'>>(
+        'llm.defaults.set',
+        patch,
+        { retryOnReconnect: true },
+      );
+      if (seq === llmDefaultsSeq) {
+        actions.setEngineModelDefaults(res?.default_llm, res?.mode_default_llms, {
+          lexicalModel: res?.lexical_model,
+          configDefaultModel: res?.config_default_llm,
+          configLexicalModel: res?.config_lexical_model,
+          configModeDefaultLlms: res?.config_mode_default_llms,
+        });
+      }
+      return res;
+    };
+    const req = run().finally(() => {
+      if (llmDefaultsInFlight === req) llmDefaultsInFlight = null;
     });
-    return res;
+    llmDefaultsInFlight = req;
+    return req;
   },
 
   async setModeDefaults(modeId: ModeId, prefs: Payload): Promise<Record<string, unknown>> {

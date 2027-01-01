@@ -14,7 +14,8 @@ vi.mock('../src/lib/client', async () => {
 });
 
 import { SettingsScreen, formatBytes } from '../src/features/settings/SettingsScreen';
-import { __mediaCacheTest, getMediaCacheStats, putCachedImage } from '../src/lib/mediaCache';
+import { db } from '../src/lib/db';
+import { __mediaCacheTest, getMediaCacheStats, isLiveCachedBlobUrl, putCachedImage } from '../src/lib/mediaCache';
 import { actions, useStore } from '../src/lib/store';
 
 let blobSeq = 0;
@@ -92,5 +93,81 @@ describe('SettingsScreen · Image Cache section', () => {
     rerender(<SettingsScreen onClose={() => {}} />);
     await waitFor(() => expect(screen.getByTestId('media-cache-usage').textContent).toBe('1 KB / 1 GB（1 枚）'));
     expect(screen.getByTestId('clear-media-cache-btn').textContent).toContain('画像キャッシュを削除');
+  });
+
+  it('prevents same-frame double-clicks while clearing and shows a localized error toast if clearing fails', async () => {
+    await putCachedImage(['obj:media/s1/a.png'], new Blob([new Uint8Array(2048)], { type: 'image/png' }), 'image/png');
+
+    let rejectTx!: (err: Error) => void;
+    const txSpy = vi.spyOn(db, 'transaction').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectTx = reject;
+        }) as never,
+    );
+
+    render(<SettingsScreen onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('media-cache-usage').textContent).toBe('2 KB / 1 GB（1 张）'));
+    const btn = screen.getByTestId('clear-media-cache-btn') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+
+    // Same-frame rapid double-click triggers strictly one clear transaction and marks button busy/disabled
+    act(() => {
+      btn.click();
+      expect(btn.disabled).toBe(false);
+      btn.click();
+    });
+    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(btn.disabled).toBe(true);
+    expect(btn.getAttribute('aria-busy')).toBe('true');
+
+    // Failure surfaces a readable Chinese error toast and unlocks button for retry
+    await act(async () => {
+      rejectTx(new Error('IDB_ABORT'));
+    });
+    await waitFor(() => {
+      expect(useStore.getState().toasts.some((t) => t.tone === 'error' && t.text === '清除图片缓存失败，请重试')).toBe(
+        true,
+      );
+    });
+    expect(btn.disabled).toBe(false);
+    expect(btn.getAttribute('aria-busy')).toBeNull();
+
+    // Retry succeeds cleanly
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    await waitFor(() => expect(screen.getByTestId('media-cache-usage').textContent).toBe('0 B / 1 GB（0 张）'));
+    expect(useStore.getState().toasts.some((t) => t.text === '已清除图片缓存')).toBe(true);
+  });
+
+  it('preserves displayed cache stats, live blob URLs, and retry availability when both clear and stats IDB reads fail', async () => {
+    const blobUrl = await putCachedImage(
+      ['obj:media/s1/persist.png'],
+      new Blob([new Uint8Array(2048)], { type: 'image/png' }),
+      'image/png',
+    );
+    expect(blobUrl).toBeTruthy();
+    expect(isLiveCachedBlobUrl(blobUrl!)).toBe(true);
+
+    render(<SettingsScreen onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('media-cache-usage').textContent).toBe('2 KB / 1 GB（1 张）'));
+    const btn = screen.getByTestId('clear-media-cache-btn') as HTMLButtonElement;
+
+    const txSpy = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('IDB_WEDGED'));
+    const eachSpy = vi.spyOn(db.media_cache, 'each').mockRejectedValueOnce(new Error('IDB_WEDGED'));
+
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+
+    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(eachSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('media-cache-usage').textContent).toBe('2 KB / 1 GB（1 张）');
+    expect(btn.disabled).toBe(false);
+    expect(isLiveCachedBlobUrl(blobUrl!)).toBe(true);
+    expect(useStore.getState().toasts.some((t) => t.tone === 'error' && t.text === '清除图片缓存失败，请重试')).toBe(
+      true,
+    );
   });
 });

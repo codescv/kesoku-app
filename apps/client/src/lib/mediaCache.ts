@@ -899,7 +899,7 @@ export async function purgeSessionMediaCache(sessionId: string): Promise<void> {
 }
 
 /** Return current persistent image cache usage (`bytes`, `count`, `limitBytes`). */
-export async function getMediaCacheStats(): Promise<MediaCacheStats> {
+export async function getMediaCacheStats(opts?: { throwOnError?: boolean }): Promise<MediaCacheStats> {
   try {
     let bytes = 0;
     let count = 0;
@@ -908,13 +908,43 @@ export async function getMediaCacheStats(): Promise<MediaCacheStats> {
       count += 1;
     });
     return { bytes, count, limitBytes: maxCacheBytes };
-  } catch {
+  } catch (err) {
+    if (opts?.throwOnError) throw err;
     return { bytes: 0, count: 0, limitBytes: maxCacheBytes };
   }
 }
 
 /** Clear all cached images from memory and IndexedDB, revoking all minted `blob:` URLs. */
-export async function clearMediaCache(): Promise<void> {
+export async function clearMediaCache(opts?: { throwOnError?: boolean }): Promise<void> {
+  const clearMemoryAndNotify = () => {
+    cacheEpoch += 1;
+    const ids = [...idToBlobUrl.keys()];
+    for (const id of ids) revokeId(id);
+    idToBlobUrl.clear();
+    liveBlobUrls.clear();
+    aliasToId.clear();
+    lastTouchAt.clear();
+    inflight.clear();
+    latestRevByBase.clear();
+    seenRevsByBase.clear();
+    for (const cb of clearListeners) {
+      try {
+        cb();
+      } catch {
+        /* ignore listener error */
+      }
+    }
+  };
+
+  if (opts?.throwOnError) {
+    await db.transaction('rw', [db.media_cache, db.media_aliases], async () => {
+      await db.media_cache.clear();
+      await db.media_aliases.clear();
+    });
+    clearMemoryAndNotify();
+    return;
+  }
+
   cacheEpoch += 1;
   const ids = [...idToBlobUrl.keys()];
   for (const id of ids) revokeId(id);

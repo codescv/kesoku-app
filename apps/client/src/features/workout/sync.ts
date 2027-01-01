@@ -860,10 +860,9 @@ class WorkoutSyncEngine {
   }
 
   /** Export all local workout docs for an owner (or all owners if omitted) as a JSON backup string. */
-  async exportBackupJson(ownerKey?: string): Promise<string> {
-    const rows = ownerKey
-      ? await listWorkoutDocs(ownerKey).catch(() => [])
-      : await listAllDirtyWorkoutDocs().catch(() => []);
+  async exportBackupJson(ownerKey?: string, opts?: { throwOnError?: boolean }): Promise<string> {
+    const readRows = ownerKey ? () => listWorkoutDocs(ownerKey) : () => listAllDirtyWorkoutDocs();
+    const rows = opts?.throwOnError ? await readRows() : await readRows().catch(() => []);
     const payload = {
       exportedAt: new Date().toISOString(),
       ownerKey: ownerKey ?? 'all_dirty',
